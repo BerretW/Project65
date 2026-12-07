@@ -19,7 +19,12 @@ VGA_ADDR_HI = VGA_BASE + $1
 VGA_ADDR_M  = VGA_BASE + $2
 VGA_ADDR_L  = VGA_BASE + $3
 VGA_DATA    = VGA_BASE + $4
+VGA_BUS_DIAG = VGA_BASE + $7
+VGA_LAST_ADDR = VGA_BASE + $8
+VGA_LAST_DATA = VGA_BASE + $9
+VGA_ID_INV  = VGA_BASE + $C
 VGA_MODE    = VGA_BASE + $D
+VGA_ID      = VGA_BASE + $E
 VGA_STATUS  = VGA_BASE + $F
 
 VIA1_BASE   = $CC00
@@ -37,6 +42,12 @@ start:
     LDX #>msg_start
     JSR ROM_PRINTNL
 
+    JSR identify_fpga
+    BCC fpga_found
+    LDA #<msg_id_error
+    LDX #>msg_id_error
+    JMP report_error
+fpga_found:
     JSR register_diagnostic
     BCC registers_ok
     JMP register_error
@@ -137,6 +148,50 @@ wait_ready_ok:
     CLC
     RTS
 
+identify_fpga:
+    LDA VGA_ID_INV
+    STA actual_id_inv
+    LDA VGA_ID
+    STA actual_id
+    LDA #<msg_id
+    LDX #>msg_id
+    JSR ROM_PUTS
+    LDA actual_id_inv
+    JSR ROM_PRTBYTE
+    LDA #' '
+    JSR ROM_PUTC
+    LDA actual_id
+    JSR ROM_PRTBYTE
+    JSR ROM_PUTNL
+    JSR print_bus_diagnostic
+    LDA actual_id_inv
+    CMP #$5A
+    BNE identify_failed
+    LDA actual_id
+    CMP #$A5
+    BNE identify_failed
+    CLC
+    RTS
+identify_failed:
+    SEC
+    RTS
+
+print_bus_diagnostic:
+    LDA #<msg_bus_diag
+    LDX #>msg_bus_diag
+    JSR ROM_PUTS
+    LDA VGA_BUS_DIAG
+    JSR ROM_PRTBYTE
+    LDA #' '
+    JSR ROM_PUTC
+    LDA VGA_LAST_ADDR
+    JSR ROM_PRTBYTE
+    LDA #' '
+    JSR ROM_PUTC
+    LDA VGA_LAST_DATA
+    JSR ROM_PRTBYTE
+    JMP ROM_PUTNL
+
 register_diagnostic:
     STZ diagnostic_failed
     STZ pattern_index
@@ -223,6 +278,7 @@ print_pattern:
     BEQ diagnostic_done
     JMP pattern_loop
 diagnostic_done:
+    JSR print_bus_diagnostic
     LDA diagnostic_failed
     BEQ diagnostic_ok
     SEC
@@ -238,10 +294,15 @@ immediate_bg:      .byte 0
 delayed_bg:        .byte 0
 expected_mid:      .byte 0
 actual_mid:        .byte 0
+actual_id_inv:     .byte 0
+actual_id:         .byte 0
 test_patterns:     .byte $00, $FF, $55, $AA, $E0
 test_patterns_end:
 
-msg_start:         .byte "APARTS VGA diagnostic v2 at $CE00", 0
+msg_start:         .byte "APARTS VGA diagnostic v3 at $CE00", 0
+msg_id:            .byte "ID CE0C/CE0E (expect 5A A5): ", 0
+msg_bus_diag:      .byte "BUS flags/last_addr/last_data: ", 0
+msg_id_error:      .byte "FAIL: read-only FPGA ID; check bitstream/CS/MEMR/data path", 0
 msg_initial:       .byte "Initial BG/MODE/STATUS: ", 0
 msg_bg_write:      .byte "CE00 W=", 0
 msg_immediate:     .byte " R=", 0

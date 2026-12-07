@@ -36,7 +36,12 @@ Předpokladem je aktivní-low `!DEV1_CS` přivedené na `lv_cs`.
 | **`$4`** | `write_val` / `font` | Zápis data do SRAM / zápis definice fontu            | Čtení data ze SRAM / čtení z font RAM       |
 | **`$5`** | `aud_addr`             | Výběr indexu zvukového registru (0x00–0x17)        | Vrací aktuální index`aud_addr`             |
 | **`$6`** | Zvuková data            | Zápis hodnoty do vybraného zvukového registru       | Čtení hodnoty ze zvukového registru          |
+| **`$7`** | Diagnostika sběrnice | Bez účinku | b0=`n_reset`, b1=zachycený toggle, b2=synchronizovaný toggle, b3=zpracovaný toggle, b4=`write_req`, b5=interní reset |
+| **`$8`** | Poslední zápis: adresa | Bez účinku | Offset posledního zachyceného zápisu (0–15) |
+| **`$9`** | Poslední zápis: data | Bez účinku | Data posledního zachyceného zápisu |
+| **`$C`** | Identifikace (inverze) | Bez účinku | Konstanta `$5A` |
 | **`$D`** | `mode`                 | Nastavení provozního režimu (Grafika/Text/Reset)    | Vrací aktuální`mode`                       |
+| **`$E`** | Identifikace | Bez účinku | Konstanta `$A5` |
 | **`$F`** | Ovládání SRAM         | Spuštění hromadného mazání SRAM (`clear`)      | Status: Bit 0 =`addr_ready` (1 = připraveno) |
 
 ---
@@ -118,11 +123,20 @@ a spusťte jej v prostředí, které poskytuje ROM rutiny na `$FF15` a `$FF18`.
 Test ověřuje readback registru `$CE00`, vymazání a SRAM write/read přes `$CE04`, pak zapíše
 červený pixel do prvního framebuffer bajtu. Chybné čtení registru, SRAM nebo timeout se vypíše
 přes sériovou konzoli.
-Verze testu `diagnostic v2` nejprve vypíše `BG/MODE/STATUS` a pro vzory `00 FF 55 AA E0`
+Verze testu `diagnostic v3` nejprve přečte pevná ID `$CE0C/$CE0E` (očekává `5A A5`).
+Tyto konstanty nepotřebují FPGA hodiny ani uvolněný reset. Pokud nesouhlasí, test skončí
+bez zápisů do VGA registrů: zkontrolujte aktuální SOF, `!DEV1_CS`, `!MEMR`, adresní/datové
+vodiče a směr i povolení převodníku datové sběrnice. Nuly samy o sobě neprokazují,
+že FPGA aktivně řídí sběrnici. Základní pinout v QSF: `lv_cs`=27, `n_mem_r`=25,
+`n_mem_w`=24, `n_reset`=85, `clk`=26, `lv_data[0:7]`=3–10.
+
+Pokud ID souhlasí, test vypíše `BG/MODE/STATUS` a pro vzory `00 FF 55 AA E0`
 porovná okamžité (`R`) i zpožděné (`LATE`) čtení `$CE00`. Současně zapíše opačný vzor do
 `$CE02`, aby rozlišila nezávislé adresy. Při neshodě dokončí výpis všech vzorů, ale SRAM
 nemaže a dál nepokračuje. Pro diagnostiku pošlete celý tento výpis; samotné `FAIL` neurčuje,
 zda chybí zápis, čtení, výběr karty nebo správný FPGA bitstream.
+Řádek `BUS flags/last_addr/last_data` zpřístupňuje stav přenosu a poslední zachycený zápis;
+při držení resetu jsou poslední adresa/data nulové. ID je dostupné i tehdy.
 
 Zápisové adresy a data se zachytí na konci aktivního-low `!MEMW` cyklu a požadavek se
 synchronizuje do FPGA `clk`. Hodnoty sběrnice musí být na této hraně platné a FPGA clock

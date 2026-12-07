@@ -305,7 +305,15 @@ module aprts_bus (
                 end
             end
             4'h5, 4'h6: internal_read_val = audio_read_val;
+            // Read-only probes work without clk, even while reset is asserted.
+            4'h7: internal_read_val = {2'b0, fpga_reset, write_req,
+                                      write_toggle_seen, write_toggle_sync[1],
+                                      bus_write_toggle, n_reset};
+            4'h8: internal_read_val = {4'b0, bus_write_addr};
+            4'h9: internal_read_val = bus_write_data;
+            4'hC: internal_read_val = 8'h5A;
             4'hD: internal_read_val = mode;
+            4'hE: internal_read_val = 8'hA5;
             4'hF: internal_read_val = {7'b0, addr_ready};
             default: internal_read_val = 8'h00;
         endcase
