@@ -12,9 +12,6 @@
 .setcpu "65C02"
 
 ROM_PRINTLN = $FF18
-ROM_PRINTHEX = $FF1E
-ROM_PUTNL = $FF15
-ROM_PUTC = $FF09
 
 PICO_DATA    = $CF00
 PICO_ADDR_LO = $CF01
@@ -25,9 +22,9 @@ PICO_Y       = $CF05
 PICO_COLOR   = $CF06
 PICO_CONTROL = $CF07
 
-STR_PTR  = $21
-BG_INDEX = $31
-FG_INDEX = $32
+STR_PTR  = $80
+BG_INDEX = $82
+FG_INDEX = $83
 
 .org $3100
 
@@ -35,104 +32,40 @@ start:
     LDA #<msg_start
     LDX #>msg_start
     JSR ROM_PRINTLN
-    LDA #<msg_init_begin
-    LDX #>msg_init_begin
-    JSR ROM_PRINTLN
 
     ; Enable cursor and CR-to-next-line, then clear the display.
     LDA #$05
     STA PICO_CONTROL
-    LDA #<msg_control_05
-    LDX #>msg_control_05
-    JSR ROM_PRINTLN
     LDA #$80
     STA PICO_CONTROL
-    LDA #<msg_control_80
-    LDX #>msg_control_80
-    JSR ROM_PRINTLN
 
     LDA #$07
     STA PICO_COLOR
-    LDA #<msg_title_color
-    LDX #>msg_title_color
-    JSR ROM_PRINTLN
     STZ PICO_X
-    LDA #<msg_title_x
-    LDX #>msg_title_x
-    JSR ROM_PRINTLN
     STZ PICO_Y
-    LDA #<msg_title_y
-    LDX #>msg_title_y
-    JSR ROM_PRINTLN
     LDA #<screen_title
     LDX #>screen_title
     JSR screen_puts
-    LDA #<msg_title_done
-    LDX #>msg_title_done
-    JSR ROM_PRINTLN
 
     LDA #$07
     STA PICO_COLOR
-    LDA #<msg_subtitle_color
-    LDX #>msg_subtitle_color
-    JSR ROM_PRINTLN
-    LDA #$00
-    STA PICO_X
-    LDA #<msg_subtitle_x
-    LDX #>msg_subtitle_x
-    JSR ROM_PRINTLN
+    STZ PICO_X
     LDA #$01
     STA PICO_Y
-    LDA #<msg_subtitle_y
-    LDX #>msg_subtitle_y
-    JSR ROM_PRINTLN
-    LDA #<msg_subtitle_begin
-    LDX #>msg_subtitle_begin
-    JSR ROM_PRINTLN
     LDA #<screen_subtitle
     LDX #>screen_subtitle
     JSR screen_puts
-    LDA #'R'
-    JSR ROM_PUTC
-    LDA #<msg_subtitle_done
-    LDX #>msg_subtitle_done
-    JSR ROM_PRINTLN
 
     LDA #$07
     STA PICO_COLOR
-    LDA #<msg_heading_color
-    LDX #>msg_heading_color
-    JSR ROM_PRINTLN
-    LDA #<msg_heading_x_begin
-    LDX #>msg_heading_x_begin
-    JSR ROM_PRINTLN
-    LDA #$00
-    STA PICO_X
-    LDA #<msg_heading_x
-    LDX #>msg_heading_x
-    JSR ROM_PRINTLN
-    LDA #<msg_heading_y_begin
-    LDX #>msg_heading_y_begin
-    JSR ROM_PRINTLN
+    STZ PICO_X
     LDA #$03
     STA PICO_Y
-    LDA #<msg_heading_y
-    LDX #>msg_heading_y
-    JSR ROM_PRINTLN
-    LDA #<msg_heading_begin
-    LDX #>msg_heading_begin
-    JSR ROM_PRINTLN
     LDA #<screen_color_heading
     LDX #>screen_color_heading
     JSR screen_puts
-    LDA #<msg_heading_done
-    LDX #>msg_heading_done
-    JSR ROM_PRINTLN
 
     ; Draw an 8x8 foreground/background color matrix on rows 5-12.
-    LDA #<msg_color_start
-    LDX #>msg_color_start
-    JSR ROM_PRINTLN
     STZ BG_INDEX
 color_bg_loop:
     LDA #$07
@@ -162,12 +95,6 @@ color_fg_loop:
     ORA FG_INDEX
     STA PICO_COLOR
 
-    LDA BG_INDEX
-    BNE @skip_color_probe
-    LDA FG_INDEX
-    JSR ROM_PRINTHEX
-    JSR ROM_PUTNL
-@skip_color_probe:
     LDA FG_INDEX
     CLC
     ADC #$30
@@ -178,17 +105,10 @@ color_fg_loop:
     CMP #$08
     BNE color_fg_loop
 
-    LDA BG_INDEX
-    JSR ROM_PRINTHEX
-    JSR ROM_PUTNL
     INC BG_INDEX
     LDA BG_INDEX
     CMP #$08
     BNE color_bg_loop
-
-    LDA #<msg_color_done
-    LDX #>msg_color_done
-    JSR ROM_PRINTLN
 
     ; Check explicit X/Y cursor positioning.
     LDA #$07
@@ -263,17 +183,11 @@ screen_puts_loop:
     LDA (STR_PTR),Y
     BEQ screen_puts_done
     STA PICO_DATA
-    PHY
-    LDA #'.'
-    JSR ROM_PUTC
-    PLY
     INY
     BNE screen_puts_loop
     INC STR_PTR+1
     BRA screen_puts_loop
 screen_puts_done:
-    LDA #'!'
-    JSR ROM_PUTC
     RTS
 
 ; Write a zero-terminated string through the auto-incrementing VRAM port.
@@ -294,27 +208,6 @@ memory_puts_done:
     RTS
 
 msg_start: .byte "PicoVGA test started; inspect VGA output", 0
-msg_init_begin: .byte "PicoVGA init begin", 0
-msg_control_05: .byte "PicoVGA control $05 written", 0
-msg_control_80: .byte "PicoVGA control $80 written", 0
-msg_title_color: .byte "PicoVGA title color set", 0
-msg_title_x: .byte "PicoVGA title X set", 0
-msg_title_y: .byte "PicoVGA title Y set", 0
-msg_title_done: .byte "PicoVGA title written", 0
-msg_subtitle_color: .byte "PicoVGA subtitle color set", 0
-msg_subtitle_x: .byte "PicoVGA subtitle X set", 0
-msg_subtitle_y: .byte "PicoVGA subtitle Y set", 0
-msg_subtitle_begin: .byte "PicoVGA subtitle write begin", 0
-msg_subtitle_done: .byte "PicoVGA subtitle written", 0
-msg_heading_color: .byte "PicoVGA heading color set", 0
-msg_heading_x_begin: .byte "PicoVGA heading X begin", 0
-msg_heading_x: .byte "PicoVGA heading X set", 0
-msg_heading_y_begin: .byte "PicoVGA heading Y begin", 0
-msg_heading_y: .byte "PicoVGA heading Y set", 0
-msg_heading_begin: .byte "PicoVGA heading write begin", 0
-msg_heading_done: .byte "PicoVGA heading written", 0
-msg_color_start: .byte "PicoVGA coulor rows:", 0
-msg_color_done: .byte "PicoVGA color matrix complete", 0
 msg_done:  .byte "PicoVGA test writes sent", 0
 
 screen_title:        .byte "PicoVGA hardware test", 0
