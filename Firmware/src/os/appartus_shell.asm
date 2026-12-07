@@ -34,16 +34,9 @@
 
 .include "../io.inc65"
 
-; Rozsah adres nahraných _ihex_load (sledování pro LSAVE)
-ihex_minL  = $54
-ihex_minH  = $55
-ihex_maxL  = $56
-ihex_maxH  = $57
-
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
 .importzp   parse_idx, rd_src, rd_dst, rd_size_lo, rd_size_hi
-.importzp   fd_tmp
 
 ; cc65 ZP imports (used by acia/utils)
 .importzp   tmp1, ptr1
@@ -61,8 +54,6 @@ ihex_maxH  = $57
 cmd_buf:    .res 64         ; raw input line
 cmd_token:  .res 9          ; current parsed token (8 chars + NUL)
 os_name:    .res 9          ; filename parsed from command line
-
-.export cmd_token           ; needed by appartus_fileio TYPE/HEXD (autoimport)
 
 ; ---------------------------------------------------------------------------
 ; CODE
@@ -213,20 +204,6 @@ _shell_loop:
     BNE @no_reset
     JMP _cmd_reset
 @no_reset:
-
-    ; TYPE
-    JSR _str_cmp_P
-    .byte "TYPE",0
-    BNE @no_type
-    JMP _cmd_type
-@no_type:
-
-    ; LSAVE
-    JSR _str_cmp_P
-    .byte "LSAVE",0
-    BNE @no_lsave
-    JMP _cmd_lsave
-@no_lsave:
 
     ; Unknown command
     LDA #<str_unknown
@@ -431,105 +408,6 @@ _cmd_basic:
 
 _cmd_reset:
     JMP _RST
-
-; ---------------------------------------------------------------------------
-; _cmd_type — TYPE <name>
-;
-; Opens a file or device by name and prints its content to the ACIA.
-; For file FDs: stops at EOF.
-; For device FDs: stops when ESC ($1B) is received (useful with CON).
-; ---------------------------------------------------------------------------
-
-_cmd_type:
-    JSR _tok_next               ; parse filename into cmd_token
-    LDA cmd_token
-    BEQ @bad_args_t
-    LDA #<cmd_token
-    LDX #>cmd_token
-    JSR _fopen                  ; A=fd or $FF, C=1 error
-    BCS @notfound_t
-    TAX                         ; fd into X
-    STX fd_tmp                  ; save fd for the loop
-@type_loop:
-    LDX fd_tmp
-    JSR _fgetc                  ; A=byte, C=1 EOF/error
-    BCS @type_eof
-    CMP #$1B                    ; ESC aborts (useful for device FDs)
-    BEQ @type_eof
-    JSR _acia_putc
-    BRA @type_loop
-@type_eof:
-    LDX fd_tmp
-    JSR _fclose
-    JSR _acia_put_newline
-    JMP _shell_loop
-@notfound_t:
-    LDA #<str_notfound
-    LDX #>str_notfound
-    JSR _acia_print_nl
-    JMP _shell_loop
-@bad_args_t:
-    LDA #<str_bad_args
-    LDX #>str_bad_args
-    JSR _acia_print_nl
-    JMP _shell_loop
-
-; ---------------------------------------------------------------------------
-; _cmd_lsave — LSAVE <name>
-;
-; Přijme Intel HEX přes ACIA a uloží přijatá data rovnou do RAMDisku.
-; Rozsah adres (zdroj + load adresa + velikost) se odvodí automaticky
-; z min/max adres zapsaných loaderem (ihex_minH:L .. ihex_maxH:L).
-;
-; Syntax:  LSAVE <name>   (jméno max 8 znaků)
-; ---------------------------------------------------------------------------
-
-_cmd_lsave:
-    ; Parsuj jméno souboru
-    JSR _tok_next
-    LDA cmd_token
-    BEQ @ls_done            ; žádné jméno → ignoruj
-    JSR _strcpy_to_osname
-    ; Načti HEX
-    JSR _ihex_load
-    CMP #$FF
-    BEQ @ls_done            ; ESC → tiše návrat
-    ; Zkontroluj, zda min < max (máme data)
-    LDA ihex_maxH
-    CMP ihex_minH
-    BCC @ls_done
-    BNE @ls_save
-    LDA ihex_maxL
-    CMP ihex_minL
-    BCC @ls_done
-    BEQ @ls_done
-@ls_save:
-    LDA ihex_minL
-    STA rd_src
-    STA os_arg0
-    LDA ihex_minH
-    STA rd_src+1
-    STA os_arg1
-    LDA ihex_maxL
-    SEC
-    SBC ihex_minL
-    STA rd_size_lo
-    LDA ihex_maxH
-    SBC ihex_minH
-    STA rd_size_hi
-    LDA #<os_name
-    LDX #>os_name
-    STA os_ptr
-    STX os_ptr+1
-    LDA #RDF_RUN
-    STA rd_tmp
-    JSR _rd_save
-    BCS @ls_done
-    LDA #<str_save_ok
-    LDX #>str_save_ok
-    JSR _acia_print_nl
-@ls_done:
-    JMP _shell_loop
 
 ; ---------------------------------------------------------------------------
 ; _getline - Read one line from ACIA into cmd_buf (max 63 chars)
@@ -825,7 +703,7 @@ _strcpy_to_osname:
 RDF_RUN = $02
 
 str_banner:
-    .byte "AppartusOS v1.5",0
+    .byte "AppartusOS v1.6",0
 str_sub:
     .byte "HELP for help.",0
 str_prompt:
@@ -833,9 +711,9 @@ str_prompt:
 str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
-    .byte "HELP VER DIR FREE FORMAT LOAD LSAVE",13,10
-    .byte "SAVE DEL RUN TYPE BASIC RESET",13,10
-    .byte "SAVE <n> <a> <sz>  LSAVE <n>",13,10,0
+    .byte "HELP VER DIR FREE FORMAT LOAD",13,10
+    .byte "SAVE DEL RUN BASIC RESET",13,10
+    .byte "SAVE <n> <a> <sz>",13,10,0
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
 str_cancelled:

@@ -147,7 +147,7 @@ Klávesnice, VDP, SPI, SD, GameDuino, SAA1099 — **v minimal buildu nejsou**.
 
 **Soubory:** `build_appartus.bat` → `config/appartus_os.cfg` → `output/APPARTUS_OS.bin`
 
-**Obsah:** ACIA serial + EWOZ (příkaz `MON`) + ihex loader + interaktivní shell + RAMDisk FS.
+**Obsah:** ACIA serial + EWOZ/WozMon monitor + ihex loader + interaktivní shell + RAMDisk FS.
 
 **Paměťová mapa linkeru (obě konfigurace totožné):**
 ```
@@ -180,7 +180,7 @@ LOAD                       – příjem Intel HEX přes ACIA (používá ihex.as
 SAVE <jméno> <addr> <size> – uložení oblasti RAM do RAMDisku (hex adresy 4 cifry)
 DEL  <jméno>               – smazání souboru
 RUN  <jméno>               – spuštění souboru (program může RTS zpět do shellu)
-MON                        – EWOZ / WozMon monitor
+BASIC                      – spuštění BASIC interpretu
 RESET                      – soft reset ($FF00)
 ```
 

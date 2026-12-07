@@ -27,6 +27,7 @@ import socket
 import os
 import time
 import queue
+import re
 
 BAUD_RATE   = 19200
 UPLOAD_SIZE = 8192
@@ -34,6 +35,61 @@ CHUNK_SIZE  = 128
 
 DEFAULT_TCP_HOST = "127.0.0.1"
 DEFAULT_TCP_PORT = "6551"
+BASIC_TIMEOUT = 15
+BASIC_PROMPT = b"\r\nBASIC> "
+
+
+def read_basic_lines(path: str) -> list[bytes]:
+    """Validate the entire BASIC source before sending anything."""
+    with open(path, encoding="ascii", newline=None) as f:
+        source = f.read()
+
+    lines = []
+    for number, line in enumerate(source.split("\n"), 1):
+        line = line.strip(" ")
+        if not line:
+            continue
+        if len(line) > 80 or any(not 32 <= ord(ch) <= 126 for ch in line):
+            raise ValueError(f"Řádek {number}: povoleno je nejvýše 80 tisknutelných ASCII znaků.")
+        match = re.match(r"^([0-9]+)(.*)$", line)
+        if not match or not match.group(2).strip() or not 1 <= int(match.group(1)) <= 65535:
+            raise ValueError(f"Řádek {number}: očekáván nenulový číselný štítek a příkaz.")
+        lines.append(line.encode("ascii"))
+    if not lines:
+        raise ValueError("Soubor BASIC neobsahuje žádné programové řádky.")
+    return lines
+
+
+def send_basic(conn, responses: queue.Queue, lines: list[bytes], progress):
+    """Send only after the interpreter confirms each character and line."""
+    pending = bytearray()
+
+    def receive(expected: bytes):
+        deadline = time.monotonic() + BASIC_TIMEOUT
+        while len(pending) < len(expected):
+            if not conn.is_open:
+                raise ConnectionError("Spojení bylo přerušeno.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("BASIC neodpovídá. Zkontroluj, zda je otevřený na promptu.")
+            try:
+                pending.extend(responses.get(timeout=min(remaining, 0.1)))
+            except queue.Empty:
+                continue
+        received = bytes(pending[:len(expected)])
+        del pending[:len(expected)]
+        if received != expected:
+            raise ValueError(f"Neočekávaná odpověď BASICu: {received!r}")
+
+    conn.write(b"\r")
+    receive(BASIC_PROMPT)
+    for index, line in enumerate(lines, 1):
+        for byte in line:
+            conn.write(bytes([byte]))
+            receive(bytes([byte]).upper())
+        conn.write(b"\r")
+        receive(BASIC_PROMPT)
+        progress(index)
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +146,10 @@ class TcpConn:
 
     def read(self, n: int) -> bytes:
         try:
-            return self._sock.recv(n)
+            data = self._sock.recv(n)
+            if not data:
+                self._open = False
+            return data
         except BlockingIOError:
             return b""
         except OSError:
@@ -303,6 +362,7 @@ class P65Uploader:
         self.rx_queue: queue.Queue = queue.Queue()
         self._upload_in_progress = False
         self._upload_total = UPLOAD_SIZE
+        self._basic_responses = None
 
         root.title("P65 SBC Uploader")
         root.resizable(False, False)
@@ -405,32 +465,12 @@ class P65Uploader:
             if fg:
                 btn.configure(style=f"{fg}.TButton")
 
-        # ── LSAVE ───────────────────────────────────────────────────────────
-        frm_lsave = ttk.LabelFrame(
-            self.root, text="LSAVE — přijmout HEX a uložit do RAMDisku"
-        )
-        frm_lsave.grid(row=3, column=0, columnspan=2, sticky="ew", **PAD)
-
-        ttk.Label(frm_lsave, text="Jméno:").grid(row=0, column=0, **PAD)
-        self.lsave_name_var = tk.StringVar()
-        ttk.Entry(frm_lsave, textvariable=self.lsave_name_var,
-                  width=10).grid(row=0, column=1, **PAD)
-
-        self.lsave_file_var = tk.StringVar()
-        ttk.Entry(frm_lsave, textvariable=self.lsave_file_var, width=34,
-                  state="readonly").grid(row=0, column=2, **PAD)
-        ttk.Button(frm_lsave, text="Vybrat .hex…",
-                   command=self._pick_lsave_file).grid(row=0, column=3, **PAD)
-        self.btn_lsave = ttk.Button(frm_lsave, text="LSAVE ⬆",
-                                    command=self._cmd_lsave_ui, state="disabled")
-        self.btn_lsave.grid(row=0, column=4, **PAD)
-
         # ── Terminál ────────────────────────────────────────────────────────
         frm_term = ttk.LabelFrame(
             self.root,
             text="Terminál  [přímý vstup · Enter = odeslat · Backspace · ^R = restart]",
         )
-        frm_term.grid(row=4, column=0, columnspan=2, sticky="nsew", **PAD)
+        frm_term.grid(row=3, column=0, columnspan=2, sticky="nsew", **PAD)
 
         self.terminal = TerminalWidget(frm_term, send_callback=self._terminal_send)
         self.terminal.grid(row=0, column=0, columnspan=2, sticky="nsew",
@@ -471,6 +511,8 @@ class P65Uploader:
     def _toggle_connect(self):
         if self.conn and self.conn.is_open:
             self._disconnect()
+        elif self._upload_in_progress:
+            self._log("Počkej na ukončení přenosu.\n", "error")
         else:
             self._connect()
 
@@ -494,7 +536,6 @@ class P65Uploader:
             self.lbl_status.config(text=f"●  {desc}", foreground="green")
             self.btn_connect.config(text="Odpojit")
             self.btn_upload.config(state="normal")
-            self.btn_lsave.config(state="normal")
             self._log(f"Připojeno: {desc}\n", "info")
             self.terminal.focus()
 
@@ -510,7 +551,6 @@ class P65Uploader:
         self.lbl_status.config(text="●  Odpojeno", foreground="gray")
         self.btn_connect.config(text="Připojit")
         self.btn_upload.config(state="disabled")
-        self.btn_lsave.config(state="disabled")
         self._log("Odpojeno.\n", "info")
 
     # -----------------------------------------------------------------------
@@ -521,6 +561,9 @@ class P65Uploader:
             data = self.conn.read(64)
             if data:
                 self.rx_queue.put(data)
+                responses = self._basic_responses
+                if responses is not None:
+                    responses.put(data)
             else:
                 time.sleep(0.01)
         if self.running:
@@ -534,7 +577,6 @@ class P65Uploader:
         self.lbl_status.config(text="●  Odpojeno", foreground="gray")
         self.btn_connect.config(text="Připojit")
         self.btn_upload.config(state="disabled")
-        self.btn_lsave.config(state="disabled")
         self._log("Spojení ukončeno vzdálenou stranou.\n", "error")
 
     def _poll_rx(self):
@@ -562,32 +604,37 @@ class P65Uploader:
     # -----------------------------------------------------------------------
     def _terminal_send(self, text: str):
         """Odeslání řádku zadaného přímo v terminálu (Enter)."""
+        if self._upload_in_progress:
+            self._log("Během přenosu nelze odesílat příkazy.\n", "error")
+            return
         if not (self.conn and self.conn.is_open):
             self._log("Nejprve se připoj.\n", "error")
             return
         self.conn.write((text + "\r").encode("ascii", errors="replace"))
 
     def _send_byte(self, b: bytes):
+        if self._upload_in_progress:
+            self._log("Během přenosu nelze odesílat příkazy.\n", "error")
+            return False
         if self._is_connected():
             self.conn.write(b)
+            return True
+        return False
 
     # -----------------------------------------------------------------------
     # Příkazy bootloaderu
     # -----------------------------------------------------------------------
     def _cmd_start(self):
-        if not self._is_connected(): return
-        self._send_byte(b"s")
-        self._log("→ S  (spuštění z $6000)\n", "info")
+        if self._send_byte(b"s"):
+            self._log("→ S  (spuštění z $6000)\n", "info")
 
     def _cmd_monitor(self):
-        if not self._is_connected(): return
-        self._send_byte(b"m")
-        self._log("→ M  (EWOZ / WozMon)\n", "info")
+        if self._send_byte(b"m"):
+            self._log("→ M  (EWOZ / WozMon)\n", "info")
 
     def _cmd_reset(self):
-        if not self._is_connected(): return
-        self._send_byte(b"\x12")
-        self._log("→ ^R (soft restart)\n", "info")
+        if self._send_byte(b"\x12"):
+            self._log("→ ^R (soft restart)\n", "info")
 
     # -----------------------------------------------------------------------
     # Výběr souboru
@@ -596,9 +643,10 @@ class P65Uploader:
         path = filedialog.askopenfilename(
             title="Vyber soubor programu",
             filetypes=[
-                ("Programy P65",    "*.bin *.hex"),
+                ("Programy P65",    "*.bin *.hex *.bas"),
                 ("Binární soubory", "*.bin"),
                 ("Intel HEX",       "*.hex"),
+                ("BASIC",           "*.bas"),
                 ("Všechny soubory", "*.*"),
             ],
             initialdir=os.path.join(os.path.dirname(__file__), "..",
@@ -625,6 +673,9 @@ class P65Uploader:
             except Exception:
                 self._log(f"Soubor: {os.path.basename(path)}  ({size} B)\n", "info")
             self.btn_upload.config(text="⬆  Nahrát (h) ihex")
+        elif ext == ".bas":
+            self._log(f"Soubor: {os.path.basename(path)}  ({size} B, BASIC)\n", "info")
+            self.btn_upload.config(text="⬆  Nahrát BASIC")
         else:
             ok = size == UPLOAD_SIZE
             self._log(
@@ -643,11 +694,23 @@ class P65Uploader:
             return
         path = self.file_var.get()
         if not path or not os.path.exists(path):
-            messagebox.showerror("Chyba", "Nejprve vyber soubor (.bin nebo .hex)")
+            messagebox.showerror("Chyba", "Nejprve vyber soubor (.bin, .hex nebo .bas)")
             return
         ext = os.path.splitext(path)[1].lower()
         if ext == ".hex":
             threading.Thread(target=self._do_upload_hex, args=(path,),
+                             daemon=True).start()
+        elif ext == ".bas":
+            try:
+                lines = read_basic_lines(path)
+            except (OSError, UnicodeError, ValueError) as e:
+                messagebox.showerror("Neplatný BASIC soubor", str(e))
+                return
+            self._upload_in_progress = True
+            self._basic_responses = queue.Queue()
+            self.btn_upload.config(state="disabled")
+            threading.Thread(target=self._do_upload_basic,
+                             args=(self.conn, self._basic_responses, lines),
                              daemon=True).start()
         else:
             size = os.path.getsize(path)
@@ -660,6 +723,34 @@ class P65Uploader:
                 return
             threading.Thread(target=self._do_upload_bin, args=(path,),
                              daemon=True).start()
+
+    def _do_upload_basic(self, conn, responses, lines):
+        total = len(lines)
+        self._upload_total = total
+        self.root.after(0, self.progress.config, {"maximum": total, "value": 0})
+        self.root.after(0, self._log,
+                        f"→ BASIC ({total} řádků; čekám na prompt)\n", "info")
+        try:
+            send_basic(conn, responses, lines,
+                       lambda sent: self.root.after(
+                           0, self._update_basic_progress, sent, total))
+            self.root.after(0, self._log,
+                            f"BASIC: přeneseno {total} řádků. Spusť příkazem RUN.\n",
+                            "info")
+        except (OSError, serial.SerialException, ValueError, TimeoutError) as e:
+            self.root.after(0, self._log, f"Chyba přenosu BASIC: {e}\n", "error")
+        finally:
+            self._basic_responses = None
+            self._upload_in_progress = False
+            self.root.after(0, self._finish_basic_upload)
+
+    def _finish_basic_upload(self):
+        state = "normal" if self.conn and self.conn.is_open else "disabled"
+        self.btn_upload.config(state=state)
+
+    def _update_basic_progress(self, sent, total):
+        self.progress.config(value=sent)
+        self.lbl_progress.config(text=f"{sent * 100 // total} %")
 
     # -----------------------------------------------------------------------
     # Raw binary (příkaz 'w')
@@ -757,88 +848,6 @@ class P65Uploader:
                             f"Chyba při nahrávání HEX: {e}\n", "error")
         finally:
             self._upload_in_progress = False
-            self.root.after(0, self.btn_upload.config, {"state": "normal"})
-            self.root.after(0, self.progress.config,
-                            {"maximum": UPLOAD_SIZE, "value": 0})
-            self.root.after(0, self.lbl_progress.config, {"text": ""})
-
-    # -----------------------------------------------------------------------
-    # LSAVE
-    # -----------------------------------------------------------------------
-    def _pick_lsave_file(self):
-        path = filedialog.askopenfilename(
-            title="Vyber Intel HEX soubor pro LSAVE",
-            filetypes=[("Intel HEX", "*.hex"), ("Všechny soubory", "*.*")],
-            initialdir=os.path.join(os.path.dirname(__file__), "..",
-                                    "Firmware", "output"),
-        )
-        if not path:
-            return
-        self.lsave_file_var.set(path)
-        size = os.path.getsize(path)
-        self._log(f"LSAVE soubor: {os.path.basename(path)}  ({size} B)\n", "info")
-
-    def _cmd_lsave_ui(self):
-        if self._upload_in_progress or not self._is_connected():
-            return
-        name = self.lsave_name_var.get().strip().upper()
-        if not name or len(name) > 8:
-            messagebox.showerror("Chyba", "Jméno musí být 1–8 znaků.")
-            return
-        path = self.lsave_file_var.get()
-        if not path or not os.path.exists(path):
-            messagebox.showerror("Chyba", "Nejprve vyber .hex soubor.")
-            return
-        threading.Thread(target=self._do_lsave, args=(name, path),
-                         daemon=True).start()
-
-    def _do_lsave(self, name: str, path: str):
-        self._upload_in_progress = True
-        self.root.after(0, self.btn_lsave.config, {"state": "disabled"})
-        self.root.after(0, self.btn_upload.config, {"state": "disabled"})
-        try:
-            with open(path) as f:
-                raw_lines = f.readlines()
-            records = [l.strip() for l in raw_lines if l.strip().startswith(":")]
-            if not records:
-                self.root.after(0, self._log,
-                                "Prázdný nebo neplatný .hex soubor.\n", "error")
-                return
-
-            payload = b"".join((r + "\r\n").encode("ascii") for r in records)
-            total = len(payload)
-            self._upload_total = total
-            self.root.after(0, self.progress.config, {"maximum": total, "value": 0})
-
-            # Pošli příkaz LSAVE do shellu AppartusOS
-            cmd = f"LSAVE {name}\r"
-            self.conn.write(cmd.encode("ascii"))
-            self.root.after(0, self._log,
-                            f"→ LSAVE {name}  ({len(records)} záznamů, čekám…)\n",
-                            "info")
-            time.sleep(0.4)     # počkej, než firmware vytiskne výzvu a přejde na ihex_load
-
-            sent = 0
-            for i in range(0, len(payload), CHUNK_SIZE):
-                if not (self.conn and self.conn.is_open):
-                    self.root.after(0, self._log,
-                                    "Přenos přerušen – spojení ztraceno.\n", "error")
-                    return
-                chunk = payload[i:i + CHUNK_SIZE]
-                self.conn.write(chunk)
-                sent += len(chunk)
-                self.root.after(0, self._update_progress,
-                                sent, sent * 100 // total)
-
-            self.root.after(0, self._log,
-                            f"LSAVE {name}: přenos dokončen ({sent} B).\n", "info")
-            self.root.after(0, self.progress.config, {"value": total})
-            self.root.after(0, self.lbl_progress.config, {"text": "100 %"})
-        except Exception as e:
-            self.root.after(0, self._log, f"Chyba LSAVE: {e}\n", "error")
-        finally:
-            self._upload_in_progress = False
-            self.root.after(0, self.btn_lsave.config, {"state": "normal"})
             self.root.after(0, self.btn_upload.config, {"state": "normal"})
             self.root.after(0, self.progress.config,
                             {"maximum": UPLOAD_SIZE, "value": 0})

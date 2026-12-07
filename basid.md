@@ -47,6 +47,30 @@ Každý řádek programu začíná číslem řádku:
 
 Řádkové číslo může být zadáno jako desetinné číslo nebo hexadecimální konstanta.
 
+Více běžných příkazů lze oddělit dvojtečkou na jednom řádku:
+
+```basic
+10 POKE $CF06,1:POKE $CF07,2
+```
+
+### 2.4 Oddělování příkazů
+
+Dvojtečka odděluje příkazy také při přímém zadání na promptu. Blokové příkazy
+`FOR`/`NEXT` a `WHILE`/`WEND` používej každý na samostatném řádku.
+
+### Nahrání souboru `.bas`
+
+V AppartusOS spusť příkaz `BASIC` a na promptu `BASIC>` vyber v uploaderu
+soubor `.bas` a stiskni **Nahrát BASIC**. Soubor musí obsahovat číslované
+řádky s desetinnými čísly 1–65535 a příkazem, pouze tisknutelné ASCII znaky a
+nejvýše 80 znaků na řádek. Prázdné řádky se ignorují. Přenos čeká na ozvěnu
+každého znaku a na prompt po každém řádku.
+Interpret převádí celý vstup na velká písmena, včetně textu v uvozovkách.
+
+Přenos nemaže stávající program ani jej nespouští. Pro čistý program nejprve
+zadej `NEW`, po nahrání můžeš použít `LIST` a `RUN`. Přerušený přenos může
+ponechat program částečně změněný; chyba se zobrazí v terminálu uploaderu.
+
 ## 3. Direktivní příkazy
 
 Tyto příkazy se spouštějí přímo z promptu, nikoli jako programové řádky.
@@ -245,6 +269,21 @@ Zapíše hodnotu do paměti na zadanou adresu.
 ```basic
 10 POKE 40960, 255
 ```
+
+PicoVGA lze z BASICu ovládat přímo přes registry, například:
+
+```basic
+10 POKE $CF06,7
+20 POKE $CF07,128
+30 POKE $CF00,65
+40 END
+```
+
+Tím se nastaví bílá barva, smaže obrazovka a vypíše `A`. BASIC `PRINT`
+zůstává na sériové konzoli; VFS zařízení `PICO` a jeho assemblerové API nejsou
+z BASICu přímo dostupné. Časování delších zápisů na PicoVGA je nutné ověřit na
+skutečné desce; bit READY není handshake. Registry popisuje
+[picovga.md](picovga.md).
 
 ## 5. Výrazy
 

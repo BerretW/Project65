@@ -58,23 +58,23 @@ ROM_NMI_INIT  = $FF30   ; Init NMI timer
 ROM_INIT_VEC  = $FF33   ; Set IRQ/NMI vectors to default ISR
 
 ; ============================================================
-; Part 2 – AppartusOS extended jump table ($FF33+)
+; Part 2 – AppartusOS extended jump table ($FF36+)
 ; ============================================================
 
-OS_SHELL      = $FF33   ; Enter OS shell (does not return)
-OS_RD_INIT    = $FF36   ; Format/initialise RAMDisk
-OS_RD_LIST    = $FF39   ; Print directory listing to ACIA
-OS_RD_FIND    = $FF3C   ; Find file (os_ptr→name) → rd_idx; C=0 found
-OS_RD_SAVE    = $FF3F   ; Save RAM region to RAMDisk (see ZP args below)
-OS_RD_DEL     = $FF42   ; Delete file (rd_idx = entry index)
-OS_RD_RUN     = $FF45   ; Copy+run file (rd_idx = entry index)
-OS_RD_FREE    = $FF48   ; Print free space to ACIA
-OS_RD_CPY     = $FF4B   ; memcpy rd_src→rd_dst, rd_size_hi:lo bytes
+OS_SHELL      = $FF36   ; Enter OS shell (does not return)
+OS_RD_INIT    = $FF39   ; Format/initialise RAMDisk
+OS_RD_LIST    = $FF3C   ; Print directory listing to ACIA
+OS_RD_FIND    = $FF3F   ; Find file (os_ptr→name) → rd_idx; C=0 found
+OS_RD_SAVE    = $FF42   ; Save RAM region to RAMDisk (see ZP args below)
+OS_RD_DEL     = $FF45   ; Delete file (rd_idx = entry index)
+OS_RD_RUN     = $FF48   ; Copy+run file (rd_idx = entry index)
+OS_RD_FREE    = $FF4B   ; Print free space to ACIA
+OS_RD_CPY     = $FF4E   ; memcpy rd_src→rd_dst, rd_size_hi:lo bytes
 
 ; ============================================================
-; Part 2b – VFS / file-descriptor API ($FF4E+)
+; Part 2b – VFS / file-descriptor API ($FF51+)
 ; ============================================================
-; Devices: CON  NULL  VIA1  VIA2
+; Devices: CON  NULL  VIA1  VIA2  PICO (write-only PicoVGA)
 ; Pre-opened: FD 0 = stdin (CON), FD 1 = stdout (CON), FD 2 = stderr (CON)
 ; User FDs:   FD 3..5  (opened by OS_FOPEN, closed by OS_FCLOSE)
 ;
@@ -97,11 +97,17 @@ OS_RD_CPY     = $FF4B   ; memcpy rd_src→rd_dst, rd_size_hi:lo bytes
 ;   BRA loop
 ; done: JSR OS_FCLOSE
 
-OS_FIO_INIT   = $FF4E   ; Init FD table, open FD 0/1/2 as CON
-OS_FOPEN      = $FF51   ; Open file/device (A=name_lo, X=name_hi) → A=fd
-OS_FCLOSE     = $FF54   ; Close fd (X=fd)
-OS_FGETC      = $FF57   ; Read byte (X=fd) → A; C=1 EOF
-OS_FPUTC      = $FF5A   ; Write byte (A=byte, X=fd) → C=1 error
+OS_FIO_INIT   = $FF51   ; Init FD table, open FD 0/1/2 as CON
+OS_FOPEN      = $FF54   ; Open file/device (A=name_lo, X=name_hi) → A=fd
+OS_FCLOSE     = $FF57   ; Close fd (X=fd)
+OS_FGETC      = $FF5A   ; Read byte (X=fd) → A; C=1 EOF
+OS_FPUTC      = $FF5D   ; Write byte (A=byte, X=fd) → C=1 error
+
+; PicoVGA calls do not detect the card or provide write pacing.
+PICO_PUTC     = $FF60   ; A=character/control code; C=0
+PICO_CLEAR    = $FF63   ; Clear screen, preserve control bits; modifies A
+PICO_COLOR    = $FF66   ; A=foreground + 16*background
+PICO_CURSOR   = $FF69   ; X=column 0-39, Y=row 0-24
 
 ; ============================================================
 ; Part 3 – OS zero page variable addresses
@@ -166,6 +172,15 @@ VIA2_BASE     = $CC80   ; IC16 – JP8 parallel port / IRQ1
 
 IRQ_LATCH_R   = $C480   ; Read IRQ status (74HC574 latch)
 IRQ_LATCH_W   = $C400   ; Write/ACK IRQ
+
+PICO_DATA     = $CF00
+PICO_ADDR_LO  = $CF01
+PICO_ADDR_HI  = $CF02
+PICO_MEMORY   = $CF03
+PICO_X        = $CF04
+PICO_Y        = $CF05
+PICO_REG_COLOR = $CF06
+PICO_CONTROL  = $CF07
 
 ; ============================================================
 ; Part 6 – Convenience macros

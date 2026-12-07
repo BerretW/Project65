@@ -60,6 +60,7 @@ bas_wsp:  .res 1   ; $64      WHILE stack depth (0-8)
 .segment "BSS"
 
 bas_vars:      .res 52   ; variables A-Z (A=+0, B=+2, …, Z=+50), 16-bit each
+bas_for_var:   .res 1    ; variable index currently being parsed by FOR
 bas_for_stk:   .res 56   ; 8 × 7: var_id(1)+to_lo+hi(2)+step_lo+hi(2)+body_lo+hi(2)
 bas_whl_stk:   .res 32   ; 8 × 4: cond_lo+hi(2)+body_lo+hi(2)
 bas_gsb_stk:   .res 16   ; 8 × 2: ret_lo+hi
@@ -256,8 +257,16 @@ _bas_run_loop:
     LDA bas_lp+1
     ADC #0
     STA bas_ip+1
+@stmt:
     JSR _bas_exec_stmt        ; C=0 advance; C=1 bas_lp already set
     BCS _bas_run_loop
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #':'
+    BNE @next_line
+    JSR _bas_skip_ip
+    BRA @stmt
+@next_line:
     JSR _bas_next_line
     JMP _bas_run_loop
 @prog_end:
@@ -430,7 +439,15 @@ _bas_exec_direct:
     BCS @d6
     RTS                     ; return to _basic_main → back to shell
 @d6:
+@d_stmt:
     JSR _bas_exec_stmt      ; fall through to statement exec
+    BCS @done
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #':'
+    BNE @done
+    JSR _bas_skip_ip
+    BRA @d_stmt
 @done: RTS
 
 ; ============================================================
@@ -448,6 +465,14 @@ _bas_exec_stmt:
     STA bas_rhs+1
     JSR _bas_check_kw
     BCS @s1
+@rem_skip:
+    LDA (bas_ip)
+    BEQ @rem_done
+    INC bas_ip
+    BNE @rem_skip
+    INC bas_ip+1
+    BRA @rem_skip
+@rem_done:
     CLC
     RTS
 @s1:
@@ -803,7 +828,7 @@ _bas_stmt_for:
     jcs @for_err
     SEC
     SBC #'A'
-    STA bas_tmp             ; var_id (lo); bas_tmp+1 unused
+    STA bas_for_var
     INC bas_ip
     BNE @for_eq
     INC bas_ip+1
@@ -818,7 +843,7 @@ _bas_stmt_for:
 @for_fr:
     JSR _bas_skip_spaces
     JSR _bas_expr   ; from → bas_acc
-    LDA bas_tmp
+    LDA bas_for_var
     JSR _bas_set_var   ; var = from
     JSR _bas_skip_spaces
     ; TO
@@ -877,7 +902,7 @@ _bas_stmt_for:
     PLA
     STA bas_lp
     ; Push entry to bas_for_stk[X]
-    LDA bas_tmp
+    LDA bas_for_var
     STA bas_for_stk,X   ; var_id
     LDA bas_tmp2
     STA bas_for_stk+1,X   ; to_lo
@@ -952,7 +977,9 @@ _bas_stmt_next:
     STA bas_acc+1
     ; Store new value
     LDA bas_tmp
+    PHX
     JSR _bas_set_var
+    PLX
 
     ; OPRAVA 3: Znaménkové porovnání mezí
     LDA bas_for_stk+4,X
@@ -2098,13 +2125,13 @@ _bas_store_line:
     BEQ @sl_ins   ; sentinel
 @sl_fi_chk:
     ; Compare bas_lp line number vs bas_lnum
-    LDA (bas_lp)
-    CMP bas_lnum
-    BCC @sl_fi_next   ; this line < target: skip
-    BNE @sl_ins                                       ; this line > target: insert here
     LDY #1
     LDA (bas_lp),Y
     CMP bas_lnum+1
+    BCC @sl_fi_next   ; this line < target: skip
+    BNE @sl_ins       ; this line > target: insert here
+    LDA (bas_lp)
+    CMP bas_lnum
     BCS @sl_ins
 @sl_fi_next:
     JSR _bas_next_line

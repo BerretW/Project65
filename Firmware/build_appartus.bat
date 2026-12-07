@@ -98,7 +98,7 @@ REM    1. crt0 (definuje _init = RESET vektor)
 REM    2. main_appartus
 REM    3. spolecne moduly
 REM    4. jumptable (JMPTBL od $FF00)
-REM    5. appartus_jmptbl_ext (JMPTBL pokracovani od $FF33)
+REM    5. appartus_jmptbl_ext (JMPTBL pokracovani od $FF36)
 REM    6. OS moduly
 REM    7. none.lib
 REM ----------------------------------------------------------
