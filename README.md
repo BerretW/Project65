@@ -250,6 +250,8 @@ The TCP serial port (default `127.0.0.1:6551`) allows PuTTY, netcat, or `uploade
 ### tools/uploader.py
 
 Python/tkinter GUI for uploading firmware to the real board or the emulator.
+The window can be resized; use **A-** and **A+** below the terminal to adjust
+the interface and terminal font from 8 to 20 pt.
 
 **Dependencies:**
 
@@ -271,7 +273,18 @@ The uploader does not clear the existing program or run the
 uploaded one: use `NEW` before uploading if desired, then `LIST` or `RUN`.
 An interrupted transfer may leave a partially updated program.
 
-**Bootloader protocol:**
+**Intel HEX upload:** Leave AppartusOS at its `>` shell prompt, select a `.hex`
+file and click **Nahrát a spustit**. The uploader sends `LOAD`, waits for
+the iHEX prompt, transfers the records, and checks for the firmware's `iHEX OK.`
+response. It does not send the bootloader's `h` command. For a contiguous
+program image in `$0200–$5FFF`, it then saves the loaded region to the RAMDisk
+using the filename (up to 8 characters) and runs it. If that name already
+exists, it selects a free suffixed name. Non-contiguous or out-of-range HEX is
+loaded but not automatically saved or run. Each saved program uses a RAMDisk
+entry and space; use `DIR` and `FREE` to inspect it.
+
+**Bootloader protocol** (for bootloader sessions; not used by the AppartusOS
+Intel HEX upload button):
 
 | Command | Action |
 | ------- | ------ |
@@ -292,14 +305,10 @@ cd Firmware && build_appartus.bat
 # 2. Start emulator
 cargo run --manifest-path emulator/Cargo.toml -- Firmware/output/APPARTUS_OS.bin
 
-# 3. In emulator terminal — send a program via Intel HEX
-> LOAD
-  (paste or send .hex file via uploader.py over TCP)
+# 3. Keep AppartusOS at its shell prompt, select a .hex file in uploader.py,
+#    and click "Nahrát a spustit" (it sends LOAD, SAVE, and RUN automatically)
 
-# 4. Save and run
-> SAVE HELLO 6090 0100
-> DIR
-> RUN HELLO
+# 4. The uploader saves the program to RAMDisk and starts it automatically.
 ```
 
 ---

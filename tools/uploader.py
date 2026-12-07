@@ -8,6 +8,8 @@ Podporuje dva režimy připojení:
   - COM port  – reálný hardware (ACIA R6551, 19200 Bd, 8N1)
   - TCP       – emulátor p65emu (výchozí 127.0.0.1:6551)
 
+Přenos souboru .hex přes uploader používá AppartusOS příkaz LOAD.
+
 Protokol bootloaderu:
   w  – nahrání raw binary (přesně 8192 B → $6000–$7FFF)
   h  – nahrání Intel HEX (libovolná adresa)
@@ -20,6 +22,7 @@ Závislosti: pip install pyserial
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+from tkinter import font as tkfont
 import serial
 import serial.tools.list_ports
 import threading
@@ -37,6 +40,11 @@ DEFAULT_TCP_HOST = "127.0.0.1"
 DEFAULT_TCP_PORT = "6551"
 BASIC_TIMEOUT = 15
 BASIC_PROMPT = b"\r\nBASIC> "
+IHEX_TIMEOUT = 15
+IHEX_LOAD_PROMPT = b"Send iHEX (ESC=abort)..."
+IHEX_LOAD_SUCCESS = b"iHEX OK."
+IHEX_LOAD_ERROR = b"?iHEX chksum."
+APPARTUS_SHELL_PROMPT = b"> "
 
 
 def read_basic_lines(path: str) -> list[bytes]:
@@ -90,6 +98,216 @@ def send_basic(conn, responses: queue.Queue, lines: list[bytes], progress):
         conn.write(b"\r")
         receive(BASIC_PROMPT)
         progress(index)
+
+
+def send_appartus_hex(conn, responses: queue.Queue, payload: bytes, progress):
+    """Ask the AppartusOS shell to LOAD, then send and verify Intel HEX."""
+    pending = bytearray()
+
+    def receive(expected: bytes, timeout_message: str, failures=()):
+        deadline = time.monotonic() + IHEX_TIMEOUT
+        while True:
+            for marker, message in failures:
+                if marker in pending:
+                    raise ValueError(message)
+            marker_index = pending.find(expected)
+            if marker_index >= 0:
+                del pending[:marker_index + len(expected)]
+                return
+            if not conn.is_open:
+                raise ConnectionError("Spojení bylo přerušeno.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(timeout_message)
+            try:
+                pending.extend(responses.get(timeout=min(remaining, 0.1)))
+            except queue.Empty:
+                continue
+
+    conn.write(b"LOAD\r")
+    receive(
+        IHEX_LOAD_PROMPT,
+        "AppartusOS nepotvrdil LOAD. Zkontroluj, zda je shell na promptu.",
+        ((b"?Cmd:", "AppartusOS nepřijal příkaz LOAD."),),
+    )
+
+    sent = 0
+    for offset in range(0, len(payload), CHUNK_SIZE):
+        if not conn.is_open:
+            raise ConnectionError("Spojení bylo přerušeno.")
+        chunk = payload[offset:offset + CHUNK_SIZE]
+        conn.write(chunk)
+        sent += len(chunk)
+        progress(sent)
+
+    receive(
+        IHEX_LOAD_SUCCESS,
+        "AppartusOS nedokončil načtení Intel HEX.",
+        ((IHEX_LOAD_ERROR,
+          "AppartusOS nahlásil chybu kontrolního součtu Intel HEX."),),
+    )
+    receive(
+        APPARTUS_SHELL_PROMPT,
+        "AppartusOS se po načtení nevrátil do shellu.",
+    )
+
+
+def send_appartus_command(conn, responses: queue.Queue, command: str,
+                          failures=()) -> bytes:
+    """Send one shell command and return its response before the next prompt."""
+    conn.write(command.encode("ascii") + b"\r")
+    pending = bytearray()
+    deadline = time.monotonic() + IHEX_TIMEOUT
+    while True:
+        for marker, message in failures:
+            if marker in pending:
+                raise ValueError(message)
+        prompt_index = pending.find(APPARTUS_SHELL_PROMPT)
+        if prompt_index >= 0:
+            return bytes(pending[:prompt_index])
+        if not conn.is_open:
+            raise ConnectionError("Spojení bylo přerušeno.")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"AppartusOS neodpověděl na příkaz {command}.")
+        try:
+            pending.extend(responses.get(timeout=min(remaining, 0.1)))
+        except queue.Empty:
+            continue
+
+
+def validate_ihex_records(records: list[str]):
+    if not records:
+        raise ValueError("Prázdný Intel HEX soubor.")
+    eof_seen = False
+    for index, record in enumerate(records):
+        try:
+            raw = bytes.fromhex(record[1:])
+        except ValueError as exc:
+            raise ValueError(f"Neplatný Intel HEX záznam {index + 1}.") from exc
+        if (not record.startswith(":") or len(raw) < 5
+                or len(raw) != raw[0] + 5 or sum(raw) & 0xFF):
+            raise ValueError(f"Neplatný Intel HEX záznam {index + 1}.")
+        if eof_seen:
+            raise ValueError("Za EOF záznamem jsou další Intel HEX záznamy.")
+        address = int.from_bytes(raw[1:3], "big")
+        record_type = raw[3]
+        data = raw[4:-1]
+        if record_type == 0 and address + raw[0] > 0x10000:
+            raise ValueError("Intel HEX datový záznam překračuje 16bitovou adresu.")
+        if record_type in (2, 4) and int.from_bytes(data, "big"):
+            raise ValueError(
+                "AppartusOS LOAD nepodporuje rozšířené adresy nad 64 KB."
+            )
+        if record_type == 1:
+            if raw[0] != 0 or address != 0 or index != len(records) - 1:
+                raise ValueError("Neplatný nebo předčasný Intel HEX EOF záznam.")
+            eof_seen = True
+    if not eof_seen:
+        raise ValueError("Intel HEX soubor neobsahuje EOF záznam.")
+
+
+def ihex_run_region(records: list[str]):
+    """Return (start, size) for a contiguous application-RAM image, if safe."""
+    regions = []
+    eof_seen = False
+    for record in records:
+        try:
+            raw = bytes.fromhex(record[1:])
+        except ValueError:
+            return None
+        if eof_seen or len(raw) < 5 or sum(raw) & 0xFF:
+            return None
+        count = raw[0]
+        address = int.from_bytes(raw[1:3], "big")
+        record_type = raw[3]
+        data = raw[4:-1]
+        if len(data) != count:
+            return None
+
+        if record_type == 0:
+            if count:
+                end = address + count
+                if end > 0x10000:
+                    return None
+                regions.append((address, end))
+        elif record_type in (2, 4):
+            if count != 2 or address != 0:
+                return None
+            if int.from_bytes(data, "big"):
+                return None
+        elif record_type in (3, 5):
+            return None
+        elif record_type == 1:
+            if count != 0 or address != 0:
+                return None
+            eof_seen = True
+        else:
+            return None
+
+    if not eof_seen or not regions:
+        return None
+    regions.sort()
+    start, end = regions[0]
+    for region_start, region_end in regions[1:]:
+        if region_start != end:
+            return None
+        end = region_end
+    if start < 0x0200 or end > 0x6000:
+        return None
+    return start, end - start
+
+
+def ramdisk_names(directory: bytes) -> set[str]:
+    names = set()
+    for line in directory.decode("ascii", errors="replace").splitlines():
+        if line.startswith("#") or len(line) < 10 or line[1] != " ":
+            continue
+        name = line[2:10].strip().upper()
+        if re.fullmatch(r"[A-Z0-9_]{1,8}", name):
+            names.add(name)
+    return names
+
+
+def choose_ramdisk_name(filename: str, existing: set[str]) -> str:
+    if len(existing) >= 16:
+        raise ValueError("RAMDisk má obsazeno všech 16 souborů.")
+    stem = os.path.splitext(os.path.basename(filename))[0].upper()
+    base = re.sub(r"[^A-Z0-9_]", "", stem)[:8] or "PROGRAM"
+    if base not in existing:
+        return base
+    for suffix_value in range(1, 16):
+        suffix = f"{suffix_value:X}"
+        candidate = base[:8 - len(suffix)] + suffix
+        if candidate not in existing:
+            return candidate
+    raise ValueError("RAMDisk má obsazeno všech 16 názvů souborů.")
+
+
+def save_and_run_appartus_program(conn, responses: queue.Queue, filename: str,
+                                  address: int, size: int) -> str:
+    directory = send_appartus_command(
+        conn,
+        responses,
+        "DIR",
+        ((b"RAMDisk not formatted",
+          "RAMDisk není naformátovaný; použij FORMAT v AppartusOS."),),
+    )
+    name = choose_ramdisk_name(filename, ramdisk_names(directory))
+    saved = send_appartus_command(
+        conn,
+        responses,
+        f"SAVE {name} {address:04X} {size:04X}",
+        (
+            (b"?RAMDisk full or bad args.",
+             "AppartusOS nemohl uložit program; zkontroluj volné místo RAMDisku."),
+            (b"?Args.", "AppartusOS odmítl příkaz SAVE."),
+        ),
+    )
+    if b"Saved." not in saved:
+        raise ValueError("AppartusOS nepotvrdil uložení programu.")
+    conn.write(f"RUN {name}\r".encode("ascii"))
+    return name
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +404,7 @@ class TerminalWidget(tk.Frame):
     CR, LF, CRLF a BS (0x08) ze vzdálené strany.
     """
 
-    def __init__(self, parent, send_callback=None, **kwargs):
+    def __init__(self, parent, send_callback=None, font=None, **kwargs):
         super().__init__(parent, **kwargs)
         self._send_cb = send_callback
         self._input_buf: list[str] = []
@@ -196,7 +414,7 @@ class TerminalWidget(tk.Frame):
             bg="#000000", fg="#c8ffc8",
             insertbackground="#c8ffc8",
             selectbackground="#1a4a1a",
-            font=("Courier New", 10),
+            font=font or ("Courier New", 10),
             wrap="char",
             width=64, height=20,
             relief="flat",
@@ -363,9 +581,18 @@ class P65Uploader:
         self._upload_in_progress = False
         self._upload_total = UPLOAD_SIZE
         self._basic_responses = None
+        self._hex_responses = None
+        self._font_size = 10
+        self._ui_font = tkfont.nametofont("TkDefaultFont", root=root).copy()
+        self._ui_font.configure(size=self._font_size)
+        self._terminal_font = tkfont.Font(
+            root=root, family="Courier New", size=self._font_size
+        )
 
         root.title("P65 SBC Uploader")
-        root.resizable(False, False)
+        root.geometry("800x700")
+        root.minsize(640, 520)
+        root.resizable(True, True)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._build_ui()
@@ -377,6 +604,10 @@ class P65Uploader:
     # -----------------------------------------------------------------------
     def _build_ui(self):
         PAD = dict(padx=6, pady=4)
+        ttk.Style(self.root).configure(".", font=self._ui_font)
+
+        self.root.grid_columnconfigure(0, weight=1)
+        self.root.grid_rowconfigure(3, weight=1)
 
         # ── Připojení ───────────────────────────────────────────────────────
         frm_conn = ttk.LabelFrame(self.root, text="Připojení")
@@ -399,6 +630,7 @@ class P65Uploader:
         self.port_cb  = ttk.Combobox(self.frm_com, textvariable=self.port_var,
                                      width=16, state="readonly")
         self.port_cb.grid(row=0, column=1, **PAD)
+        self.frm_com.grid_columnconfigure(1, weight=1)
         self.btn_refresh = ttk.Button(self.frm_com, text="↺", width=3,
                                       command=self._refresh_ports)
         self.btn_refresh.grid(row=0, column=2, **PAD)
@@ -414,6 +646,7 @@ class P65Uploader:
         self.tcp_host_var = tk.StringVar(value=DEFAULT_TCP_HOST)
         ttk.Entry(self.frm_tcp, textvariable=self.tcp_host_var,
                   width=16).grid(row=0, column=1, **PAD)
+        self.frm_tcp.grid_columnconfigure(1, weight=1)
         ttk.Label(self.frm_tcp, text="Port:").grid(row=0, column=2, **PAD)
         self.tcp_port_var = tk.StringVar(value=DEFAULT_TCP_PORT)
         ttk.Entry(self.frm_tcp, textvariable=self.tcp_port_var,
@@ -436,12 +669,13 @@ class P65Uploader:
 
         self.file_var = tk.StringVar()
         ttk.Entry(frm_file, textvariable=self.file_var, width=46,
-                  state="readonly").grid(row=0, column=0, **PAD)
+                  state="readonly").grid(row=0, column=0, sticky="ew", **PAD)
         ttk.Button(frm_file, text="Vybrat soubor…",
                    command=self._pick_file).grid(row=0, column=1, **PAD)
         self.btn_upload = ttk.Button(frm_file, text="⬆  Nahrát",
                                      command=self._upload, state="disabled")
         self.btn_upload.grid(row=0, column=2, **PAD)
+        frm_file.grid_columnconfigure(0, weight=1)
 
         self.progress = ttk.Progressbar(frm_file, length=350,
                                         maximum=UPLOAD_SIZE, mode="determinate")
@@ -472,18 +706,54 @@ class P65Uploader:
         )
         frm_term.grid(row=3, column=0, columnspan=2, sticky="nsew", **PAD)
 
-        self.terminal = TerminalWidget(frm_term, send_callback=self._terminal_send)
+        self.terminal = TerminalWidget(
+            frm_term, send_callback=self._terminal_send,
+            font=self._terminal_font,
+        )
         self.terminal.grid(row=0, column=0, columnspan=2, sticky="nsew",
                            padx=6, pady=(4, 0))
         frm_term.grid_columnconfigure(0, weight=1)
 
-        ttk.Button(frm_term, text="Vymazat",
-                   command=self.terminal.clear).grid(
-            row=1, column=1, padx=(0, 6), pady=(2, 4), sticky="e")
+        frm_term.grid_rowconfigure(0, weight=1)
+        frm_term_actions = ttk.Frame(frm_term)
+        frm_term_actions.grid(
+            row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=(2, 4)
+        )
+        ttk.Label(frm_term_actions, text="Písmo").grid(row=0, column=0)
+        self.btn_font_down = ttk.Button(
+            frm_term_actions, text="A-", width=3,
+            command=lambda: self._set_font_size(-1),
+        )
+        self.btn_font_down.grid(row=0, column=1, padx=(6, 4))
+        self.lbl_font_size = ttk.Label(
+            frm_term_actions, text=f"{self._font_size} pt", width=5, anchor="center"
+        )
+        self.lbl_font_size.grid(row=0, column=2)
+        self.btn_font_up = ttk.Button(
+            frm_term_actions, text="A+", width=3,
+            command=lambda: self._set_font_size(1),
+        )
+        self.btn_font_up.grid(row=0, column=3, padx=(4, 10))
+        ttk.Button(
+            frm_term_actions, text="Vymazat", command=self.terminal.clear
+        ).grid(row=0, column=4, sticky="e")
+        frm_term_actions.grid_columnconfigure(4, weight=1)
 
         style = ttk.Style()
         style.configure("green.TButton", foreground="darkgreen")
         style.configure("red.TButton",   foreground="darkred")
+
+    def _set_font_size(self, delta: int):
+        self._font_size = max(8, min(20, self._font_size + delta))
+        self._ui_font.configure(size=self._font_size)
+        self._terminal_font.configure(size=self._font_size)
+        self.lbl_font_size.configure(text=f"{self._font_size} pt")
+        self.btn_font_down.configure(
+            state="disabled" if self._font_size == 8 else "normal"
+        )
+        self.btn_font_up.configure(
+            state="disabled" if self._font_size == 20 else "normal"
+        )
 
     # -----------------------------------------------------------------------
     def _on_mode_change(self):
@@ -562,6 +832,9 @@ class P65Uploader:
             if data:
                 self.rx_queue.put(data)
                 responses = self._basic_responses
+                if responses is not None:
+                    responses.put(data)
+                responses = self._hex_responses
                 if responses is not None:
                     responses.put(data)
             else:
@@ -672,7 +945,7 @@ class P65Uploader:
                 )
             except Exception:
                 self._log(f"Soubor: {os.path.basename(path)}  ({size} B)\n", "info")
-            self.btn_upload.config(text="⬆  Nahrát (h) ihex")
+            self.btn_upload.config(text="⬆  Nahrát a spustit")
         elif ext == ".bas":
             self._log(f"Soubor: {os.path.basename(path)}  ({size} B, BASIC)\n", "info")
             self.btn_upload.config(text="⬆  Nahrát BASIC")
@@ -792,66 +1065,88 @@ class P65Uploader:
             self.root.after(0, self.btn_upload.config, {"state": "normal"})
 
     # -----------------------------------------------------------------------
-    # Intel HEX (příkaz 'h')
+    # Intel HEX (AppartusOS LOAD)
     # -----------------------------------------------------------------------
     def _do_upload_hex(self, path: str):
         self._upload_in_progress = True
         self.root.after(0, self.btn_upload.config, {"state": "disabled"})
+        hex_loaded = False
         try:
-            with open(path) as f:
+            conn = self.conn
+            if not conn or not conn.is_open:
+                raise ConnectionError("Nejprve se připoj.")
+            with open(path, encoding="ascii") as f:
                 raw_lines = f.readlines()
 
             records = [l.strip() for l in raw_lines if l.strip().startswith(":")]
-            if not records:
-                self.root.after(0, self._log,
-                                "Prázdný nebo neplatný .hex soubor.\n", "error")
-                return
-
+            validate_ihex_records(records)
+            run_region = ihex_run_region(records)
             data_recs = sum(
-                1 for r in records if not r.upper().startswith(":00000001")
+                1 for r in records if r[7:9].upper() == "00"
             )
             payload = b"".join((r + "\r\n").encode("ascii") for r in records)
             total   = len(payload)
             self._upload_total = total
+            responses = queue.Queue()
+            self._hex_responses = responses
 
             self.root.after(0, self.progress.config,
                             {"maximum": total, "value": 0})
             self.root.after(
                 0, self._log,
-                f"→ H  (Intel HEX, {data_recs} záznamů, {total} B)\n", "info",
+                f"→ LOAD  (Intel HEX, {data_recs} datových záznamů, "
+                f"{total} B)\n",
+                "info",
             )
 
-            self.conn.write(b"h")
-            time.sleep(0.2)
-
-            sent = 0
-            for i in range(0, len(payload), CHUNK_SIZE):
-                if not (self.conn and self.conn.is_open):
-                    self.root.after(0, self._log,
-                                    "Přenos přerušen – spojení ztraceno.\n", "error")
-                    return
-                chunk = payload[i:i + CHUNK_SIZE]
-                self.conn.write(chunk)
-                sent += len(chunk)
-                self.root.after(0, self._update_progress,
-                                sent, sent * 100 // total)
-
-            self.root.after(
-                0, self._log,
-                f"Přenos HEX dokončen ({data_recs} záznamů). "
-                f"Čekám na odpověď firmwaru…\n", "info",
+            send_appartus_hex(
+                conn,
+                responses,
+                payload,
+                lambda sent: self.root.after(
+                    0, self._update_progress, sent, sent * 100 // total
+                ),
             )
+            hex_loaded = True
+
+            if run_region:
+                address, size = run_region
+                name = save_and_run_appartus_program(
+                    conn, responses, path, address, size
+                )
+                self.root.after(
+                    0, self._log,
+                    f"iHEX OK; uloženo jako {name}, spuštěn příkaz RUN {name}.\n",
+                    "info",
+                )
+            else:
+                self.root.after(
+                    0, self._log,
+                    "iHEX OK; automatické SAVE/RUN přeskočeno: "
+                    "HEX není souvislý program v RAM $0200-$5FFF.\n",
+                    "info",
+                )
             self.root.after(0, self.progress.config, {"value": total})
             self.root.after(0, self.lbl_progress.config, {"text": "100 %"})
-        except Exception as e:
+        except (OSError, serial.SerialException, UnicodeError, ValueError,
+                TimeoutError) as e:
+            message = (
+                "HEX načten, ale automatické uložení/spuštění selhalo"
+                if hex_loaded else "Chyba při nahrávání HEX"
+            )
             self.root.after(0, self._log,
-                            f"Chyba při nahrávání HEX: {e}\n", "error")
+                            f"{message}: {e}\n", "error")
         finally:
+            self._hex_responses = None
             self._upload_in_progress = False
-            self.root.after(0, self.btn_upload.config, {"state": "normal"})
+            self.root.after(0, self._finish_hex_upload)
             self.root.after(0, self.progress.config,
                             {"maximum": UPLOAD_SIZE, "value": 0})
             self.root.after(0, self.lbl_progress.config, {"text": ""})
+
+    def _finish_hex_upload(self):
+        state = "normal" if self.conn and self.conn.is_open else "disabled"
+        self.btn_upload.config(state=state)
 
     # -----------------------------------------------------------------------
     def _update_progress(self, sent: int, pct: int):

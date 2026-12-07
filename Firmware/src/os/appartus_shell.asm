@@ -312,6 +312,11 @@ _cmd_save:
     BCS @bad_args
     STA rd_size_lo
     STX rd_size_hi
+    ; Parsing size reuses os_arg0/1; restore the load address for _rd_save.
+    LDA rd_src
+    STA os_arg0
+    LDA rd_src+1
+    STA os_arg1
     ; Set up os_ptr → os_name
     LDA #<os_name
     LDX #>os_name
