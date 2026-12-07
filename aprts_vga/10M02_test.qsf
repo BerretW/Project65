@@ -40,6 +40,8 @@
 set_global_assignment -name FAMILY "MAX 10"
 set_global_assignment -name DEVICE 10M02SCE144C8G
 set_global_assignment -name TOP_LEVEL_ENTITY aprts_bus
+# The SC device cannot initialize block ROMs; keep small audio LUTs in logic.
+set_global_assignment -name AUTO_ROM_RECOGNITION OFF
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 25.1STD.0
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "18:37:13  JULY 24, 2026"
 set_global_assignment -name LAST_QUARTUS_VERSION "24.1std.0 Lite Edition"
@@ -56,7 +58,12 @@ set_global_assignment -name EDA_GENERATE_FUNCTIONAL_NETLIST OFF -section_id eda_
 set_global_assignment -name EDA_GENERATE_FUNCTIONAL_NETLIST OFF -section_id eda_board_design_symbol
 set_global_assignment -name EDA_GENERATE_FUNCTIONAL_NETLIST OFF -section_id eda_board_design_signal_integrity
 set_global_assignment -name EDA_GENERATE_FUNCTIONAL_NETLIST OFF -section_id eda_board_design_boundary_scan
-set_global_assignment -name VERILOG_FILE aprts_vga.v
+set_global_assignment -name VERILOG_FILE aprts_bus.v
+set_global_assignment -name VERILOG_FILE aprts_audio.v
+set_global_assignment -name VERILOG_FILE sram_controller.v
+set_global_assignment -name VERILOG_FILE vga_timing.v
+set_global_assignment -name VERILOG_FILE vga_video_gen.v
+set_global_assignment -name SDC_FILE 10M02_test.sdc
 set_location_assignment PIN_27 -to lv_cs
 set_location_assignment PIN_14 -to lv_addr[0]
 set_location_assignment PIN_19 -to lv_addr[1]
@@ -100,8 +107,6 @@ set_location_assignment PIN_65 -to sram_data[4]
 set_location_assignment PIN_67 -to sram_data[5]
 set_location_assignment PIN_68 -to sram_data[6]
 set_location_assignment PIN_69 -to sram_data[7]
-set_global_assignment -name SDC_FILE SDC1.sdc
-set_global_assignment -name VERILOG_FILE aprts_bus.v
 set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
 set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top

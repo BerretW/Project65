@@ -55,8 +55,8 @@ module aprts_bus (
     output [2:0] red,
     output [2:0] green,
     output [2:0] blue,
-    output hsync,
-    output vsync,
+    output reg hsync,
+    output reg vsync,
 
     output [18:0] sram_addr,
     inout  [7:0]  sram_data,
@@ -80,20 +80,46 @@ module aprts_bus (
     reg [7:0] addr_mid       = 8'h00;
     reg [7:0] addr_lo        = 8'h00;
     reg [7:0] write_val      = 8'h00;
-    reg       write_req      = 1'b0;
+    reg write_req      = 1'b0;
+    reg [18:0] write_addr = 19'h0;
 
     reg fpga_reset_req = 1'b0;
 
     // Full 19-bit address for CPU access to SRAM
     wire [18:0] cpu_addr_full = {addr_hi[2:0], addr_mid, addr_lo};
 
-    // Edge detector for write cycles
-    reg write_active_last = 1'b0;
-    wire write_active = !lv_cs && !n_mem_w;
-    wire write_en = write_active && !write_active_last;
+    // Capture data at the end of the 6502 write phase, then synchronize a
+    // toggle into the FPGA clock domain. The bus payload remains stable until
+    // the next CPU write.
+    reg bus_write_toggle = 1'b0;
+    reg [3:0] bus_write_addr = 4'h0;
+    reg [7:0] bus_write_data = 8'h00;
+    reg [1:0] write_toggle_sync = 2'b00;
+    reg write_toggle_seen = 1'b0;
+    wire write_en = write_toggle_sync[1] != write_toggle_seen;
+    wire fpga_reset = !n_reset || fpga_reset_req;
+
+    always @(posedge n_mem_w or negedge n_reset) begin
+        if (!n_reset) begin
+            bus_write_toggle <= 1'b0;
+            bus_write_addr <= 4'h0;
+            bus_write_data <= 8'h00;
+        end else if (!lv_cs) begin
+            bus_write_addr <= lv_addr;
+            bus_write_data <= lv_data;
+            bus_write_toggle <= !bus_write_toggle;
+        end
+    end
 
     always @(posedge clk) begin
-        write_active_last <= write_active;
+        if (!n_reset) begin
+            write_toggle_sync <= 2'b00;
+            write_toggle_seen <= 1'b0;
+        end else begin
+            write_toggle_sync <= {write_toggle_sync[0], bus_write_toggle};
+            if (write_en)
+                write_toggle_seen <= write_toggle_sync[1];
+        end
     end
 
     // =============================================================
@@ -104,35 +130,50 @@ module aprts_bus (
     wire [9:0] h_cnt;
     wire [9:0] v_cnt;
     wire video_on;
+    wire timing_hsync;
+    wire timing_vsync;
+    wire [18:0] cursor_addr = {addr_hi[2:0], addr_mid, addr_lo};
 
     vga_timing u_vga_timing (
         .clk(clk),
-        .reset(fpga_reset_req),
+        .reset(fpga_reset),
         .h_cnt(h_cnt),
         .v_cnt(v_cnt),
-        .hsync(hsync),
-        .vsync(vsync),
+        .hsync(timing_hsync),
+        .vsync(timing_vsync),
         .video_on(video_on)
     );
 
+    // Match the extra font RAM / pixel pipeline stage in both display modes.
+    always @(posedge clk) begin
+        if (fpga_reset) begin
+            hsync <= 1'b1;
+            vsync <= 1'b1;
+        end else begin
+            hsync <= timing_hsync;
+            vsync <= timing_vsync;
+        end
+    end
+
     // 2. VGA Video & Text Generator (Font memory & pixel routing)
     wire [18:0] active_vga_addr;
-    wire font_write_en = (write_en && (mode == 8'h0D) && (lv_addr == 4'h4));
+    wire font_write_en = (write_en && (mode == 8'h0D) && (bus_write_addr == 4'h4));
     wire [9:0] font_addr = {addr_hi[6:0], addr_mid[2:0]};
     wire [7:0] font_read_data;
 
     vga_video_gen u_vga_video_gen (
         .clk(clk),
-        .reset(fpga_reset_req),
+        .reset(fpga_reset),
         .h_cnt(h_cnt),
         .v_cnt(v_cnt),
         .video_on(video_on),
         .mode(mode),
         .reg_bg_color(reg_bg_color),
+        .cursor_addr(cursor_addr),
         .clear_busy(clear_busy),
         .font_write_en(font_write_en),
         .font_addr(font_addr),
-        .font_write_data(lv_data),
+        .font_write_data(bus_write_data),
         .font_read_data(font_read_data),
         .sram_data(sram_data),
         .active_vga_addr(active_vga_addr),
@@ -142,20 +183,25 @@ module aprts_bus (
     );
 
     // 3. SRAM Controller & Memory Clear Engine
-    wire clear_start = (write_en && (lv_addr == 4'hF));
+    wire clear_start = (write_en && (bus_write_addr == 4'hF));
     wire clear_busy;
     wire [7:0] sram_read_val;
+    wire write_done;
+    wire sram_write_busy;
 
     sram_controller u_sram_controller (
         .clk(clk),
-        .reset(fpga_reset_req),
+        .reset(fpga_reset),
         .clear_start(clear_start),
         .clear_busy(clear_busy),
-        .cpu_addr_full(cpu_addr_full),
+        .cpu_addr_full(write_addr),
         .write_req(write_req),
         .write_val(write_val),
+        .write_done(write_done),
+        .write_busy(sram_write_busy),
         .lv_cs(lv_cs),
         .n_mem_r(n_mem_r),
+        .n_mem_w(n_mem_w),
         .lv_addr(lv_addr),
         .sram_read_val(sram_read_val),
         .video_on(video_on),
@@ -169,14 +215,14 @@ module aprts_bus (
 
     // 4. Audio Synthesizer (4-channel DDS / ADSR Engine & I2S transmitter)
     wire [7:0] audio_read_val;
-    wire audio_write_en = write_en && (lv_addr == 4'h5 || lv_addr == 4'h6);
+    wire audio_write_en = write_en && (bus_write_addr == 4'h5 || bus_write_addr == 4'h6);
 
     aprts_audio u_aprts_audio (
         .clk(clk),
-        .reset(fpga_reset_req),
+        .reset(fpga_reset),
         .write_en(audio_write_en),
-        .lv_addr(lv_addr),
-        .lv_data(lv_data),
+        .lv_addr(bus_write_addr),
+        .lv_data(bus_write_data),
         .audio_read_val(audio_read_val),
         .pcm_bck(pcm_bck),
         .pcm_din(pcm_din),
@@ -188,47 +234,61 @@ module aprts_bus (
     // CPU INTERFACE & REGISTER WRITES
     // =============================================================
     always @(posedge clk) begin
-        fpga_reset_req <= 1'b0;
-
-        if (write_en) begin
-            case (lv_addr)
-                4'h0: reg_bg_color <= lv_data;
-                4'h1: addr_hi      <= lv_data;
-                4'h2: addr_mid     <= lv_data;
-                4'h3: addr_lo      <= lv_data;
-                4'h4: begin
-                    if (mode != 8'h0D) begin
-                        write_req <= 1'b1;
-                        write_val <= lv_data;
-                    end
-                end
-                4'hD: begin
-                    mode <= lv_data;
-                    if (lv_data == 8'h0E) begin
-                        reg_bg_color   <= 8'h00;
-                        addr_hi        <= 8'h00;
-                        addr_mid       <= 8'h00;
-                        addr_lo        <= 8'h00;
-                        write_val      <= 8'h00;
-                        write_req      <= 1'b0;
-                        fpga_reset_req <= 1'b1;
-                    end
-                end
-                default: ;
-            endcase
-        end
-
-        // Auto-increment logic
-        if (write_req && !clear_busy) begin
+        if (!n_reset) begin
+            reg_bg_color <= 8'h00;
+            mode <= 8'h00;
+            addr_hi <= 8'h00;
+            addr_mid <= 8'h00;
+            addr_lo <= 8'h00;
+            write_val <= 8'h00;
+            write_addr <= 19'h0;
             write_req <= 1'b0;
-            {addr_hi[2:0], addr_mid, addr_lo} <= cpu_addr_full + 19'd1;
+            fpga_reset_req <= 1'b0;
+        end else begin
+            fpga_reset_req <= 1'b0;
+
+            if (write_en) begin
+                case (bus_write_addr)
+                    4'h0: reg_bg_color <= bus_write_data;
+                    4'h1: addr_hi      <= bus_write_data;
+                    4'h2: addr_mid     <= bus_write_data;
+                    4'h3: addr_lo      <= bus_write_data;
+                    4'h4: begin
+                        if (mode != 8'h0D && !write_req && !clear_busy) begin
+                            write_req <= 1'b1;
+                            write_val <= bus_write_data;
+                            write_addr <= cpu_addr_full;
+                        end
+                    end
+                    4'hD: begin
+                        mode <= bus_write_data;
+                        if (bus_write_data == 8'h0E) begin
+                            reg_bg_color <= 8'h00;
+                            mode <= 8'h00;
+                            addr_hi <= 8'h00;
+                            addr_mid <= 8'h00;
+                            addr_lo <= 8'h00;
+                            write_val <= 8'h00;
+                            write_addr <= 19'h0;
+                            write_req <= 1'b0;
+                            fpga_reset_req <= 1'b1;
+                        end
+                    end
+                    default: ;
+                endcase
+            end
+
+            if (write_done && write_req) begin
+                write_req <= 1'b0;
+                {addr_hi[2:0], addr_mid, addr_lo} <= write_addr + 19'd1;
+            end
         end
     end
 
     // =============================================================
     // REGISTER READS (COMBINATIONAL)
     // =============================================================
-    wire addr_ready = !clear_busy && !write_req;
+    wire addr_ready = !clear_busy && !write_req && !sram_write_busy;
     reg [7:0] internal_read_val;
 
     always @(*) begin

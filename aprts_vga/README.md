@@ -1,5 +1,3 @@
-
-
 # APARTS_BUS – VGA & SRAM & Audio Controller for 6502
 
 `APARTS_BUS` je pokročilý hardwarový řadič určený pro 8bitové počítače se sběrnicí MOS 6502. Kombinuje v sobě **VGA grafický výstup**, správu **externí SRAM (až 512 KB / 19-bit adresa)**, uživatelsky definovatelný **textový/znakový generátor (font RAM)** a **4kanálový zvukový syntetizátor** kompatibilní s převodníkem PCM5102A (I2S).
@@ -26,6 +24,8 @@
 ## 1. Mapa registrů (Port Mapping)
 
 Řadič je na 6502 sběrnici mapován pomocí 4bitové adresy portu (`lv_addr` 0 až 15, tedy `4'h0` až `4'hF`).
+Na desce Project65 je FPGA karta na ISA DEV1, tedy od `$CE00` do `$CE0F`.
+Předpokladem je aktivní-low `!DEV1_CS` přivedené na `lv_cs`.
 
 |    Port (Hex)    | Název v HDL             | Funkce při ZÁPISU (`W`)                            | Funkce při ČTENÍ (`R`)                     |
 | :--------------: | :----------------------- | :----------------------------------------------------- | :---------------------------------------------- |
@@ -53,7 +53,7 @@ Určuje globální barvu pozadí pro grafické i textové režimy.
 
 Slouží jako 24bitový ukazatel (reálně využívajících 19 bitů pro SRAM o velikosti 512 KB, nebo bity pro adresaci fontu v režimu `0x0D`).
 
-* **Automatický inkrement:** Po každém zápisu dat na port **`0x4`** se tato 19bitová adresa **automaticky inkrementuje o +1**. Odpadá nutnost neustále ručně nastavovat adresu pro sekvenční zápisy.
+* **Automatický inkrement:** Po dokončení zápisu dat na port **`0x4`** se tato 19bitová adresa automaticky inkrementuje o +1. Před dalším zápisem do SRAM počkejte, dokud bit 0 statusu nebude 1.
 
 ### 💾 Datová brána (Port `0x4`)
 
@@ -84,19 +84,19 @@ Hardwarový syntetizátor disponuje 4 nezávislými kanály s podporou DDS gener
 
 Určuje chování celého řadiče:
 
-* **`0x00` až `0x0C`**: Grafické režimy (přímé mapování pixelů ze SRAM na VGA 640x480).
-* **`0x01`**: Textový režim 80×60 (statický kurzor).
-* **`0x02`**: Textový režim 80×60 s blikajícím kurzorem (~2 Hz).
+* **`0x00`, `0x03` až `0x0C`**: Grafické režimy (přímé mapování pixelů ze SRAM na VGA 640x480).
+* **`0x01`**: Textový režim 80×60 se statickým podtrženým kurzorem.
+* **`0x02`**: Textový režim 80×60 s blikajícím podtrženým kurzorem (2 Hz při 25 MHz `clk`).
 * **`0x0D`**: Režim editace fontu (přístup k interní `font_mem` přes port `0x4`).
-* **`0x0E`**: **Hardwarový reset** FPGA logiky (vyresetuje vnitřní čítače, vymaže audio a nastaví registry do počátečního stavu).
+* **`0x0E`**: Příkaz softwarového resetu FPGA logiky (resetuje čítače a audio, registry nastaví do výchozího režimu).
 * **`0x0F`**: Vypnutí obrazu (Blank screen – obrazovka zcela zčerná).
 
 ### 🧹 Status a mazání paměti (Port `0xF`)
 
-* **Zápis (jakákoliv hodnota):** Spustí bleskové hardwarové vymazání celé externí SRAM (vyplní 512 KB nulami).
+* **Zápis (jakákoliv hodnota):** Spustí vymazání celé externí SRAM (512 KiB) na nulu.
 * **Čtení:** Vrací stavový bajt `[0]` (`addr_ready`).
   * `1` = Řadič je připraven k přijímání příkazů a zápisům.
-  * `0` = Probíhá mazání SRAM (`clear_busy`) nebo zápis. **Před každým dalším zápisem je nutné testovat, zda je `addr_ready == 1`!**
+  * `0` = Probíhá mazání SRAM (`clear_busy`) nebo zápis.
 
 ---
 
@@ -104,6 +104,30 @@ Určuje chování celého řadiče:
 
 * **VGA Rozlišení:** 640 × 480 pixelů (časování 25 MHz pixel clock).
 * **Textový režim:** 80 sloupců × 60 řádků (při velikosti fontu 8×8 pixelů). Paměť textového bufferu zabírá v SRAM prvních 4800 bajtů (`0x0000` až `0x12BF`).
+* Font RAM používá synchronní dvouportovou M9K. Čip `10M02SC` nepodporuje inicializaci této RAM při konfiguraci; její počáteční obsah není zaručený. Před textovým režimem nahrajte všech 1024 bajtů přes režim `0x0D` (registr `$CE01` = kód znaku 0–127, `$CE02` = řádek 0–7, `$CE04` = data). V tomto režimu se adresa automaticky neposouvá.
+* Font i grafické pixely mají stejnou dvoustupňovou pipeline; HSYNC/VSYNC jsou zpožděny společně s RGB.
+
+### Build a ověření karty
+
+Quartus projekt je `aprts_vga/10M02_test.qpf`; používá všechny RTL moduly z této složky.
+`AUTO_ROM_RECOGNITION OFF` ponechává malé audio tabulky v logice, protože varianta SC nepodporuje jejich inicializaci v blokové ROM. Toto nastavení nevypíná inferenci zapisovatelné font RAM.
+Soubor `10M02_test.sdc` určuje pixelové hodiny 25 MHz. Časování externí CPU sběrnice (`!MEMW` a data) stále vyžaduje omezení podle skutečného zapojení, frekvence CPU a zpoždění převodníků úrovní; tento soubor neznamená úplné časové ověření desky.
+Po sestavení a naprogramování FPGA lze ověřit sběrnici programem `tools/aprts_vga/demo.asm`.
+Zkompilujte jej v `tools/aprts_vga` příkazem `build.bat`, nahrajte Intel HEX do RAM na `$3100`
+a spusťte jej v prostředí, které poskytuje ROM rutiny na `$FF15` a `$FF18`.
+Test ověřuje readback registru `$CE00`, vymazání a SRAM write/read přes `$CE04`, pak zapíše
+červený pixel do prvního framebuffer bajtu. Chybné čtení registru, SRAM nebo timeout se vypíše
+přes sériovou konzoli.
+Verze testu `diagnostic v2` nejprve vypíše `BG/MODE/STATUS` a pro vzory `00 FF 55 AA E0`
+porovná okamžité (`R`) i zpožděné (`LATE`) čtení `$CE00`. Současně zapíše opačný vzor do
+`$CE02`, aby rozlišila nezávislé adresy. Při neshodě dokončí výpis všech vzorů, ale SRAM
+nemaže a dál nepokračuje. Pro diagnostiku pošlete celý tento výpis; samotné `FAIL` neurčuje,
+zda chybí zápis, čtení, výběr karty nebo správný FPGA bitstream.
+
+Zápisové adresy a data se zachytí na konci aktivního-low `!MEMW` cyklu a požadavek se
+synchronizuje do FPGA `clk`. Hodnoty sběrnice musí být na této hraně platné a FPGA clock
+musí být dostatečně rychlý, aby zachytil každý CPU zápis. CPU SRAM přístupy mají přednost
+před VGA čtením; zápisy SRAM mají samostatný WE pulz a hold cyklus.
 
 ---
 
@@ -115,11 +139,11 @@ Následující ukázky demonstrují ovládání řadiče z 6502 v jazyce **BASIC
 
 ### Příklad 1: Inicializace a výpis textu v BASICu
 
-Předpokládejme, že řídicí porty řadiče jsou namapované na adrese `lví I/O` prostoru např. od `$DE00` do `$DE0F`.
+Předpokládejme mapování karty Project65 od `$CE00` do `$CE0F`.
 
 ```basic
-10 REM Definice adres portu APARTS_BUS (např. base = $DE00)
-20 BASE = 56832 
+10 REM Definice adres portu APARTS_BUS (base = $CE00)
+20 BASE = 52736
 30 REG_BG   = BASE + 0
 40 REG_AHI  = BASE + 1
 50 REG_AMID = BASE + 2
@@ -161,9 +185,9 @@ Tento kód v assembleru nastaví grafický režim `0x00`, nakreslí na obrazovku
 
 ```assembly
 ; Definice adres I/O portů APARTS_BUS
-APARTS_BASE  = $DE00
+APARTS_BASE  = $CE00
 REG_BG       = APARTS_BASE + 0
-REG_AHI      = AParts_BASE + 1
+REG_AHI      = APARTS_BASE + 1
 REG_AMID     = APARTS_BASE + 2
 REG_ALO      = APARTS_BASE + 3
 REG_DATA     = APARTS_BASE + 4
@@ -230,7 +254,7 @@ REG_STAT     = APARTS_BASE + 15
     sta REG_AUD_ADDR
   
     ; Bits [2:0] = 2 (Sawtooth/Pila), Bit [3] = 1 (ADSR zapnuto), Bit [4] = 1 (Gate ON / Spustit tón)
-    lda #%00011010      
+    lda #%00011010
     sta REG_AUD_DATA
 
     rts

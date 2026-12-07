@@ -17,6 +17,7 @@ module vga_video_gen (
     // Control Registers
     input [7:0] mode,
     input [7:0] reg_bg_color,
+    input [18:0] cursor_addr,
     input clear_busy,
 
     // Font RAM CPU Programming Interface
@@ -36,18 +37,14 @@ module vga_video_gen (
 );
 
     // Font memory: 128 characters × 8 rows = 1024 bytes
-    reg [7:0] font_mem [0:1023];
+    (* ramstyle = "M9K" *) reg [7:0] font_mem [0:1023];
 
-    // Read font data for CPU
+    // Both ports must use synchronous reads to infer a true dual-port M9K.
+    // MAX 10 SC devices require the host to upload the font after configuration.
     always @(posedge clk) begin
-        font_read_data <= font_mem[font_addr];
-    end
-
-    // Write font data from CPU
-    always @(posedge clk) begin
-        if (font_write_en) begin
+        if (font_write_en)
             font_mem[font_addr] <= font_write_data;
-        end
+        font_read_data <= font_mem[font_addr];
     end
 
     // TEXT MODE timing extraction: 80 columns x 60 rows (8x8 characters)
@@ -74,52 +71,69 @@ module vga_video_gen (
     // Address multiplexer for the SRAM read cycle
     assign active_vga_addr = ((mode == 8'h01 || mode == 8'h02) && video_on) ? text_sram_addr : vga_addr;
 
-    // Font RAM read cycle for text rendering (1-cycle delay)
-    reg [7:0] current_font_row_data = 8'h00;
+    reg [7:0] current_font_row_data;
     always @(posedge clk) begin
-        current_font_row_data <= font_mem[{sram_data[6:0], char_line[2:0]}];
+        current_font_row_data <= font_mem[{sram_data[6:0], char_line}];
     end
 
-    // Cursor Blink Counter (~2 Hz)
-    reg [25:0] blink_cnt = 26'd0;
-    wire cursor_visible_blink = blink_cnt[24];
+    reg [2:0] pixel_column_d;
+    reg [7:0] pixel_data_d;
+    reg [7:0] bg_color_d;
+    reg text_mode_d;
+    reg cursor_d;
+    reg video_valid_d = 1'b0;
 
     always @(posedge clk) begin
-        if (reset)
-            blink_cnt <= 26'd0;
-        else
-            blink_cnt <= blink_cnt + 26'd1;
+        pixel_column_d <= h_cnt[2:0];
+        pixel_data_d <= sram_data;
+        bg_color_d <= reg_bg_color;
+        text_mode_d <= mode == 8'h01 || mode == 8'h02;
+        cursor_d <= text_sram_addr == cursor_addr && char_line == 3'd7 &&
+                    (mode == 8'h01 || cursor_visible_blink);
+        video_valid_d <= !reset && video_on && !clear_busy && mode != 8'h0F;
+    end
+
+    // At a 25 MHz pixel clock, toggle every quarter second for a 2 Hz blink.
+    localparam [22:0] BLINK_HALF_PERIOD = 23'd6250000;
+    reg [22:0] blink_cnt = 23'd0;
+    reg cursor_visible_blink = 1'b1;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            blink_cnt <= 23'd0;
+            cursor_visible_blink <= 1'b1;
+        end else if (blink_cnt == BLINK_HALF_PERIOD - 1'b1) begin
+            blink_cnt <= 23'd0;
+            cursor_visible_blink <= !cursor_visible_blink;
+        end else begin
+            blink_cnt <= blink_cnt + 23'd1;
+        end
     end
 
     // VGA Pixel Generator (RGB logic)
     always @(posedge clk) begin
-        if (mode == 8'h0F) begin
-            // Mode 15 (0x0F): Toggle / Blank screen (all black)
-            red   <= 3'b000;
-            green <= 3'b000;
-            blue  <= 3'b000;
-        end else if (video_on && !clear_busy) begin
-            if (mode == 8'h01 || mode == 8'h02) begin
-                // TEXT MODE (01 & 02): Render pixel from current font row
-                if (current_font_row_data[7 - h_cnt[2:0]]) begin
+        if (!reset && video_valid_d) begin
+            if (text_mode_d) begin
+                // TEXT MODE (01 & 02): Render glyphs and an underline cursor.
+                if (cursor_d || current_font_row_data[7 - pixel_column_d]) begin
                     red   <= 3'b111;
                     green <= 3'b111;
                     blue  <= 3'b111;
                 end else begin
-                    red   <= reg_bg_color[7:5];
-                    green <= reg_bg_color[4:2];
-                    blue  <= {reg_bg_color[1:0], 1'b0};
+                    red   <= bg_color_d[7:5];
+                    green <= bg_color_d[4:2];
+                    blue  <= {bg_color_d[1:0], 1'b0};
                 end
             end else begin
                 // GRAPHICS MODE
-                if (sram_data == 8'h00) begin
-                    red   <= reg_bg_color[7:5];
-                    green <= reg_bg_color[4:2];
-                    blue  <= {reg_bg_color[1:0], 1'b0};
+                if (pixel_data_d == 8'h00) begin
+                    red   <= bg_color_d[7:5];
+                    green <= bg_color_d[4:2];
+                    blue  <= {bg_color_d[1:0], 1'b0};
                 end else begin
-                    red   <= sram_data[7:5];
-                    green <= sram_data[4:2];
-                    blue  <= {sram_data[1:0], 1'b0};
+                    red   <= pixel_data_d[7:5];
+                    green <= pixel_data_d[4:2];
+                    blue  <= {pixel_data_d[1:0], 1'b0};
                 end
             end
         end else begin
