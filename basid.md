@@ -55,8 +55,10 @@ Více běžných příkazů lze oddělit dvojtečkou na jednom řádku:
 
 ### 2.4 Oddělování příkazů
 
-Dvojtečka odděluje příkazy také při přímém zadání na promptu. Blokové příkazy
-`FOR`/`NEXT` a `WHILE`/`WEND` používej každý na samostatném řádku.
+Dvojtečka odděluje příkazy také při přímém zadání na promptu. `FOR`/`NEXT`
+mohou být na jednom řádku, pokud je celé tělo smyčky včetně `NEXT` na tomto
+řádku; jinak používej běžný víceřádkový zápis. `WHILE`/`WEND` zůstávají
+víceřádkové.
 
 ### Nahrání souboru `.bas`
 
@@ -99,32 +101,17 @@ Spustí program od prvního řádku.
 RUN
 ```
 
-### 3.4 SAVE
-
-Uloží program do RAMDisku pod jméno.
-
-```basic
-SAVE "HELLO"
-```
-
-- název může mít maximálně 8 znaků
-- uložení se provádí do RAMDisku
-
-### 3.5 LOAD
-
-Načte program z RAMDisku.
-
-```basic
-LOAD "HELLO"
-```
-
-### 3.6 BYE
+### 3.4 BYE
 
 Vrátí se zpět do shellu OS.
 
 ```basic
 BYE
 ```
+
+BASIC příkazy `SAVE` a `LOAD` nejsou kvůli limitu 8KB ROM dostupné. Soubor
+`.bas` lze do interpretu nahrát přes uploader podle postupu výše. Příkazy
+`SAVE` a `LOAD` v OS shellu jsou samostatné a tato změna se jich netýká.
 
 ## 4. Programové příkazy
 
@@ -285,6 +272,21 @@ z BASICu přímo dostupné. Časování delších zápisů na PicoVGA je nutné 
 skutečné desce; bit READY není handshake. Registry popisuje
 [picovga.md](picovga.md).
 
+### 4.13 DATA / READ
+
+`DATA` uvádí číselné konstanty a `READ` je při běhu programu postupně přiřazuje
+jedné proměnné. Hodnoty mohou být desetinné nebo hexadecimální. Každý příkaz
+`DATA` musí začínat na samostatném číslovaném řádku.
+
+```basic
+10 FOR I=1 TO 4:READ B:POKE $0200+I,B:NEXT I
+20 DATA 1,128
+30 DATA 3,$FF
+```
+
+Pořadí čtení je pořadí příkazů `DATA` v programu a pořadí hodnot v každém
+seznamu. Při vyčerpání hodnot BASIC vypíše `?OUT OF DATA`.
+
 ## 5. Výrazy
 
 ### 5.1 Operátory
@@ -348,8 +350,7 @@ Při chybě BASIC vypíše jednu z těchto hlášek:
 - `?RET WO GOSUB` — `RETURN` bez `GOSUB`
 - `?DIV/0` — dělení nulou
 - `?PROG FULL` — programová paměť je plná
-- `?Save err.` — chyba při ukládání
-- `?Not found.` — soubor nenalezen při `LOAD`
+- `?OUT OF DATA` — příkaz `READ` nemá další hodnotu `DATA`
 
 ## 8. Příklad programu
 

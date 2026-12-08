@@ -7,9 +7,9 @@
 ; Program RAM:    $2000-$4FFF  (sorted lines, 12 KB)
 ; Program format: [lnum_lo][lnum_hi][text_NUL]...[0x00][0x00]  (sentinel)
 ;
-; Direct commands: NEW LIST RUN SAVE LOAD BYE
+; Direct commands: NEW LIST RUN BYE
 ; Statements:      PRINT INPUT LET IF FOR NEXT WHILE WEND
-;                  GOTO GOSUB RETURN END POKE REM
+;                  GOTO GOSUB RETURN END POKE READ DATA REM
 ; Expressions:     + - * /  = <> < > <= >=  PEEK() vars(A-Z) literals
 ;
 ; Operator precedence (low→high): compare → +/- → */  → unary/primary
@@ -31,9 +31,6 @@ BAS_MAXEND  = $4F00     ; program RAM limit (~12 KB)
 BAS_MAX_FOR = 8
 BAS_MAX_WHL = 8
 BAS_MAX_GSB = 8
-
-RDF_VALID   = $01
-RD_DIR      = $6010
 
 ; ---------------------------------------------------------------------------
 ; Zero page  ($54-$66) — free of cc65($00-$1F), ihex($38-$3E), OS($40-$53)
@@ -61,11 +58,17 @@ bas_wsp:  .res 1   ; $64      WHILE stack depth (0-8)
 
 bas_vars:      .res 52   ; variables A-Z (A=+0, B=+2, …, Z=+50), 16-bit each
 bas_for_var:   .res 1    ; variable index currently being parsed by FOR
-bas_for_stk:   .res 56   ; 8 × 7: var_id(1)+to_lo+hi(2)+step_lo+hi(2)+body_lo+hi(2)
+bas_for_stk:   .res 56   ; 8 × 7: var(1)+limit(2)+step(2)+body pointer(2)
 bas_whl_stk:   .res 32   ; 8 × 4: cond_lo+hi(2)+body_lo+hi(2)
 bas_gsb_stk:   .res 16   ; 8 × 2: ret_lo+hi
 bas_ibuf:      .res 82   ; BASIC line input buffer (80 chars + NUL + 1)
 bas_lnum:      .res 2    ; line number parsed from current input
+bas_inline_jump: .res 1
+bas_data_lp:   .res 2    ; next line to scan for DATA
+bas_data_ip:   .res 2    ; next DATA item / statement
+bas_data_state: .res 1   ; 0=scan line, 1=read next comma-separated item
+bas_read_ip:   .res 2
+bas_read_lp:   .res 2
 
 ; ---------------------------------------------------------------------------
 ; CODE
@@ -239,11 +242,22 @@ _bas_run:
     STZ bas_fsp
     STZ bas_gsp
     STZ bas_wsp
+    STZ bas_inline_jump
+    STZ bas_data_state
+    LDA #<BAS_START
+    STA bas_data_lp
+    LDA #>BAS_START
+    STA bas_data_lp+1
     LDA #<BAS_START
     STA bas_lp
     LDA #>BAS_START
     STA bas_lp+1
 _bas_run_loop:
+    LDA bas_inline_jump
+    BEQ @line_start
+    STZ bas_inline_jump
+    JMP @stmt
+@line_start:
     LDA (bas_lp)
     BNE @exec
     LDY #1
@@ -272,7 +286,9 @@ _bas_run_loop:
 @prog_end:
     LDA #<str_ready
     LDX #>str_ready
-    JMP _acia_print_nl
+    JSR _acia_print_nl
+    CLC
+    RTS
 
 ; ============================================================
 ; _bas_next_line — advance bas_lp past current line text+NUL
@@ -415,30 +431,14 @@ _bas_exec_direct:
     BCS @d3
     JMP _bas_run
 @d3:
-    LDA #<kw_save
-    STA bas_rhs
-    LDA #>kw_save
-    STA bas_rhs+1
-    JSR _bas_check_kw
-    BCS @d4
-    JMP _bas_cmd_save
-@d4:
-    LDA #<kw_load
-    STA bas_rhs
-    LDA #>kw_load
-    STA bas_rhs+1
-    JSR _bas_check_kw
-    BCS @d5
-    JMP _bas_cmd_load
-@d5:
     LDA #<kw_bye
     STA bas_rhs
     LDA #>kw_bye
     STA bas_rhs+1
     JSR _bas_check_kw
-    BCS @d6
+    BCS @d4
     RTS                     ; return to _basic_main → back to shell
-@d6:
+@d4:
 @d_stmt:
     JSR _bas_exec_stmt      ; fall through to statement exec
     BCS @done
@@ -584,7 +584,21 @@ _bas_exec_stmt:
     LDA #>kw_poke
     STA bas_rhs+1
     JSR _bas_check_kw
-    BCS @s14
+    BCC @do_poke
+    LDA #<kw_read
+    STA bas_rhs
+    LDA #>kw_read
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    jcc _bas_stmt_read
+    LDA #<kw_data
+    STA bas_rhs
+    LDA #>kw_data
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    jcc @rem_skip
+    BRA @s14
+@do_poke:
     JSR _bas_stmt_poke
     CLC
     RTS
@@ -852,7 +866,7 @@ _bas_stmt_for:
     LDA #>kw_to
     STA bas_rhs+1
     JSR _bas_check_kw
-    BCS @for_err
+    jcs @for_err
     JSR _bas_skip_spaces
     JSR _bas_expr   ; to → bas_acc
     LDA bas_acc
@@ -877,30 +891,54 @@ _bas_stmt_for:
     ; Check stack overflow
     LDA bas_fsp
     CMP #BAS_MAX_FOR
-    BCS @for_ov
-    ; Compute offset = fsp * 7 (using *8 - *1)
+    jcs @for_ov
+    ; Compute offset = fsp * 7
     LDA bas_fsp
     ASL
     ASL
-    ASL   ; *8
+    ASL
     SEC
-    SBC bas_fsp   ; *7
+    SBC bas_fsp
     TAX
-    ; Get body address = next line after FOR
-    ; Save bas_lp, advance to next, save body, restore
+    ; A colon starts an inline body; otherwise the body starts next line.
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #':'
+    BEQ @for_inline
     LDA bas_lp
     PHA
     LDA bas_lp+1
     PHA
     JSR _bas_next_line
     LDA bas_lp
-    STA bas_rhs   ; body_lo (use bas_rhs as temp — safe: not in expr)
+    STA bas_for_stk+5,X
     LDA bas_lp+1
-    STA bas_rhs+1   ; body_hi
+    STA bas_for_stk+6,X
     PLA
     STA bas_lp+1
     PLA
     STA bas_lp
+    BRA @for_body_saved
+@for_inline:
+    LDA bas_ip
+    STA bas_rhs
+    LDA bas_ip+1
+    STA bas_rhs+1
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    LDA bas_ip
+    STA bas_for_stk+5,X
+    LDA bas_ip+1
+    STA bas_for_stk+6,X
+    LDA bas_rhs
+    STA bas_ip
+    LDA bas_rhs+1
+    STA bas_ip+1
+    LDA bas_for_var
+    ORA #$80
+    STA bas_for_var
+    BRA @for_body_saved
+@for_body_saved:
     ; Push entry to bas_for_stk[X]
     LDA bas_for_var
     STA bas_for_stk,X   ; var_id
@@ -912,10 +950,6 @@ _bas_stmt_for:
     STA bas_for_stk+3,X   ; step_lo
     LDA bas_acc+1
     STA bas_for_stk+4,X   ; step_hi
-    LDA bas_rhs
-    STA bas_for_stk+5,X   ; body_lo
-    LDA bas_rhs+1
-    STA bas_for_stk+6,X   ; body_hi
     INC bas_fsp
     CLC
     RTS   ; advance normally into body
@@ -946,7 +980,7 @@ _bas_stmt_next:
     INC bas_ip+1
 @nx_check:
     LDA bas_fsp
-    BEQ @nx_err
+    jeq @nx_err
     ; Top-of-stack offset = (fsp-1)*7
     LDA bas_fsp
     DEA                 ; OPRAVA 4: DEC -> DEA (pro 65C02)
@@ -959,6 +993,7 @@ _bas_stmt_next:
     TAX
     ; Load var_id, get current var value
     LDA bas_for_stk,X
+    AND #$7F
     STA bas_tmp   ; var_id
     LDA bas_tmp
     ASL
@@ -1009,11 +1044,22 @@ _bas_stmt_next:
     BMI @nx_done
 
 @nx_cont:
-    ; Continue: jump to body
+    ; Inline loops resume inside the current line; other loops resume next line.
+    LDA bas_for_stk,X
+    BMI @nx_inline
     LDA bas_for_stk+5,X
     STA bas_lp
     LDA bas_for_stk+6,X
     STA bas_lp+1
+    SEC
+    RTS
+@nx_inline:
+    LDA bas_for_stk+5,X
+    STA bas_ip
+    LDA bas_for_stk+6,X
+    STA bas_ip+1
+    LDA #1
+    STA bas_inline_jump
     SEC
     RTS
 @nx_done:
@@ -1303,6 +1349,152 @@ _bas_stmt_poke:
     LDA #<str_syntax
     LDX #>str_syntax
     JMP _acia_print_nl
+
+; --- READ var ---
+_bas_stmt_read:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'A'
+    jcc @read_arg_err
+    CMP #'Z'+1
+    jcs @read_arg_err
+    SEC
+    SBC #'A'
+    STA bas_for_var
+    INC bas_ip
+    BNE @read_save_exec
+    INC bas_ip+1
+@read_save_exec:
+    LDA bas_ip
+    STA bas_read_ip
+    LDA bas_ip+1
+    STA bas_read_ip+1
+    LDA bas_lp
+    STA bas_read_lp
+    LDA bas_lp+1
+    STA bas_read_lp+1
+
+    LDA bas_data_state
+    BEQ @read_find_line
+
+    LDA bas_data_lp
+    STA bas_lp
+    LDA bas_data_lp+1
+    STA bas_lp+1
+    LDA bas_data_ip
+    STA bas_ip
+    LDA bas_data_ip+1
+    STA bas_ip+1
+    BRA @read_parse
+
+@read_find_line:
+    LDA bas_data_lp
+    STA bas_lp
+    LDA bas_data_lp+1
+    STA bas_lp+1
+    LDA (bas_lp)
+    BNE @read_line
+    LDY #1
+    LDA (bas_lp),Y
+    jeq @read_out
+@read_line:
+    LDA bas_lp
+    CLC
+    ADC #2
+    STA bas_ip
+    LDA bas_lp+1
+    ADC #0
+    STA bas_ip+1
+    JSR _bas_skip_spaces
+    LDA #<kw_data
+    STA bas_rhs
+    LDA #>kw_data
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @read_parse
+
+@read_next_line:
+    JSR _bas_next_line
+    LDA bas_lp
+    STA bas_data_lp
+    LDA bas_lp+1
+    STA bas_data_lp+1
+    STZ bas_data_state
+    BRA @read_find_line
+
+@read_parse:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'$'
+    BEQ @read_parse_number
+    CMP #'0'
+    jcc @read_syntax
+    CMP #'9'+1
+    jcs @read_syntax
+@read_parse_number:
+    JSR _bas_parse_num
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BEQ @read_more_items
+    CMP #':'
+    BEQ @read_done_line
+    LDA (bas_ip)
+    BNE @read_syntax
+@read_done_line:
+    JSR _bas_next_line
+    LDA bas_lp
+    STA bas_data_lp
+    LDA bas_lp+1
+    STA bas_data_lp+1
+    STZ bas_data_state
+    BRA @read_store_var
+@read_more_items:
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    LDA bas_ip
+    STA bas_data_ip
+    LDA bas_ip+1
+    STA bas_data_ip+1
+    LDA bas_lp
+    STA bas_data_lp
+    LDA bas_lp+1
+    STA bas_data_lp+1
+    LDA #1
+    STA bas_data_state
+@read_store_var:
+    LDA bas_for_var
+    JSR _bas_set_var
+    LDA bas_read_lp+1
+    STA bas_lp+1
+    LDA bas_read_lp
+    STA bas_lp
+    LDA bas_read_ip+1
+    STA bas_ip+1
+    LDA bas_read_ip
+    STA bas_ip
+    CLC
+    RTS
+
+@read_syntax:
+    LDA #<str_syntax
+    LDX #>str_syntax
+    BRA @read_error
+@read_out:
+    LDA #<str_out_data
+    LDX #>str_out_data
+@read_error:
+    JSR _acia_print_nl
+    JSR _bas_go_end
+    SEC
+    RTS
+@read_arg_err:
+    LDA #<str_syntax
+    LDX #>str_syntax
+    JSR _acia_print_nl
+    JSR _bas_go_end
+    SEC
+    RTS
 
 ; ============================================================
 ; Expression evaluator
@@ -2326,195 +2518,17 @@ BRA @dl_copy
     RTS
 
 ; ============================================================
-; SAVE — SAVE "filename"
-; ============================================================
-_bas_cmd_save:
-    JSR _bas_skip_spaces
-    LDA (bas_ip)
-    CMP #'"'
-    BNE @sv_err
-    INC bas_ip
-    BNE @sv_fn
-    INC bas_ip+1
-@sv_fn:
-    LDY #0
-@sv_nm:
-    LDA (bas_ip)
-    BEQ @sv_ne
-    CMP #'"'
-    BEQ @sv_ne
-    CPY #8
-    BCS @sv_skip_nm
-    STA bas_ibuf,Y
-    INY
-    INC bas_ip
-    BNE @sv_nm
-    INC bas_ip+1
-    BRA @sv_nm
-@sv_skip_nm:
-    INC bas_ip
-    BNE @sv_nm
-    INC bas_ip+1
-    BRA @sv_nm
-@sv_ne:
-    LDA #0
-    STA bas_ibuf,Y
-    ; size = (bas_ep - BAS_START) + 2  [includes sentinel]
-    LDA bas_ep
-    SEC
-    SBC #<BAS_START
-    STA rd_size_lo
-    LDA bas_ep+1
-    SBC #>BAS_START
-    STA rd_size_hi
-    LDA rd_size_lo
-    CLC
-    ADC #2
-    STA rd_size_lo
-    BCC @sv_sz
-    INC rd_size_hi
-@sv_sz:
-    LDA #<bas_ibuf
-    STA os_ptr
-    LDA #>bas_ibuf
-    STA os_ptr+1
-    LDA #<BAS_START
-    STA rd_src
-    LDA #>BAS_START
-    STA rd_src+1
-    LDA #<BAS_START
-    STA os_arg0
-    LDA #>BAS_START
-    STA os_arg1
-    LDA #RDF_VALID
-    STA rd_tmp
-    JSR _rd_save
-    BCS @sv_err
-    LDA #<str_saved
-    LDX #>str_saved
-    JMP _acia_print_nl
-@sv_err:
-    LDA #<str_sv_err
-    LDX #>str_sv_err
-    JMP _acia_print_nl
-
-; ============================================================
-; LOAD — LOAD "filename"
-; ============================================================
-_bas_cmd_load:
-    JSR _bas_skip_spaces
-    LDA (bas_ip)
-    CMP #'"'
-    jne @ld_err
-    INC bas_ip
-    BNE @ld_fn
-    INC bas_ip+1
-@ld_fn:
-    LDY #0
-@ld_nm:
-    LDA (bas_ip)
-    BEQ @ld_ne
-    CMP #'"'
-    BEQ @ld_ne
-    CPY #8
-    BCS @ld_skip
-    STA bas_ibuf,Y
-    INY
-    INC bas_ip
-    BNE @ld_nm
-    INC bas_ip+1
-    BRA @ld_nm
-@ld_skip:
-    INC bas_ip
-    BNE @ld_nm
-    INC bas_ip+1
-    BRA @ld_nm
-@ld_ne:
-    LDA #0
-    STA bas_ibuf,Y
-    LDA #<bas_ibuf
-    STA os_ptr
-    LDA #>bas_ibuf
-    STA os_ptr+1
-    JSR _rd_find
-    BCS @ld_nf
-    ; Entry address = RD_DIR + rd_idx * 16
-    LDA rd_idx
-    ASL
-    ASL
-    ASL
-    ASL
-    CLC
-    ADC #<RD_DIR
-    STA rd_ptr
-    LDA #>RD_DIR
-    ADC #0
-    STA rd_ptr+1
-    LDY #10
-    LDA (rd_ptr),Y
-    STA rd_size_lo
-    LDY #11
-    LDA (rd_ptr),Y
-    STA rd_size_hi
-    LDY #13
-    LDA (rd_ptr),Y
-    STA rd_src
-    LDY #14
-    LDA (rd_ptr),Y
-    STA rd_src+1
-    LDA #<BAS_START
-    STA rd_dst
-    LDA #>BAS_START
-    STA rd_dst+1
-    JSR _rd_memcpy
-    ; Update bas_ep = BAS_START + size - 2
-    LDA #<BAS_START
-    CLC
-    ADC rd_size_lo
-    STA bas_ep
-    LDA #>BAS_START
-    ADC rd_size_hi
-    STA bas_ep+1
-    LDA bas_ep
-    SEC
-    SBC #2
-    STA bas_ep
-    BCS @ld_ep
-    DEC bas_ep+1
-@ld_ep:
-    STZ bas_fsp
-    STZ bas_gsp
-    STZ bas_wsp
-    LDA #<str_loaded
-    LDX #>str_loaded
-    JMP _acia_print_nl
-@ld_nf:
-    LDA #<str_notfnd
-    LDX #>str_notfnd
-    JMP _acia_print_nl
-@ld_err:
-    LDA #<str_syntax
-    LDX #>str_syntax
-    JMP _acia_print_nl
-
-; ============================================================
-; OS ZP imports
-; ============================================================
-.importzp os_arg0, os_arg1, os_ptr
-.importzp rd_ptr, rd_idx, rd_tmp
-.importzp rd_src, rd_dst, rd_size_lo, rd_size_hi
-
-; ============================================================
 ; RODATA — strings and keywords
 ; ============================================================
 .segment "RODATA"
 
 str_bas_banner: .byte "P65 BASIC v1.1",0
-str_bas_hint:   .byte "NEW LIST RUN SAVE LOAD BYE",0
+str_bas_hint:   .byte "NEW LIST RUN BYE",0
 str_bas_prompt: .byte "BASIC> ",0
 str_ok:         .byte "OK",0
 str_ready:      .byte "Ready.",0
 str_syntax:     .byte "?SYNTAX ERROR",0
+str_out_data:   .byte "?OUT OF DATA",0
 str_undef:      .byte "?UNDEFINED LINE",0
 str_for_ov:     .byte "?FOR OVF",0
 str_next_wo:    .byte "?NEXT WO FOR",0
@@ -2524,16 +2538,10 @@ str_gsb_ov:     .byte "?GOSUB OVF",0
 str_ret_wo:     .byte "?RET WO GOSUB",0
 str_divz:       .byte "?DIV/0",0
 str_pfull:      .byte "?PROG FULL",0
-str_saved:      .byte "Saved.",0
-str_sv_err:     .byte "?Save err.",0
-str_loaded:     .byte "OK",0
-str_notfnd:     .byte "?Not found.",0
 
 kw_new:    .byte "NEW",0
 kw_list:   .byte "LIST",0
 kw_run:    .byte "RUN",0
-kw_save:   .byte "SAVE",0
-kw_load:   .byte "LOAD",0
 kw_bye:    .byte "BYE",0
 kw_rem:    .byte "REM",0
 kw_print:  .byte "PRINT",0
@@ -2553,3 +2561,5 @@ kw_return: .byte "RETURN",0
 kw_end:    .byte "END",0
 kw_poke:   .byte "POKE",0
 kw_peek:   .byte "PEEK",0
+kw_read:   .byte "READ",0
+kw_data:   .byte "DATA",0
