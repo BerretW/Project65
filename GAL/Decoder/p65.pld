@@ -6,7 +6,7 @@ Designer   ;
 Company    ;
 Assembly   ;
 Location   ;
-Device     P22V10;
+Device     22V10;
 
 
 /* INPUTS */
@@ -34,7 +34,7 @@ PIN 19 = !IO_CS;
 PIN 18 = !MEMR;
 PIN 17 = !MEMW;
 PIN 16 = !EEPROM_WE;
-
+PIN 15 = NOT_PHI2;
 /* ADDRESS DECODER */
 
 RAM_CS = !A15;
@@ -54,7 +54,7 @@ ROM_CS = A15 & A14 &
 
 MEMR = PHI2 & RW;
 MEMW = PHI2 & !RW;
-
+NOT_PHI2 = !PHI2;
 /* EEPROM WRITE PROTECTION */
 
 EEPROM_WE = PHI2 & !RW &
