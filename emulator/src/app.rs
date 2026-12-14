@@ -48,7 +48,7 @@ use ratatui::{
 
 use crate::acia::AciaIo;
 use crate::cpu::CpuState;
-use crate::bus::{Bus, TimingStatus};
+use crate::bus::{BoardRevision, Bus, TimingStatus};
 
 // ── Shared state ─────────────────────────────────────────────────────────────
 
@@ -101,24 +101,24 @@ impl MemTab {
     const ALL: &'static [MemTab] =
         &[MemTab::Zp, MemTab::Ram, MemTab::HiRam, MemTab::Io, MemTab::Rom, MemTab::Custom];
 
-    fn label(self) -> &'static str {
+    fn label(self, revision: BoardRevision) -> &'static str {
         match self {
             MemTab::Zp     => "ZP",
             MemTab::Ram    => "RAM",
-            MemTab::HiRam  => "HiRAM",
+            MemTab::HiRam  => if revision == BoardRevision::V11_1_1 { "MMU" } else { "HiRAM" },
             MemTab::Io     => "I/O",
             MemTab::Rom    => "ROM",
             MemTab::Custom => "Addr",
         }
     }
 
-    fn base(self, custom: u16) -> u16 {
+    fn base(self, custom: u16, revision: BoardRevision) -> u16 {
         match self {
             MemTab::Zp     => 0x0000,
             MemTab::Ram    => 0x0200,
             MemTab::HiRam  => 0x8000,
             MemTab::Io     => 0xC000,
-            MemTab::Rom    => 0xE000,
+            MemTab::Rom    => if revision == BoardRevision::V11_1_1 { 0xC100 } else { 0xE000 },
             MemTab::Custom => custom,
         }
     }
@@ -134,11 +134,11 @@ impl RightTab {
         &[RightTab::Cpu, RightTab::Via1, RightTab::Via2, RightTab::Acia,
           RightTab::Irq, RightTab::Vdp, RightTab::Saa];
 
-    fn label(self) -> &'static str {
+    fn label(self, revision: BoardRevision) -> &'static str {
         match self {
             RightTab::Cpu  => " CPU ",
-            RightTab::Via1 => " VIA1 ",
-            RightTab::Via2 => " VIA2 ",
+            RightTab::Via1 => if revision == BoardRevision::V11_1_1 { " --- " } else { " VIA1 " },
+            RightTab::Via2 => if revision == BoardRevision::V11_1_1 { " VIA " } else { " VIA2 " },
             RightTab::Acia => " ACIA ",
             RightTab::Irq  => " IRQ ",
             RightTab::Vdp  => " VDP ",
@@ -279,6 +279,17 @@ pub const TARGETS: &[Target] = &[
     Target { label: "$0200", desc: "RAM — pracovní oblast ($0200-$5FFF)",    addr: 0x0200, reset: false },
     Target { label: "$0000", desc: "RAM — od nuly (ZP + stack + RAM)",       addr: 0x0000, reset: false },
 ];
+
+const TARGETS_V11: &[Target] = &[
+    Target { label: "ROM",    desc: "Flash/EEPROM bank ($C100-$FFFF)  [+ Reset]", addr: 0xE000, reset: true },
+    Target { label: "$6000",  desc: "RAM — oblast $6000-$7FFF",                    addr: 0x6000, reset: false },
+    Target { label: "$0200",  desc: "RAM — pracovní oblast ($0200-$5FFF)",         addr: 0x0200, reset: false },
+    Target { label: "$0000",  desc: "RAM — od nuly (ZP + stack + RAM)",             addr: 0x0000, reset: false },
+];
+
+fn load_targets(revision: BoardRevision) -> &'static [Target] {
+    if revision == BoardRevision::V11_1_1 { TARGETS_V11 } else { TARGETS }
+}
 
 // ── Modal mode ────────────────────────────────────────────────────────────────
 
@@ -473,25 +484,29 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_title(f: &mut Frame, app: &App, area: Rect) {
-    let (running, spd, cycles, pc, family_name, timing) = {
+    let (running, spd, cycles, pc, revision, family_name, timing) = {
         match app.shared.try_lock() {
             Ok(st) => {
                 let ts = st.bus.timing_status(st.speed_hz);
-                (st.running, st.speed_hz, st.cpu.cycles, st.cpu.pc,
+                (st.running, st.speed_hz, st.cpu.cycles, st.cpu.pc, st.bus.revision,
                  st.bus.chip_family.name(), ts)
             }
-            Err(_) => (false, app.speed_hz, 0, 0, "???", TimingStatus::Ok),
+            Err(_) => (false, app.speed_hz, 0, 0, BoardRevision::V10_2_1, "???", TimingStatus::Ok),
         }
     };
     let state = if running { "▶ RUN " } else { "⏸ PAUSE" };
-    let (timing_str, timing_color) = match timing {
-        TimingStatus::Ok       => (format!("[{} OK]",    family_name), Color::Green),
-        TimingStatus::Marginal => (format!("[{} ~MRG]",  family_name), Color::Yellow),
-        TimingStatus::Fail     => (format!("[{} SLOW!]", family_name), Color::Red),
+    let (timing_str, timing_color) = if revision == BoardRevision::V11_1_1 {
+        ("[GAL]".to_string(), Color::Green)
+    } else {
+        match timing {
+            TimingStatus::Ok       => (format!("[{} OK]",    family_name), Color::Green),
+            TimingStatus::Marginal => (format!("[{} ~MRG]",  family_name), Color::Yellow),
+            TimingStatus::Fail     => (format!("[{} SLOW!]", family_name), Color::Red),
+        }
     };
     let title = format!(
-        " Project65 │ {} │ {} │ PC:{:04X} │ Cycles:{} │ {}",
-        state, fmt_hz(spd), pc, cycles, timing_str
+        " Project65 v{} │ {} │ {} │ PC:{:04X} │ Cycles:{} │ {}",
+        revision.name(), state, fmt_hz(spd), pc, cycles, timing_str
     );
     f.render_widget(
         Paragraph::new(title).style(Style::default().bg(Color::DarkGray).fg(timing_color)),
@@ -549,7 +564,10 @@ fn draw_right_panel(f: &mut Frame, app: &mut App, area: Rect) {
     let tabs_area  = Rect { height: 1, ..area };
     let block_area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
 
-    let labels: Vec<Line> = RightTab::ALL.iter().map(|t| Line::from(t.label())).collect();
+    let revision = app.shared.try_lock()
+        .map(|st| st.bus.revision)
+        .unwrap_or(BoardRevision::V10_2_1);
+    let labels: Vec<Line> = RightTab::ALL.iter().map(|t| Line::from(t.label(revision))).collect();
     let sel_idx = RightTab::ALL.iter().position(|t| *t == app.right_tab).unwrap_or(0);
     f.render_widget(
         Tabs::new(labels)
@@ -637,7 +655,10 @@ fn draw_memory(f: &mut Frame, app: &mut App, area: Rect) {
     let block_area  = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     let content_h   = block_area.height.saturating_sub(2) as usize; // inner (excl. borders)
 
-    let tab_labels: Vec<Line> = MemTab::ALL.iter().map(|t| Line::from(t.label())).collect();
+    let revision = app.shared.try_lock()
+        .map(|st| st.bus.revision)
+        .unwrap_or(BoardRevision::V10_2_1);
+    let tab_labels: Vec<Line> = MemTab::ALL.iter().map(|t| Line::from(t.label(revision))).collect();
     f.render_widget(
         Tabs::new(tab_labels)
             .select(app.current_tab_idx())
@@ -647,7 +668,7 @@ fn draw_memory(f: &mut Frame, app: &mut App, area: Rect) {
     );
 
     let bytes_per_row = 8usize;
-    let base          = app.mem_tab.base(app.custom_addr);
+    let base          = app.mem_tab.base(app.custom_addr, revision);
     let offset        = app.mem_scroll * bytes_per_row;
     let show_bytes    = content_h * bytes_per_row;
 
@@ -688,18 +709,23 @@ fn draw_memory(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
-    let (nmi, irq, v1, v2, ast) = if let Ok(st) = app.shared.try_lock() {
-        (st.nmi, st.irq, st.bus.via1.t1_counter, st.bus.via2.t1_counter, st.bus.acia.status)
+    let (nmi, irq, v1, v2, ast, revision) = if let Ok(st) = app.shared.try_lock() {
+        (st.nmi, st.irq, st.bus.via1.t1_counter, st.bus.via2.t1_counter,
+         st.bus.acia.status, st.bus.revision)
     } else {
-        (false, false, 0, 0, 0)
+        (false, false, 0, 0, 0, BoardRevision::V10_2_1)
     };
 
-    let msg = format!(
-        " NMI:{} IRQ:{} │ VIA1-T1:{:04X} VIA2-T1:{:04X} │ ACIA:{:02X} │ {}",
-        if nmi { "!" } else { "-" },
-        if irq { "!" } else { "-" },
-        v1, v2, ast, app.status_msg
-    );
+    let msg = if revision == BoardRevision::V11_1_1 {
+        format!(" IRQ:{} │ VIA-T1:{:04X} │ ACIA:{:02X} │ {}",
+            if irq { "!" } else { "-" }, v2, ast, app.status_msg)
+    } else {
+        format!(
+            " NMI:{} IRQ:{} │ VIA1-T1:{:04X} VIA2-T1:{:04X} │ ACIA:{:02X} │ {}",
+            if nmi { "!" } else { "-" }, if irq { "!" } else { "-" },
+            v1, v2, ast, app.status_msg
+        )
+    };
     f.render_widget(
         Paragraph::new(msg).style(Style::default().bg(Color::DarkGray).fg(Color::Gray)),
         area,
@@ -715,7 +741,23 @@ fn via_flag_str(v: u8) -> String {
 }
 
 fn draw_via_panel(f: &mut Frame, app: &App, area: Rect, is_via1: bool) {
-    let (title, border_color) = if is_via1 {
+    let revision = app.shared.try_lock()
+        .map(|st| st.bus.revision)
+        .unwrap_or(BoardRevision::V10_2_1);
+    if revision == BoardRevision::V11_1_1 && is_via1 {
+        f.render_widget(
+            Paragraph::new("Na desce 11-1-1 je osazena jedna VIA na $C010 (IRQ1).")
+                .block(Block::default()
+                    .title(" VIA1 — neosazena ")
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::DarkGray))),
+            area,
+        );
+        return;
+    }
+    let (title, border_color) = if revision == BoardRevision::V11_1_1 {
+        (" VIA $C010  IC16 — IRQ1 ", Color::Magenta)
+    } else if is_via1 {
         (" VIA1 $CC00  IC18 — NMI ", Color::Yellow)
     } else {
         (" VIA2 $CC80  IC16 — IRQ1 ", Color::Magenta)
@@ -794,7 +836,7 @@ fn draw_via_panel(f: &mut Frame, app: &App, area: Rect, is_via1: bool) {
 // ── ACIA panel ────────────────────────────────────────────────────────────────
 
 fn draw_acia_panel(f: &mut Frame, app: &App, area: Rect) {
-    let text: Vec<Line> = if let Ok(st) = app.shared.try_lock() {
+    let (text, title): (Vec<Line>, &'static str) = if let Ok(st) = app.shared.try_lock() {
         let a = &st.bus.acia;
         let baud = if a.baud_divider > 0 { 1_000_000 / a.baud_divider } else { 0 };
         let word_bits = match (a.control >> 5) & 0x03 {
@@ -808,7 +850,7 @@ fn draw_acia_panel(f: &mut Frame, app: &App, area: Rect) {
             0 => "off", 1 => "on ", 2 => "on+RTS↓", 3 => "on(brk)",
             _ => "???",
         };
-        vec![
+        let text = vec![
             Line::from(vec![
                 Span::styled(" STATUS:  ", Style::default().fg(Color::Yellow)),
                 Span::raw(format!("${:02X}  ", a.status)),
@@ -855,15 +897,21 @@ fn draw_acia_panel(f: &mut Frame, app: &App, area: Rect) {
                 Span::styled(" baud_div:", Style::default().fg(Color::DarkGray)),
                 Span::raw(format!(" {}  (~{} Bd @ 1 MHz clk)", a.baud_divider, baud)),
             ]),
-        ]
+        ];
+        let title = if st.bus.revision == BoardRevision::V11_1_1 {
+            " ACIA $C000  IC19 — R6551 "
+        } else {
+            " ACIA $C800  IC19 — R6551 "
+        };
+        (text, title)
     } else {
-        vec![Line::from(" [CPU thread běží — zkus znovu] ")]
+        (vec![Line::from(" [CPU thread běží — zkus znovu] ")], " ACIA ")
     };
 
     f.render_widget(
         Paragraph::new(text)
             .block(Block::default()
-                .title(" ACIA $C800  IC19 — R6551 ")
+                .title(title)
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Green))),
         area,
@@ -873,7 +921,7 @@ fn draw_acia_panel(f: &mut Frame, app: &App, area: Rect) {
 // ── IRQ latch panel ───────────────────────────────────────────────────────────
 
 fn draw_irq_panel(f: &mut Frame, app: &App, area: Rect) {
-    const SOURCES: &[(&str, u8)] = &[
+    const V10_SOURCES: &[(&str, u8)] = &[
         ("ACIA   IRQ0", 0),
         ("VIA2   IRQ1", 1),
         ("ISA DEV0   ", 2),
@@ -885,6 +933,20 @@ fn draw_irq_panel(f: &mut Frame, app: &App, area: Rect) {
     ];
 
     let text: Vec<Line> = if let Ok(st) = app.shared.try_lock() {
+        let sources = if st.bus.revision == BoardRevision::V11_1_1 {
+            &[
+                ("ACIA   IRQ0", 0),
+                ("VIA    IRQ1", 1),
+                ("ISA    IRQ2", 2),
+                ("ISA    IRQ3", 3),
+                ("ISA    IRQ4", 4),
+                ("ISA    IRQ5", 5),
+                ("ISA    IRQ6", 6),
+                ("ISA    IRQ7", 7),
+            ][..]
+        } else {
+            V10_SOURCES
+        };
         let latch = &st.bus.irq_latch;
         let active = latch.active;
         let encoded = latch.read_encoded();
@@ -902,7 +964,7 @@ fn draw_irq_panel(f: &mut Frame, app: &App, area: Rect) {
             Line::from(""),
         ];
 
-        for (name, bit) in SOURCES {
+        for (name, bit) in sources {
             let set = active & (1 << bit) != 0;
             lines.push(Line::from(vec![
                 Span::raw(format!("  [{}] ", bit)),
@@ -931,7 +993,13 @@ fn draw_irq_panel(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Paragraph::new(text)
             .block(Block::default()
-                .title(" IRQ Latch $C400 — IC17+IC27 ")
+                .title(if app.shared.try_lock()
+                    .map(|st| st.bus.revision == BoardRevision::V11_1_1)
+                    .unwrap_or(false) {
+                    " IRQ Latch $C020 — IC17+IC27 "
+                } else {
+                    " IRQ Latch $C400 — IC17+IC27 "
+                })
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Red))),
         area,
@@ -1012,10 +1080,20 @@ fn draw_vdp_panel(f: &mut Frame, app: &App, area: Rect) {
         vec![Line::from(" [CPU thread běží] ")]
     };
 
+    let title = app.shared.try_lock().map(|st| {
+        if st.bus.revision == BoardRevision::V11_1_1 {
+            st.bus.expansion_slot(crate::bus::ExpansionDevice::Tms9918a)
+                .map(|slot| format!(" TMS9918A CS{} — ${:04X} ",
+                    slot, 0xc000 + u16::from(slot) * 0x10))
+                .unwrap_or_else(|| " TMS9918A — žádný CS přidělen ".to_string())
+        } else {
+            " VDP $C000  TMS9918A (EXP_TMS9918A_V1) ".to_string()
+        }
+    }).unwrap_or_else(|_| " VDP ".to_string());
     f.render_widget(
         Paragraph::new(text)
             .block(Block::default()
-                .title(" VDP $C000  TMS9918A (EXP_TMS9918A_V1) ")
+                .title(title)
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::LightBlue))),
         area,
@@ -1076,10 +1154,20 @@ fn draw_saa_panel(f: &mut Frame, app: &App, area: Rect) {
         vec![Line::from(" [CPU thread běží] ")]
     };
 
+    let title = app.shared.try_lock().map(|st| {
+        if st.bus.revision == BoardRevision::V11_1_1 {
+            st.bus.expansion_slot(crate::bus::ExpansionDevice::Saa1099)
+                .map(|slot| format!(" SAA1099 CS{} — ${:04X} ",
+                    slot, 0xc000 + u16::from(slot) * 0x10))
+                .unwrap_or_else(|| " SAA1099 — žádný CS přidělen ".to_string())
+        } else {
+            " SAA1099 $CD00  (ISA DEV0) ".to_string()
+        }
+    }).unwrap_or_else(|_| " SAA1099 ".to_string());
     f.render_widget(
         Paragraph::new(text)
             .block(Block::default()
-                .title(" SAA1099 $CD00  (ISA DEV0) ")
+                .title(title)
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Magenta))),
         area,
@@ -1316,8 +1404,12 @@ fn draw_load_target(f: &mut Frame, app: &App, area: Rect) {
     let Modal::LoadTarget { ref data, ref filename, selected, ref custom_buf } = app.modal
     else { return };
 
+    let revision = app.shared.try_lock()
+        .map(|st| st.bus.revision)
+        .unwrap_or(BoardRevision::V10_2_1);
+    let targets = load_targets(revision);
     // +1 for "Vlastní adresa" entry + 1 for optional custom input row
-    let list_len   = TARGETS.len() + 1;
+    let list_len   = targets.len() + 1;
     let extra_row  = if custom_buf.is_some() { 1u16 } else { 0 };
     let popup_h    = (list_len as u16 + 4 + extra_row).max(10);
     let popup      = centered_rect(65, 0, 54, popup_h, area);
@@ -1337,7 +1429,7 @@ fn draw_load_target(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(block, popup);
 
     // Build list items
-    let mut items: Vec<ListItem> = TARGETS.iter().enumerate().map(|(i, t)| {
+    let mut items: Vec<ListItem> = targets.iter().enumerate().map(|(i, t)| {
         let reset_tag = if t.reset { "  ↺ reset" } else { "" };
         let style = if i == selected {
             Style::default().fg(Color::Black).bg(Color::Magenta).add_modifier(Modifier::BOLD)
@@ -1353,7 +1445,7 @@ fn draw_load_target(f: &mut Frame, app: &App, area: Rect) {
     }).collect();
 
     // "Vlastní adresa" entry
-    let custom_idx = TARGETS.len();
+    let custom_idx = targets.len();
     let custom_sel = selected == custom_idx;
     let custom_style = if custom_sel {
         Style::default().fg(Color::Black).bg(Color::Magenta).add_modifier(Modifier::BOLD)
@@ -1392,12 +1484,16 @@ fn draw_load_target(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn handle_load_target_key(app: &mut App, key: KeyEvent) {
+    let revision = app.shared.try_lock()
+        .map(|st| st.bus.revision)
+        .unwrap_or(BoardRevision::V10_2_1);
+    let targets = load_targets(revision);
     // Borrow helper to get mutable refs to the modal fields
     let Modal::LoadTarget { ref mut selected, ref mut custom_buf, .. } = app.modal
     else { return };
 
-    let total = TARGETS.len() + 1; // +1 for Custom entry
-    let custom_idx = TARGETS.len();
+    let total = targets.len() + 1; // +1 for Custom entry
+    let custom_idx = targets.len();
 
     // If we're in custom address input mode
     if custom_buf.is_some() {
@@ -1443,7 +1539,7 @@ fn handle_load_target_key(app: &mut App, key: KeyEvent) {
                 // Open custom address input
                 *custom_buf = Some(String::new());
             } else {
-                let t = &TARGETS[sel];
+                let t = &targets[sel];
                 let addr  = t.addr;
                 let reset = t.reset;
                 do_load(app, addr, reset);
@@ -1459,7 +1555,30 @@ fn do_load(app: &mut App, addr: u16, reset: bool) {
     let taken = std::mem::replace(&mut app.modal, Modal::None);
     let Modal::LoadTarget { data, filename, .. } = taken else { return };
 
-    let label = if addr >= 0xE000 { "ROM" } else { "RAM" };
+    let revision = app.shared.try_lock()
+        .map(|st| st.bus.revision)
+        .unwrap_or(BoardRevision::V10_2_1);
+    let is_rom = if revision == BoardRevision::V11_1_1 {
+        addr == 0xE000
+    } else {
+        addr >= 0xE000
+    };
+    let rom_size_valid = match revision {
+        BoardRevision::V10_2_1 => data.len() == 0x2000,
+        BoardRevision::V11_1_1 => data.len() == 0x2000 || data.len() == 0x4000,
+    };
+    if is_rom && !rom_size_valid {
+        app.status_msg = format!("ROM má pro desku {} neplatnou velikost ({} B).",
+            revision.name(), data.len());
+        return;
+    }
+    if revision == BoardRevision::V11_1_1 && !is_rom
+        && (addr >= 0x8000 || data.len() > (0x8000 - addr) as usize) {
+        app.status_msg = format!("V11 má interní RAM pouze do $7FFF; načtení na ${:04X} se nevejde.", addr);
+        return;
+    }
+
+    let label = if is_rom { "ROM" } else { "RAM" };
     app.status_msg = format!(
         "Načteno {} B ({}) → {} ${:04X}{}",
         data.len(), filename, label, addr,
@@ -1837,7 +1956,10 @@ fn handle_normal_key(app: &mut App, key: KeyEvent) -> bool {
         (_, KeyCode::BackTab) => {
             let idx = RightTab::ALL.iter().position(|t| *t == app.right_tab).unwrap_or(0);
             app.right_tab = RightTab::ALL[(idx + 1) % RightTab::ALL.len()];
-            let name = app.right_tab.label().trim();
+            let revision = app.shared.try_lock()
+                .map(|st| st.bus.revision)
+                .unwrap_or(BoardRevision::V10_2_1);
+            let name = app.right_tab.label(revision).trim();
             app.status_msg = format!("Panel: {}", name);
         }
 

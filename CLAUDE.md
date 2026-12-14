@@ -288,14 +288,30 @@ Výchozí rychlost: 1 MHz. Výchozí TCP port: 6551 (0 = zakázáno).
 
 **Emulované komponenty** (`emulator/src/`):
 - `cpu.rs` — W65C02 (krok, reset, NMI/IRQ poll, snapshot)
-- `ram.rs` — IC6 ($0000–$7FFF) + IC7 ($8000–$BFFF)
-- `rom.rs` — EEPROM 8 KB ($E000–$FFFF)
-- `acia.rs` — R6551 ($C800–$CBFF), TX/RX fronty sdílené s TUI a TCP
-- `via.rs` — VIA1 ($CC00–$CC7F) + VIA2 ($CC80–$CCFF), T1 timer
-- `irq_latch.rs` — IC27 74HC574 ($C400–$C4FF)
+- `ram.rs` — IC6 ($0000–$7FFF); IC7 / MMU okna se liší podle profilu
+- `rom.rs` — EEPROM 8 KB ve v10 nebo vybraný 16 KB ROM bank ve v11
+- `acia.rs` — R6551 ($C800 v10, $C000 v11), TX/RX fronty sdílené s TUI a TCP
+- `via.rs` — dvě VIA v10 nebo jediná IRQ VIA v11; T1 timer
+- `irq_latch.rs` — IC27 ($C400 v10, $C020 v11)
 - `bus.rs` — dekódování adres, `tick()` generuje NMI/IRQ signály
 - `app.rs` — TUI (ratatui), file browser, command channel TUI→CPU vlákno
 - `main.rs` — hlavní vlákno TUI + CPU vlákno + TCP sériový server
+
+**Profily desky:**
+
+```
+p65emu --board v10 ROM.bin                 # BigBoard 10-2-1 (výchozí)
+p65emu --board v11 ROM.bin --pico-slot 3   # BigBoard 11-1-1 + PicoVGA na CS3
+```
+
+Profil v11 odpovídá `GAL/gal.pld`: 32 KB interní RAM `$0000–$7FFF`,
+nepřipojená MMU okna `$8000–$BFFF`, ACIA `$C000`, jediná VIA `$C010`,
+IRQ latch `$C020`, 16bajtové výběry ISA karet CS3–CS15 od `$C030` a ROM
+od `$C100`. Nepřiřazené sloty a MMU okna vracejí při CPU čtení `$FF`.
+Přiřazení PicoVGA, TMS9918A a SAA1099 se zadává výslovně přes
+`--pico-slot`, `--tms-slot` a `--saa-slot`; emulátor nehádá jejich CS.
+ROM profil v11 přijímá 16KB obraz vybrané banky nebo kompatibilní 8KB ROM,
+kterou mapuje do horní poloviny `$E000–$FFFF`. Profil v10 zůstává výchozí.
 
 **TUI klávesy:**
 

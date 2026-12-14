@@ -4,6 +4,7 @@
 #include "p65/pacing.hpp"
 #include "p65/prg.hpp"
 #include "p65/srecord.hpp"
+#include "uploader.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -19,6 +20,7 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QInputDialog>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -36,6 +38,7 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QStringConverter>
 #include <QThread>
 #include <QTimer>
 #include <QTextCursor>
@@ -85,41 +88,107 @@ public:
         setReadOnly(raw);
         setPlaceholderText(raw ? "Type keys directly to ACIA" : "Send a line to ACIA");
     }
+    void setUtf8(bool utf8) { utf8_ = utf8; }
+    bool encodeText(const QString& text, QByteArray& bytes, bool printableOnly) const {
+        if (text.size() > 4096 || !text.isValidUtf16()) return false;
+        for (const auto character : text) {
+            if ((printableOnly && character.unicode() < 0x20)
+                || (!utf8_ && character.unicode() > 0xff)) return false;
+        }
+        bytes = utf8_ ? text.toUtf8() : text.toLatin1();
+        return true;
+    }
+    bool sendText(const QString& text) {
+        if (text.isEmpty()) return false;
+        QByteArray bytes;
+        if (!encodeText(text, bytes, true)) emit invalidInput();
+        else emit bytesReady(bytes);
+        return true;
+    }
+    bool sendRawKey(QKeyEvent* event) {
+        QByteArray bytes;
+        const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+        if (modifiers == Qt::ControlModifier
+            && event->key() >= Qt::Key_A && event->key() <= Qt::Key_Z) {
+            bytes.append(static_cast<char>(event->key() - Qt::Key_A + 1));
+        } else if (modifiers == Qt::NoModifier || modifiers == Qt::ShiftModifier) {
+            if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) bytes.append('\r');
+            else if (event->key() == Qt::Key_Backspace) bytes.append('\b');
+            else if (event->key() == Qt::Key_Escape) bytes.append('\x1b');
+            else if (event->key() == Qt::Key_Tab && modifiers == Qt::NoModifier) bytes.append('\t');
+            else if (event->key() == Qt::Key_Delete && modifiers == Qt::NoModifier) bytes.append('\x7f');
+            else if (modifiers == Qt::NoModifier && event->key() == Qt::Key_Up) bytes.append("\x1b[A");
+            else if (modifiers == Qt::NoModifier && event->key() == Qt::Key_Down) bytes.append("\x1b[B");
+            else if (modifiers == Qt::NoModifier && event->key() == Qt::Key_Right) bytes.append("\x1b[C");
+            else if (modifiers == Qt::NoModifier && event->key() == Qt::Key_Left) bytes.append("\x1b[D");
+            else return sendText(event->text());
+        } else if (!modifiers.testFlag(Qt::MetaModifier)
+                   && (modifiers.testFlag(Qt::GroupSwitchModifier)
+                       || (modifiers.testFlag(Qt::ControlModifier) && modifiers.testFlag(Qt::AltModifier)))) {
+            return sendText(event->text());
+        }
+        if (bytes.isEmpty()) return false;
+        emit bytesReady(bytes);
+        return true;
+    }
 signals:
     void bytesReady(const QByteArray& bytes);
     void invalidInput();
 protected:
     void keyPressEvent(QKeyEvent* event) override {
-        if (!raw_) {
-            QLineEdit::keyPressEvent(event);
-            return;
-        }
-        QByteArray bytes;
-        if (event->modifiers() == Qt::ControlModifier
-            && event->key() >= Qt::Key_A && event->key() <= Qt::Key_Z) {
-            bytes.append(static_cast<char>(event->key() - Qt::Key_A + 1));
-        } else if (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier) {
-            if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) bytes.append('\r');
-            else if (event->key() == Qt::Key_Backspace) bytes.append('\b');
-            else if (event->key() == Qt::Key_Escape) bytes.append('\x1b');
-            else {
-                if (event->text().size() > 4096) {
-                    emit invalidInput();
-                    return;
-                }
-                for (const auto character : event->text()) {
-                    if (character.unicode() < 0x20 || character.unicode() > 0xff) {
-                        emit invalidInput();
-                        return;
-                    }
-                    bytes.append(static_cast<char>(character.unicode()));
-                }
-            }
-        }
-        if (!bytes.isEmpty()) emit bytesReady(bytes);
-        event->accept();
+        if (raw_ && sendRawKey(event)) event->accept();
+        else QLineEdit::keyPressEvent(event);
     }
 private:
+    bool raw_ = false;
+    bool utf8_ = false;
+};
+
+class SerialLog : public QPlainTextEdit {
+public:
+    explicit SerialLog(SerialEntry* entry) : entry_(entry) { setAttribute(Qt::WA_InputMethodEnabled); }
+    void setRaw(bool raw) { raw_ = raw; }
+protected:
+    bool event(QEvent* event) override {
+        if (raw_ && event->type() == QEvent::ShortcutOverride) {
+            const auto* key = static_cast<QKeyEvent*>(event);
+            const auto modifiers = key->modifiers() & ~Qt::KeypadModifier;
+            if ((modifiers == Qt::ControlModifier && key->key() >= Qt::Key_A && key->key() <= Qt::Key_Z)
+                || modifiers.testFlag(Qt::GroupSwitchModifier)
+                || (modifiers.testFlag(Qt::ControlModifier) && modifiers.testFlag(Qt::AltModifier)
+                    && !modifiers.testFlag(Qt::MetaModifier))) {
+                event->accept();
+                return true;
+            }
+        }
+        if (raw_ && event->type() == QEvent::KeyPress) {
+            auto* key = static_cast<QKeyEvent*>(event);
+            if (key->key() == Qt::Key_Tab && key->modifiers() == Qt::NoModifier && entry_->sendRawKey(key)) {
+                key->accept();
+                return true;
+            }
+        }
+        return QPlainTextEdit::event(event);
+    }
+    void keyPressEvent(QKeyEvent* event) override {
+        if (raw_ && entry_->sendRawKey(event)) event->accept();
+        else QPlainTextEdit::keyPressEvent(event);
+    }
+    void inputMethodEvent(QInputMethodEvent* event) override {
+        if (!raw_) {
+            QPlainTextEdit::inputMethodEvent(event);
+            return;
+        }
+        if (event->replacementStart() != 0 || event->replacementLength() != 0) emit entry_->invalidInput();
+        else entry_->sendText(event->commitString());
+        event->accept();
+    }
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override {
+        if (raw_ && query == Qt::ImEnabled) return true;
+        return QPlainTextEdit::inputMethodQuery(query);
+    }
+private:
+    SerialEntry* entry_;
     bool raw_ = false;
 };
 
@@ -260,7 +329,9 @@ public slots:
                 reinterpret_cast<const std::uint8_t*>(data.constData()),
                 static_cast<std::size_t>(data.size())));
         } catch (const std::exception& e) {
-            emit error(QString::fromUtf8(e.what()));
+            const auto text = QString::fromUtf8(e.what());
+            emit serialInputFailed(text);
+            emit error(text);
         }
     }
 
@@ -486,6 +557,7 @@ signals:
                   const QString& io, const QString& trace, const QString& watches,
                   const QString& videoLog, const QImage& video);
     void serialOutput(const QByteArray& data);
+    void serialInputFailed(const QString& error);
     void ramDump(const QString& path, const QByteArray& data);
     void romDump(const QString& path, const QByteArray& data);
     void picoMemoryDump(const QString& path, const QByteArray& data);
@@ -1000,22 +1072,101 @@ public:
         auto* serialWidget = new QWidget;
         auto* serialLayout = new QVBoxLayout(serialWidget);
         serialLayout->setContentsMargins(0, 0, 0, 0);
-        auto* serialLog = new QPlainTextEdit;
-        serialLog->setObjectName("serialLog");
-        serialLog->setReadOnly(true);
-        serialLog->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        serialLog->document()->setMaximumBlockCount(2000);
+        auto* uploader = new Uploader;
+        uploader->setObjectName("uploader");
+        serialLayout->addWidget(uploader);
+        auto* openTerminal = new QPushButton("Open terminal");
+        openTerminal->setObjectName("openTerminal");
+        serialLayout->addWidget(openTerminal);
+        serialLayout->addStretch();
+        serialDock->setWidget(serialWidget);
+        addDockWidget(Qt::LeftDockWidgetArea, serialDock);
+
+        terminal_ = new QWidget(this, Qt::Window);
+        terminal_->setObjectName("serialTerminal");
+        terminal_->setWindowTitle("Project65 — Serial terminal");
+        terminal_->resize(900, 600);
+        terminal_->setMinimumSize(420, 240);
+        auto* terminalLayout = new QVBoxLayout(terminal_);
+        auto* terminalTools = new QHBoxLayout;
+        auto* target = new QLabel;
+        target->setObjectName("terminalTarget");
+        auto* targetSelector = uploader->findChild<QComboBox*>("uploadTarget");
+        const auto updateTarget = [target](const QString& name) { target->setText("Target: " + name); };
+        updateTarget(targetSelector->currentText());
+        connect(targetSelector, &QComboBox::currentTextChanged, target, updateTarget);
+        terminalTools->addWidget(target);
+        terminalTools->addStretch();
+        terminalTools->addWidget(new QLabel("Encoding"));
+        auto* serialEncoding = new QComboBox;
+        serialEncoding->setObjectName("serialEncoding");
+        serialEncoding->addItems({"Latin-1", "UTF-8"});
+        serialEncoding->setToolTip("Use UTF-8 only when the connected system supports it.");
+        terminalTools->addWidget(serialEncoding);
+        auto* clearSerial = new QPushButton("Clear");
+        clearSerial->setObjectName("clearTerminal");
+        auto* smallerSerial = new QPushButton("A−");
+        auto* largerSerial = new QPushButton("A+");
+        terminalTools->addWidget(clearSerial);
+        terminalTools->addWidget(smallerSerial);
+        terminalTools->addWidget(largerSerial);
+        terminalLayout->addLayout(terminalTools);
         auto* serialEntry = new SerialEntry;
         serialEntry->setObjectName("serialEntry");
         serialEntry->setMaxLength(4096);
         serialEntry->setPlaceholderText("Send a line to ACIA");
+        auto* serialLog = new SerialLog(serialEntry);
+        serialLog->setObjectName("serialLog");
+        serialLog->setReadOnly(true);
+        auto terminalFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        terminalFont.setPointSize(11);
+        serialLog->setFont(terminalFont);
+        serialLog->setPlaceholderText("Click here to type into the selected target.");
+        serialLog->document()->setMaximumBlockCount(2000);
+        terminalLayout->addWidget(serialLog, 1);
         auto* rawSerial = new QCheckBox("Send keys immediately");
         rawSerial->setObjectName("rawSerial");
-        serialLayout->addWidget(serialLog);
-        serialLayout->addWidget(rawSerial);
-        serialLayout->addWidget(serialEntry);
-        serialDock->setWidget(serialWidget);
-        addDockWidget(Qt::LeftDockWidgetArea, serialDock);
+        rawSerial->setToolTip("Type directly in the terminal. Turn this off to edit a line before sending it.");
+        rawSerial->setChecked(true);
+        serialEntry->setRaw(true);
+        serialLog->setRaw(true);
+        serialEntry->hide();
+        terminalLayout->addWidget(rawSerial);
+        terminalLayout->addWidget(serialEntry);
+        auto* terminalStatus = new QLabel;
+        terminalStatus->setWordWrap(true);
+        terminalStatus->setObjectName("terminalStatus");
+        terminalLayout->addWidget(terminalStatus);
+        struct TerminalTextState {
+            QStringDecoder decoder{QStringDecoder::Utf8};
+            bool previousCr = false;
+            bool reportedInvalidUtf8 = false;
+            void reset() {
+                decoder.resetState();
+                previousCr = false;
+                reportedInvalidUtf8 = false;
+            }
+        };
+        auto terminalTextState = std::make_shared<TerminalTextState>();
+        connect(serialEncoding, &QComboBox::currentIndexChanged, this,
+                [serialEntry, terminalTextState, terminalStatus](int index) {
+            serialEntry->setUtf8(index == 1);
+            terminalTextState->reset();
+            terminalStatus->clear();
+        });
+        connect(targetSelector, &QComboBox::currentIndexChanged, this,
+                [terminalTextState] { terminalTextState->reset(); });
+        connect(clearSerial, &QPushButton::clicked, this, [terminalTextState] { terminalTextState->reset(); });
+        connect(clearSerial, &QPushButton::clicked, serialLog, &QPlainTextEdit::clear);
+        connect(smallerSerial, &QPushButton::clicked, serialLog, [serialLog] { serialLog->zoomOut(); });
+        connect(largerSerial, &QPushButton::clicked, serialLog, [serialLog] { serialLog->zoomIn(); });
+        const auto showTerminal = [this, serialLog, serialEntry, rawSerial] {
+            terminal_->show();
+            terminal_->raise();
+            terminal_->activateWindow();
+            (rawSerial->isChecked() ? static_cast<QWidget*>(serialLog) : static_cast<QWidget*>(serialEntry))->setFocus();
+        };
+        connect(openTerminal, &QPushButton::clicked, this, showTerminal);
         auto* breakpointDock = new QDockWidget("Execution breakpoints", this);
         breakpointDock->setObjectName("Execution breakpoints");
         auto* breakpointWidget = new QWidget;
@@ -1173,6 +1324,9 @@ public:
         });
         auto* viewMenu = menuBar()->addMenu("View");
         viewMenu->addAction(video);
+        auto* terminalAction = viewMenu->addAction("Serial terminal");
+        terminalAction->setObjectName("terminalAction");
+        connect(terminalAction, &QAction::triggered, this, showTerminal);
         auto* fullscreenVideo = viewMenu->addAction("Toggle PicoVGA fullscreen");
         fullscreenVideo->setObjectName("fullscreenVideo");
         auto* integerVideo = viewMenu->addAction("Integer PicoVGA scaling");
@@ -1411,7 +1565,9 @@ public:
         connect(&thread_, &QThread::started, worker, &EmulatorWorker::start);
         connect(&thread_, &QThread::finished, worker, &QObject::deleteLater);
         connect(this, &MainWindow::loadRequested, worker, &EmulatorWorker::loadRom);
-        connect(this, &MainWindow::serialRequested, worker, &EmulatorWorker::serialInput);
+        connect(this, &MainWindow::serialRequested, uploader, &Uploader::sendTerminal);
+        connect(uploader, &Uploader::emulatorInput, worker, &EmulatorWorker::serialInput);
+        connect(worker, &EmulatorWorker::serialInputFailed, uploader, &Uploader::emulatorInputFailed);
         connect(this, &MainWindow::selectMemoryRequested, worker, &EmulatorWorker::selectMemory);
         connect(this, &MainWindow::selectDisassemblyRequested, worker, &EmulatorWorker::selectDisassembly);
         connect(this, &MainWindow::freezeDisassemblyRequested, worker, &EmulatorWorker::freezeDisassembly);
@@ -1597,21 +1753,27 @@ public:
             if (!path.isEmpty()) emit dumpRamRequested(path);
         });
         connect(serialEntry, &QLineEdit::returnPressed, this, [this, serialEntry] {
-            for (const auto character : serialEntry->text()) {
-                if (character.unicode() > 0xff) {
-                    statusBar()->showMessage("Serial input accepts Latin-1 characters only.");
-                    return;
-                }
+            QByteArray data;
+            if (!serialEntry->encodeText(serialEntry->text(), data, false)) {
+                emit serialEntry->invalidInput();
+                return;
             }
-            QByteArray data = serialEntry->text().toLatin1();
             data.append('\r');
             emit serialRequested(data);
             serialEntry->clear();
         });
         connect(rawSerial, &QCheckBox::toggled, serialEntry, &SerialEntry::setRaw);
+        connect(rawSerial, &QCheckBox::toggled, serialLog, &SerialLog::setRaw);
+        connect(rawSerial, &QCheckBox::toggled, this, [serialEntry, serialLog](bool raw) {
+            serialEntry->setVisible(!raw);
+            (raw ? static_cast<QWidget*>(serialLog) : static_cast<QWidget*>(serialEntry))->setFocus();
+        });
         connect(serialEntry, &SerialEntry::bytesReady, this, &MainWindow::serialRequested);
-        connect(serialEntry, &SerialEntry::invalidInput, this, [this] {
-            statusBar()->showMessage("Serial input accepts at most 4096 Latin-1 characters at once.");
+        connect(serialEntry, &SerialEntry::invalidInput, this, [this, terminalStatus] {
+            const auto text = "Invalid input for the selected encoding or over 4096 characters. "
+                              "For Czech text, select UTF-8 if the target supports it.";
+            statusBar()->showMessage(text);
+            terminalStatus->setText(text);
         });
         connect(run, &QAction::triggered, worker, &EmulatorWorker::run);
         connect(pause, &QAction::triggered, worker, &EmulatorWorker::pause);
@@ -1624,9 +1786,62 @@ public:
         connect(worker, &EmulatorWorker::error, this, [this](const QString& e) {
             QMessageBox::warning(this, "Emulator", e);
         });
-        connect(worker, &EmulatorWorker::serialOutput, this, [serialLog](const QByteArray& bytes) {
-            serialLog->moveCursor(QTextCursor::End);
-            serialLog->insertPlainText(QString::fromLatin1(bytes));
+        connect(worker, &EmulatorWorker::serialOutput, uploader, &Uploader::receiveEmulator);
+        connect(uploader, &Uploader::message, this, [this, terminalStatus](const QString& text) {
+            statusBar()->showMessage(text, 15000);
+            terminalStatus->setText(text);
+        });
+        connect(uploader, &Uploader::output, this, [serialLog, serialEncoding, terminalTextState, terminalStatus](const QByteArray& bytes) {
+            auto* scrollbar = serialLog->verticalScrollBar();
+            const auto scrollPosition = scrollbar->value();
+            const bool follow = scrollPosition == scrollbar->maximum() && !serialLog->textCursor().hasSelection();
+            QTextCursor cursor(serialLog->document());
+            cursor.movePosition(QTextCursor::End);
+            QString decoded;
+            if (serialEncoding->currentIndex() == 1) {
+                decoded = terminalTextState->decoder.decode(bytes);
+                if (terminalTextState->decoder.hasError() && !terminalTextState->reportedInvalidUtf8) {
+                    terminalTextState->reportedInvalidUtf8 = true;
+                    terminalStatus->setText("Invalid UTF-8 received; check the target's encoding.");
+                }
+            } else {
+                decoded = QString::fromLatin1(bytes);
+            }
+            QString text;
+            const auto flush = [&] { if (!text.isEmpty()) { cursor.insertText(text); text.clear(); } };
+            for (const auto character : decoded) {
+                const auto ch = character.unicode();
+                if (ch == '\r') {
+                    text += '\n';
+                    terminalTextState->previousCr = true;
+                } else if (ch == '\n') {
+                    if (!terminalTextState->previousCr) text += '\n';
+                    terminalTextState->previousCr = false;
+                } else {
+                    terminalTextState->previousCr = false;
+                    if (ch == '\b') {
+                        flush();
+                        if (!cursor.atBlockStart()) cursor.deletePreviousChar();
+                    } else if (ch >= 0x20 || ch == '\t') {
+                        text += character;
+                    }
+                }
+            }
+            flush();
+            const auto excess = serialLog->document()->characterCount() - 1'000'000;
+            if (excess > 0) {
+                QTextCursor trim(serialLog->document());
+                trim.setPosition(0);
+                trim.setPosition(excess, QTextCursor::KeepAnchor);
+                trim.removeSelectedText();
+                cursor.movePosition(QTextCursor::End);
+            }
+            if (follow) {
+                serialLog->setTextCursor(cursor);
+                serialLog->ensureCursorVisible();
+            } else {
+                scrollbar->setValue(scrollPosition);
+            }
         });
         connect(worker, &EmulatorWorker::ramDump, this, [this](const QString& path, const QByteArray& bytes) {
             saveBytes(path, bytes, "RAM");
@@ -1671,17 +1886,24 @@ public:
         smoothVideo->setChecked(settings_.value("video/smoothScaling", false).toBool());
         onTopVideo->setChecked(settings_.value("video/alwaysOnTop", false).toBool());
         spriteProtocol->setChecked(settings_.value("video/spriteProtocol", true).toBool());
+        serialEncoding->setCurrentIndex(settings_.value("terminal/utf8", false).toBool() ? 1 : 0);
+        connect(serialEncoding, &QComboBox::currentIndexChanged, this, [this](int index) {
+            settings_.setValue("terminal/utf8", index == 1);
+        });
         const auto geometry = settings_.value("window/geometry").toByteArray();
         const auto layout = settings_.value("window/layout").toByteArray();
         const auto videoGeometry = settings_.value("video/geometry").toByteArray();
+        const auto terminalGeometry = settings_.value("terminal/geometry").toByteArray();
         bool validLayout = true;
         if (!geometry.isEmpty()) validLayout = restoreGeometry(geometry) && validLayout;
         if (!layout.isEmpty()) validLayout = restoreState(layout, 1) && validLayout;
         if (!videoGeometry.isEmpty()) validLayout = video_.restoreGeometry(videoGeometry) && validLayout;
+        if (!terminalGeometry.isEmpty()) validLayout = terminal_->restoreGeometry(terminalGeometry) && validLayout;
         statusBar()->showMessage(validLayout ? "Load a ROM to begin"
                                             : "Saved window layout is invalid; check window positions.");
         thread_.start();
         video_.show();
+        if (settings_.value("terminal/visible", true).toBool()) terminal_->show();
     }
     ~MainWindow() override {
         thread_.quit();
@@ -1717,10 +1939,13 @@ protected:
         settings_.setValue("window/geometry", saveGeometry());
         settings_.setValue("window/layout", saveState(1));
         settings_.setValue("video/geometry", video_.saveGeometry());
+        settings_.setValue("terminal/geometry", terminal_->saveGeometry());
+        settings_.setValue("terminal/visible", terminal_->isVisible());
         settings_.sync();
         if (settings_.status() != QSettings::NoError)
             QMessageBox::warning(this, "Save layout", "Unable to save the window layout.");
         video_.close();
+        terminal_->close();
         QMainWindow::closeEvent(event);
     }
 private:
@@ -1746,6 +1971,7 @@ private:
     QThread thread_;
     QSettings settings_;
     VideoWindow video_;
+    QWidget* terminal_ = nullptr;
     QPlainTextEdit* registers_ = nullptr;
     QPlainTextEdit* memory_ = nullptr;
     QPlainTextEdit* disassembly_ = nullptr;
@@ -1848,6 +2074,15 @@ int main(int argc, char** argv) {
     auto* serial = window.findChild<QPlainTextEdit*>("serialLog");
     auto* serialEntry = window.findChild<SerialEntry*>("serialEntry");
     auto* rawSerial = window.findChild<QCheckBox*>("rawSerial");
+    auto* terminal = window.findChild<QWidget*>("serialTerminal");
+    auto* terminalButton = window.findChild<QPushButton*>("openTerminal");
+    auto* terminalAction = window.findChild<QAction*>("terminalAction");
+    auto* uploader = window.findChild<Uploader*>("uploader");
+    auto* terminalTarget = window.findChild<QLabel*>("terminalTarget");
+    auto* targetSelector = window.findChild<QComboBox*>("uploadTarget");
+    auto* serialEncoding = window.findChild<QComboBox*>("serialEncoding");
+    auto* terminalStatus = window.findChild<QLabel*>("terminalStatus");
+    auto* clearTerminal = window.findChild<QPushButton*>("clearTerminal");
     auto* memory = window.findChild<QPlainTextEdit*>("memory");
     auto* disassembly = window.findChild<QPlainTextEdit*>("disassembly");
     auto* stack = window.findChild<QPlainTextEdit*>("stack");
@@ -1890,7 +2125,34 @@ int main(int argc, char** argv) {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
         if (widget->objectName() == "picoVideo") video = dynamic_cast<VideoWindow*>(widget);
     }
-    if (!registers || !serial || !serialEntry || !rawSerial || !memory || !stack || !picoMemory || !io || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+    if (!registers || !serial || !serialEntry || !rawSerial || !terminal || !terminalButton || !terminalAction
+        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+    if (!waitFor([&] { return terminal->isVisible(); }) || serial->window() != terminal
+        || uploader->window() != &window || !rawSerial->isChecked()) return 123;
+    targetSelector->setCurrentIndex(2);
+    if (!terminalTarget->text().contains("TCP")) return 124;
+    targetSelector->setCurrentIndex(0);
+    terminal->close();
+    emit uploader->output("one\r");
+    emit uploader->output("\ntwo\b!\r\n");
+    if (terminal->isVisible() || serial->toPlainText() != "one\ntw!\n") return 125;
+    terminalButton->click();
+    if (!terminal->isVisible()) return 126;
+    serial->clear();
+    emit uploader->output(QByteArray("line\n").repeated(200));
+    QCoreApplication::processEvents();
+    serial->verticalScrollBar()->setValue(0);
+    emit uploader->output("later\n");
+    if (serial->verticalScrollBar()->value() != 0) return 127;
+    serial->clear();
+    emit uploader->output("selected text");
+    auto selection = serial->textCursor();
+    selection.setPosition(0);
+    selection.setPosition(8, QTextCursor::KeepAnchor);
+    serial->setTextCursor(selection);
+    emit uploader->output(" more");
+    if (serial->textCursor().selectedText() != "selected") return 132;
+    serial->clear();
     if (!spriteProtocol->isChecked()) return 107;
     spriteProtocol->trigger();
     if (!waitFor([&] { return window.statusBar()->currentMessage().contains("text-only"); })) return 108;
@@ -2216,17 +2478,75 @@ int main(int argc, char** argv) {
     QKeyEvent a(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
     QKeyEvent controlR(QEvent::KeyPress, Qt::Key_R, Qt::ControlModifier);
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-    QCoreApplication::sendEvent(serialEntry, &a);
-    QCoreApplication::sendEvent(serialEntry, &controlR);
-    QCoreApplication::sendEvent(serialEntry, &enter);
+    QCoreApplication::sendEvent(serial, &a);
+    QCoreApplication::sendEvent(serial, &controlR);
+    QCoreApplication::sendEvent(serial, &enter);
     if (sent != QByteArray("a\x12\r", 3)) return 33;
-    QKeyEvent invalid(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QString::fromUtf8("€"));
-    QCoreApplication::sendEvent(serialEntry, &invalid);
-    if (sent.size() != 3 || !window.statusBar()->currentMessage().contains("Latin-1")) return 34;
+    QKeyEvent invalid(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QString::fromUtf8("\xe2\x82\xac"));
+    QCoreApplication::sendEvent(serial, &invalid);
+    if (sent.size() != 3 || !window.statusBar()->currentMessage().contains("UTF-8")) return 34;
+    QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+    QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+    QCoreApplication::sendEvent(serial, &tab);
+    QCoreApplication::sendEvent(serial, &up);
+    if (sent != QByteArray("a\x12\r\t\x1b[A", 7)) return 128;
     rawSerial->setChecked(false);
     serialEntry->setText("OK");
     QCoreApplication::sendEvent(serialEntry, &enter);
-    if (sent != QByteArray("a\x12\rOK\r", 6)) return 35;
+    if (sent != QByteArray("a\x12\r\t\x1b[AOK\r", 10)) return 35;
+    sent.clear();
+    rawSerial->setChecked(true);
+    QKeyEvent altGrDollar(QEvent::KeyPress, Qt::Key_4, Qt::ControlModifier | Qt::AltModifier, "$");
+    QKeyEvent groupSwitch(QEvent::KeyPress, Qt::Key_V, Qt::GroupSwitchModifier, "@");
+    QKeyEvent numpad5(QEvent::KeyPress, Qt::Key_5, Qt::KeypadModifier, "5");
+    QKeyEvent numpadPlus(QEvent::KeyPress, Qt::Key_Plus, Qt::KeypadModifier, "+");
+    QKeyEvent numpadEnter(QEvent::KeyPress, Qt::Key_Enter, Qt::KeypadModifier, "\r");
+    QCoreApplication::sendEvent(serial, &altGrDollar);
+    QCoreApplication::sendEvent(serial, &groupSwitch);
+    QCoreApplication::sendEvent(serial, &numpad5);
+    QCoreApplication::sendEvent(serial, &numpadPlus);
+    QCoreApplication::sendEvent(serial, &numpadEnter);
+    if (sent != QByteArray("$@5+\r")) return 133;
+    QKeyEvent shortcut(QEvent::ShortcutOverride, Qt::Key_4, Qt::ControlModifier | Qt::AltModifier, "$");
+    shortcut.setAccepted(false);
+    QCoreApplication::sendEvent(serial, &shortcut);
+    if (!shortcut.isAccepted()) return 134;
+    QKeyEvent latin1(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QString::fromUtf8("\xc3\xa9"));
+    QCoreApplication::sendEvent(serial, &latin1);
+    if (sent != QByteArray("$@5+\r\xe9", 6)) return 135;
+    QKeyEvent czech(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QString::fromUtf8("\xc4\x9b"));
+    QCoreApplication::sendEvent(serial, &czech);
+    if (sent.size() != 6 || !terminalStatus->text().contains("UTF-8")) return 136;
+    serialEncoding->setCurrentIndex(1);
+    QCoreApplication::sendEvent(serial, &czech);
+    QInputMethodEvent composed;
+    composed.setCommitString(QString::fromUtf8("\xc4\x8d"));
+    QCoreApplication::sendEvent(serial, &composed);
+    if (sent.mid(6) != QByteArray("\xc4\x9b\xc4\x8d", 4)) return 137;
+    rawSerial->setChecked(false);
+    serialEntry->setText(QString::fromUtf8("\xc5\xbe"));
+    QCoreApplication::sendEvent(serialEntry, &enter);
+    if (!sent.endsWith(QByteArray("\xc5\xbe\r", 3))) return 138;
+    serial->clear();
+    emit uploader->output(QByteArray("\xc4", 1));
+    if (!serial->toPlainText().isEmpty()) return 139;
+    emit uploader->output(QByteArray("\x8d\r", 2));
+    emit uploader->output(QByteArray("\n", 1));
+    if (serial->toPlainText() != QString::fromUtf8("\xc4\x8d\n")) return 140;
+    emit uploader->output(QByteArray("\xff", 1));
+    if (!terminalStatus->text().contains("Invalid UTF-8")) return 141;
+    serial->clear();
+    emit uploader->output(QByteArray("\xc4", 1));
+    targetSelector->setCurrentIndex(2);
+    targetSelector->setCurrentIndex(0);
+    emit uploader->output("Q");
+    if (serial->toPlainText() != "Q") return 146;
+    emit uploader->output(QByteArray("\xc4", 1));
+    clearTerminal->click();
+    emit uploader->output("R");
+    if (serial->toPlainText() != "R") return 147;
+    serialEncoding->setCurrentIndex(0);
+    serial->clear();
     unsigned requestedHz = 0;
     QObject::connect(&window, &MainWindow::speedRequested, &window,
                      [&requestedHz](unsigned value) { requestedHz = value; });
@@ -2280,11 +2600,17 @@ int main(int argc, char** argv) {
     smoothVideo->setChecked(true);
     onTopVideo->setChecked(true);
     spriteProtocol->setChecked(false);
+    terminal->resize(720, 440);
     window.close();
     MainWindow restored(QSettings::IniFormat);
     restored.show();
     auto* restoredWatchDock = restored.findChild<QDockWidget*>("Watch bytes");
     if (!restoredWatchDock || !restoredWatchDock->isHidden()) return 55;
+    auto* restoredTerminal = restored.findChild<QWidget*>("serialTerminal");
+    auto* restoredTerminalAction = restored.findChild<QAction*>("terminalAction");
+    auto* restoredRaw = restored.findChild<QCheckBox*>("rawSerial");
+    if (!restoredTerminal || !restoredTerminalAction || !restoredRaw
+        || restoredTerminal->size() != QSize(720, 440)) return 129;
     const auto restoredAction = [&restored](const char* name) { return restored.findChild<QAction*>(name); };
     if (!restoredAction("integerVideo") || !restoredAction("integerVideo")->isChecked()
         || !restoredAction("smoothVideo") || !restoredAction("smoothVideo")->isChecked()
@@ -2306,7 +2632,19 @@ int main(int argc, char** argv) {
         restoredRun->trigger();
         if (!waitFor([&] { return output->toPlainText().contains("AppartusOS")
                                && output->toPlainText().contains("> "); })) return 67;
+        const auto keyboardStart = output->toPlainText().size();
+        QCoreApplication::sendEvent(output, &altGrDollar);
+        if (!waitFor([&] { return output->toPlainText().mid(keyboardStart).contains('$'); })) return 142;
+        QCoreApplication::sendEvent(output, &numpad5);
+        if (!waitFor([&] { return output->toPlainText().mid(keyboardStart).contains("$5"); })) return 143;
+        QKeyEvent backspace(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
+        QCoreApplication::sendEvent(output, &backspace);
+        if (!waitFor([&] { return output->toPlainText().endsWith('$'); })) return 144;
+        QCoreApplication::sendEvent(output, &backspace);
+        QCoreApplication::sendEvent(output, &enter);
+        if (!waitFor([&] { return output->toPlainText().mid(keyboardStart).contains("> "); })) return 145;
         const auto previousLength = output->toPlainText().size();
+        restoredRaw->setChecked(false);
         input->setText("VER");
         QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r");
         QApplication::sendEvent(input, &enter);
@@ -2314,6 +2652,31 @@ int main(int argc, char** argv) {
             const auto response = output->toPlainText().mid(previousLength);
             return response.contains("AppartusOS") && response.contains("> ");
         })) return 68;
+        auto* restoredUploader = restored.findChild<Uploader*>("uploader");
+        auto* autoRun = restored.findChild<QCheckBox*>("uploadAutoRun");
+        if (!restoredUploader || !autoRun) return 117;
+        const auto uploadPath = settingsTemp.filePath("program.hex");
+        {
+            QFile file(uploadPath);
+            if (!file.open(QIODevice::WriteOnly)
+                || file.write(":01300000606F\n:00000001FF\n") != 26) return 118;
+        }
+        bool uploadDone = false, uploadOk = false;
+        QObject::connect(restoredUploader, &Uploader::uploadFinished, &restored,
+                         [&](bool ok, const QString&) { uploadDone = true; uploadOk = ok; });
+        autoRun->setChecked(true);
+        restoredTerminal->close();
+        if (!restoredUploader->startUpload(uploadPath)) return 119;
+        if (!waitFor([&] { return uploadDone; }) || !uploadOk) return 120;
+        if (restoredTerminal->isVisible()) return 130;
+        restoredTerminalAction->trigger();
+        if (!restoredTerminal->isVisible()) return 131;
+        if (!waitFor([&] { return output->toPlainText().contains("RUN PROGRAM"); })) return 122;
+        emit restored.selectMemoryRequested(0x3000);
+        auto* restoredMemory = restored.findChild<QPlainTextEdit*>("memory");
+        if (!restoredMemory || !waitFor([&] {
+                return restoredMemory->toPlainText().contains("3000  60 ");
+            })) return 121;
         auto* restoredPause = restored.findChild<QAction*>("pause");
         auto* restoredRegisters = restored.findChild<QPlainTextEdit*>("registers");
         auto* restoredPicoMemory = restored.findChild<QPlainTextEdit*>("picoMemory");

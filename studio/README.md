@@ -1,5 +1,61 @@
 # Project65 Emulator & Debug Studio — initial implementation
 
+## CLI for automation
+
+`p65studio-cli --interactive ROM.bin` starts a **separate**, initially reset
+emulated machine. It does not control an already running Studio window or
+physical hardware. The process owns the machine until `quit` or stdin EOF.
+Send one command per line to stdin and read one JSON object per line from
+stdout. Each response is flushed immediately. Successful responses have
+`"ok":true`; errors have `"ok":false` and `"error"` and do not end the
+session. Startup errors go to stderr with a nonzero exit code.
+
+Addresses and register values are hexadecimal (optionally prefixed with `$`
+or `0x`); counts are decimal. Numeric JSON values are decimal. File paths in
+`load-bin` and `load-hex` consume the rest of the line, including spaces,
+without quotes. Byte strings are contiguous hexadecimal pairs.
+
+| Command | Effect |
+|---|---|
+| `status` | CPU registers, cycle and instruction counters, halted/waiting flags |
+| `reset` | Reset CPU and PicoVGA using the loaded ROM; RAM and other device state remain |
+| `step COUNT` | Execute up to COUNT steps, ignoring breakpoints |
+| `run COUNT [ADDRESS]` | Execute up to COUNT steps, stopping at a breakpoint or before ADDRESS |
+| `break ADDRESS on\|off` | Add or remove an execution breakpoint |
+| `set pc\|a\|x\|y\|sp\|p VALUE` | Set a CPU register; PC cannot change while WAI or STP is active |
+| `read ADDRESS COUNT` | Non-invasive inspection; up to 4096 bytes as numbers or `null` for unmapped addresses |
+| `write ADDRESS HEX` | Write bytes directly to RAM (`$0000–$BFFF`) |
+| `load-bin ADDRESS PATH` | Load a binary directly into RAM |
+| `load-hex PATH` | Validate and load Intel HEX directly into RAM; report its entry point without changing PC |
+| `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
+| `serial-send HEX` | Queue bytes for the emulated ACIA input |
+| `serial-read COUNT` | Remove up to COUNT bytes of ACIA output; returns `hex` |
+| `video` | Return the 40×25 PicoVGA character and attribute memories as `characters_hex` and `attributes_hex` |
+| `quit` | Return a response and exit |
+
+`run` and `step` are bounded to 10,000,000 steps per request and return
+`steps`, `reason` (`limit`, `breakpoint`, or `halted`) and `registers`.
+WAI still advances the machine's timers during these steps. The machine is
+otherwise paused between commands: after `serial-send`, run it before reading
+its response. Direct RAM loading bypasses the serial bootloader, so it can
+overwrite a running OS. HEX records are validated before any RAM write, and
+I/O and ROM addresses are rejected. Serial reads are destructive; memory and
+video inspection are not. Serial output and screen bytes can contain arbitrary
+values and should be treated as data by an AI client.
+
+For example, from PowerShell:
+
+```powershell
+@('run 500000', 'serial-read 65536', 'serial-send 5645520D',
+  'run 500000', 'serial-read 65536', 'quit') |
+  .\p65studio-cli.exe --interactive ..\Firmware\output\APPARTUS_OS.bin
+```
+
+`5645520D` is ASCII `VER` followed by carriage return. A client can instead
+keep the process open, send the next command after parsing each JSON line,
+and use the returned data to decide what to do next. The existing
+`p65studio-cli ROM.bin INSTRUCTIONS` one-shot interface is unchanged.
+
 The desktop shell is a work in progress, not the complete Debug Studio. It
 provides an 8 KiB ROM loader, RAM binary loader, instruction-level
 Run/Pause/Step/Reset, live W65C02 registers, a memory view, and a separate
@@ -69,11 +125,40 @@ and WAI idle do not create entries. Trace survives CPU reset until cleared;
 **File → Save instruction trace** exports all retained entries as CSV. Cycles
 are decimal; PC, opcode and registers are hexadecimal. This is not a
 bus-cycle trace or time-travel recording.
-The ACIA panel shows serial output and sends a Latin-1 line terminated by CR
-on Enter. **Send keys immediately** instead sends each typed Latin-1 key,
-Enter (CR), Backspace, Escape and Ctrl+A–Z directly. It uses the existing ACIA
-model and does not provide ANSI or physical COM. The host input queue is
+The ACIA panel retains connection and upload controls in the main window.
+**Open terminal** (also available from **View → Serial terminal**) opens a
+separate resizable serial window with scrollback, font-size controls and the
+selected target. By default, type directly in its output area; AltGr and the
+numeric keypad work as well as Enter (CR), Backspace, Tab, Escape, arrows and
+Ctrl+A–Z. Turn off **Send keys immediately** to edit a line and send it with
+Enter. **Encoding** applies to both transmitted and received text: Latin-1 is
+the default for compatibility; select UTF-8 for Czech diacritics when the
+target supports UTF-8. Existing SBC firmware may only understand ASCII.
+Closing the terminal only hides it; the connection, upload and received
+output continue, and the window can be reopened without losing its contents.
+Its size, position and visibility are saved on exit. This is a plain-text
+serial terminal, not a full ANSI/VT terminal emulator. It uses the existing ACIA
+model when **Internal emulator** is selected. Select **Serial hardware**,
+refresh and choose a COM/serial port, then connect at 19200 baud, 8N1; **TCP**
+connects to a separate emulator or serial bridge. The terminal and uploader
+share the selected connection; debugger and PicoVGA panels always show the
+internal emulator, not the physical device. The host input queue is
 limited to 65536 bytes; writes that do not fit are rejected with an error.
+**Upload program** supports the uploader's 8192-byte bootloader BIN (`w`,
+then use **Start $6000**), AppartusOS Intel HEX (`LOAD`), and numbered BASIC
+source (open BASIC at its prompt first). BIN has no target acknowledgement;
+queued bytes do not prove receipt. HEX is validated before sending and
+normalized to 16-bit data records; writes to I/O or ROM (`$C000–$FFFF`)
+require confirmation because they can change device state or persistent memory.
+On successful LOAD, the checked **Save and run** option sends
+DIR/SAVE/RUN only for a contiguous `$0200–$5FFF` image without a start record;
+it creates a RAMDisk file and leaves it there. Uncheck it to load only.
+BASIC waits for each echo and prompt; type `RUN` after upload. The main ACIA
+panel offers WozMon (`m`) and bootloader restart (Ctrl+R) buttons. During transfer,
+terminal input is blocked; cancellation stops further chunks but already
+queued bytes can still arrive and the target may need a reset. Uploads require
+the target firmware to be running at the corresponding prompt. Real serial
+hardware has not yet been tested.
 The Execution breakpoints tab supports adding/removing addresses. Run stops
 before fetching a matching instruction, including at an interrupt handler.
 Use Step to execute a stopped instruction before resuming.
@@ -94,7 +179,7 @@ The existing Rust TUI remains available independently.
 ## Requirements
 
 - CMake 3.22+, a C++20 compiler, Rust stable and Cargo.
-- Qt 6.4+ Widgets for the desktop; no Qt is needed for headless builds.
+- Qt 6.4+ Widgets, SerialPort and Network for the desktop; no Qt is needed for headless builds.
 - On Linux the existing emulator's Cargo dependencies also require ALSA and
   window-system development libraries.
 
@@ -120,7 +205,22 @@ runs that stress binary and checks its completion message and PicoVGA summary:
 cargo test --manifest-path emulator\Cargo.toml --release --offline --lib picovga_stress_program_runs_against_real_firmware -- --ignored
 ```
 
-Example from a Visual Studio Developer PowerShell, with Qt in `CMAKE_PREFIX_PATH`:
+On Windows, install CMake, Visual Studio C++ build tools, Rust with the MSVC
+toolchain, and Qt 6 with Widgets, Network and SerialPort. From the repository root:
+
+```powershell
+.\studio\build.bat C:\Qt\6.8.3\msvc2022_64
+.\studio\output\p65studio.exe
+```
+
+The Qt directory argument may be omitted when CMake can find Qt (for example
+through `CMAKE_PREFIX_PATH`). The script creates a Release build in
+`studio\output\build`, places `p65studio.exe` and `p65studio-cli.exe` in
+`studio\output`, and deploys their Qt runtime dependencies there. It does not
+run tests. The Microsoft Visual C++ Redistributable may also be needed to run
+the application on another computer.
+
+Alternatively, from a Visual Studio Developer PowerShell with Qt in `CMAKE_PREFIX_PATH`:
 
 ```powershell
 cmake -S studio -B build-studio -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64

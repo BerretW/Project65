@@ -15,14 +15,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev qt6-serialport-dev libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
       - name: Install Qt for Windows
         if: runner.os == 'Windows'
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
-          modules: ''
+          modules: 'qtserialport'
           cache: true
       - name: Configure
         run: cmake -S studio -B build-studio

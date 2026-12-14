@@ -5,9 +5,11 @@
 #include <string>
 
 namespace p65 {
-ProgramImage parseIntelHex(std::string_view input) {
+ProgramImage parseIntelHex(std::string_view input, std::uint32_t addressLimit) {
     ProgramImage program;
-    std::array<bool, 0xc000> written{};
+    if (addressLimit == 0 || addressLimit > 0x10000)
+        throw std::invalid_argument("Intel HEX: invalid address limit");
+    std::array<bool, 0x10000> written{};
     std::uint32_t base = 0;
     bool eof = false;
     std::size_t lineNumber = 0;
@@ -49,7 +51,7 @@ ProgramImage parseIntelHex(std::string_view input) {
         if (type == 0) {
             if (static_cast<std::uint32_t>(address) + count > 0x10000) fail("record crosses address boundary");
             const auto first = static_cast<std::uint64_t>(base) + address;
-            if (first + count > written.size()) fail("data lies outside RAM $0000-$BFFF");
+            if (first + count > addressLimit) fail("data lies outside the allowed address range");
             if (count == 0) continue;
             for (std::size_t i = 0; i < count; ++i) {
                 if (written[static_cast<std::size_t>(first) + i]) fail("overlapping data records");

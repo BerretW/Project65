@@ -1,0 +1,153 @@
+#include "uploader.hpp"
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QHostAddress>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QTimer>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void require(bool condition, const char* text) {
+    if (!condition) throw std::runtime_error(text);
+}
+bool waitFor(const std::function<bool()>& condition, int milliseconds = 10000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition() && timer.elapsed() < milliseconds) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    return condition();
+}
+QString fixture(QTemporaryDir& directory, const char* name, const QByteArray& contents) {
+    const auto path = directory.filePath(name);
+    QFile file(path);
+    require(file.open(QIODevice::WriteOnly), "open fixture");
+    require(file.write(contents) == contents.size(), "write fixture");
+    return path;
+}
+}
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    try {
+        QTemporaryDir directory;
+        require(directory.isValid(), "temporary directory");
+        Uploader uploader;
+        auto* autoRun = uploader.findChild<QCheckBox*>("uploadAutoRun");
+        require(autoRun, "auto-run control");
+        bool done = false, success = false;
+        QString result;
+        QObject::connect(&uploader, &Uploader::uploadFinished, &app, [&](bool ok, const QString& text) {
+            done = true; success = ok; result = text;
+        });
+        QByteArray sent;
+        enum class Device { Hex, HexError, Basic, Binary } device = Device::Hex;
+        bool basicStarted = false;
+        QObject::connect(&uploader, &Uploader::emulatorInput, &app, [&](const QByteArray& data) {
+            sent.append(data);
+            QByteArray response;
+            if (device == Device::Hex || device == Device::HexError) {
+                if (data == "LOAD\r") response = "Send iHEX (ESC=abort)...";
+                else if (data.contains(":00000001FF"))
+                    response = device == Device::Hex ? "iHEX OK.\r\n> " : "?iHEX chksum.\r\n> ";
+                else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
+                else if (data == "SAVE PROGRAM1 3000 0001\r") response = "Saved.\r\n> ";
+            } else if (device == Device::Basic) {
+                if (data == "\r") {
+                    response = "\r\nBASIC> ";
+                    basicStarted = true;
+                } else if (basicStarted) response = data.toUpper();
+            }
+            if (!response.isEmpty())
+                QTimer::singleShot(0, &uploader, [&, response] { uploader.receiveEmulator(response); });
+        });
+        const auto bad = fixture(directory, "bad.hex", ":013000006000\n:00000001FF\n");
+        require(!uploader.startUpload(bad) && sent.isEmpty(), "reject corrupt HEX before transmission");
+        const auto hex = fixture(directory, "program.hex", ":01300000606F\n:00000001FF\n");
+        require(uploader.startUpload(hex), "start HEX");
+        uploader.sendTerminal("must not interleave");
+        require(waitFor([&] { return done; }) && success, "HEX upload and auto-run");
+        require(sent.contains("SAVE PROGRAM1 3000 0001\r")
+                && sent.endsWith("RUN PROGRAM1\r") && !sent.contains("must not interleave"),
+                "HEX upload protocol and collision-safe name");
+        done = false; sent.clear(); device = Device::HexError;
+        require(uploader.startUpload(hex), "start HEX for error response");
+        require(waitFor([&] { return done; }) && !success && result.contains("checksum")
+                && !sent.contains("DIR\r"), "reject target checksum failure without SAVE/RUN");
+        done = false; sent.clear(); device = Device::Hex;
+        const auto ioHex = fixture(directory, "io.hex",
+                                   ":01C00000112E\n:01300000606F\n:00000001FF\n");
+        QTimer::singleShot(0, [] {
+            if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                dialog->button(QMessageBox::No)->click();
+        });
+        require(!uploader.startUpload(ioHex) && sent.isEmpty(), "declining I/O write sends nothing");
+        QTimer::singleShot(0, [] {
+            if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                dialog->button(QMessageBox::Yes)->click();
+        });
+        require(uploader.startUpload(ioHex), "accept I/O write");
+        require(waitFor([&] { return done; }) && success, "I/O HEX upload");
+        require(sent.indexOf(":01C00000112E") < sent.indexOf(":01300000606F")
+                && sent.contains(":01C00000112E") && !sent.contains("SAVE "),
+                "preserve I/O record order without auto-save");
+        done = false; sent.clear(); device = Device::Basic;
+        const auto invalidBasic = fixture(directory, "bad.bas", "10\n");
+        require(!uploader.startUpload(invalidBasic) && sent.isEmpty(), "reject BASIC line without command");
+        const auto basic = fixture(directory, "demo.bas", "10 print 1\r\n20 END\r\n");
+        require(uploader.startUpload(basic), "start BASIC");
+        require(waitFor([&] { return done; }) && success, "BASIC upload");
+        require(sent == "\r10 print 1\r20 END\r", "BASIC acknowledged byte-by-byte");
+        done = false; sent.clear(); device = Device::Binary;
+        const auto bin = fixture(directory, "test.bin", QByteArray(8192, '\x5a'));
+        require(uploader.startUpload(bin), "start binary");
+        require(waitFor([&] { return done; }) && success, "binary upload");
+        require(sent.size() == 8193 && sent.front() == 'w' && sent.mid(1) == QByteArray(8192, '\x5a'),
+                "binary upload exact bytes");
+        require(result.contains("not confirmed"), "binary is not falsely acknowledged");
+        done = false; sent.clear();
+        require(uploader.startUpload(bin), "start binary before input failure");
+        uploader.emulatorInputFailed("input queue full");
+        require(done && !success && result.contains("input queue full"), "emulator input failure aborts upload");
+        QTcpServer server;
+        require(server.listen(QHostAddress::LocalHost, 0), "listen for TCP test");
+        auto* mode = uploader.findChild<QComboBox*>("uploadTarget");
+        auto* host = uploader.findChild<QLineEdit*>("uploadHost");
+        auto* port = uploader.findChild<QLineEdit*>("uploadTcpPort");
+        auto* connectButton = uploader.findChild<QPushButton*>("uploadConnect");
+        require(mode && host && port && connectButton, "TCP controls");
+        mode->setCurrentIndex(2);
+        host->setText("127.0.0.1");
+        port->setText(QString::number(server.serverPort()));
+        connectButton->click();
+        require(waitFor([&] { return server.hasPendingConnections(); }), "TCP connection");
+        auto* peer = server.nextPendingConnection();
+        require(peer, "TCP peer");
+        QByteArray received;
+        QObject::connect(&uploader, &Uploader::output, &app, [&](const QByteArray& bytes) { received += bytes; });
+        uploader.sendTerminal("hello\r");
+        require(waitFor([&] { return peer->bytesAvailable() >= 6; }), "TCP transmit");
+        require(peer->readAll() == "hello\r", "TCP bytes");
+        peer->write("remote");
+        require(waitFor([&] { return received.contains("remote"); }), "TCP receive");
+        peer->disconnectFromHost();
+        require(waitFor([&] { return connectButton->text() == "Connect"; }), "TCP disconnect");
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

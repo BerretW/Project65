@@ -283,6 +283,14 @@ The TCP serial port (default `127.0.0.1:6551`) allows PuTTY, netcat, or `uploade
 
 ## Tools
 
+### Emulator & Debug Studio
+
+The Studio ACIA panel includes program upload and a terminal for its internal
+emulator, a 19200-baud serial-connected board, or TCP. BIN, Intel HEX and
+BASIC transfers are supported. See [studio/README.md](studio/README.md) for
+setup, target firmware requirements and transfer limitations. Its CLI also
+supports a persistent, JSON-line automation session for AI and other tools.
+
 ### tools/uploader.py
 
 Python/tkinter GUI for uploading firmware to the real board or the emulator.

@@ -4,8 +4,10 @@
 ///   p65emu [OPTIONS] [ROM]
 ///
 /// Options:
+///   --board <v10|v11>   Board revision (default v10)
 ///   -s, --speed <HZ>      Initial CPU speed in Hz (default 1000000)
 ///   -p, --port  <PORT>    TCP serial port (default 6551, 0 = disabled)
+///   --pico-slot <3-15>   Attach PicoVGA to a v11 GAL chip-select output
 ///   -h, --help
 ///
 /// The emulator exposes two interfaces to the ACIA serial port:
@@ -39,18 +41,30 @@ use minifb::{Key, Window, WindowOptions, Scale};
 
 use acia::AciaIo;
 use app::{App, Cmd, SharedState};
-use bus::{Bus, ChipFamily};
+use bus::{BoardRevision, Bus, ChipFamily, ExpansionDevice};
 use cpu::Cpu;
 use tms9918a::{WIDTH as VDP_W, HEIGHT as VDP_H};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum VideoDevice { Pico, Tms }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Board {
+    #[value(name = "v10")]
+    V10,
+    #[value(name = "v11")]
+    V11,
+}
+
 #[derive(Parser)]
 #[command(name = "p65emu", about = "Project65 SBC 65C02 Emulator")]
 struct Cli {
-    /// ROM binary file to load at $E000
+    /// ROM binary file to load for the selected board profile
     rom: Option<String>,
+
+    /// Board hardware revision (default: v10)
+    #[arg(long = "board", value_enum, default_value = "v10")]
+    board: Board,
 
     /// CPU speed in Hz (0 = unlimited)
     #[arg(short, long, default_value_t = 1_000_000)]
@@ -73,6 +87,18 @@ struct Cli {
     #[arg(long = "no-video", default_value_t = false)]
     no_video: bool,
 
+    /// Attach the PicoVGA card to v11 chip-select CS3-CS15 (no default slot).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(3..=15))]
+    pico_slot: Option<u8>,
+
+    /// Attach the TMS9918A card to v11 chip-select CS3-CS15.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(3..=15))]
+    tms_slot: Option<u8>,
+
+    /// Attach the SAA1099 card to v11 chip-select CS3-CS15.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(3..=15))]
+    saa_slot: Option<u8>,
+
     /// Use the text-only PicoVGA firmware (ignore ESC sprite packets)
     #[arg(long = "pico-text-only", default_value_t = false)]
     pico_text_only: bool,
@@ -84,14 +110,35 @@ struct Cli {
 
 fn main() {
     let cli = Cli::parse();
+    let revision = match cli.board {
+        Board::V10 => BoardRevision::V10_2_1,
+        Board::V11 => BoardRevision::V11_1_1,
+    };
 
     // ── ACIA I/O queues ───────────────────────────────────────────────────
     let acia_io = Arc::new(Mutex::new(AciaIo::default()));
 
     // ── Build bus and initial state ───────────────────────────────────────
     let acia = acia::Acia::new(Arc::clone(&acia_io));
-    let mut bus = Bus::new(acia);
+    let mut bus = Bus::with_revision(acia, revision);
     bus.picovga.set_sprite_protocol(!cli.pico_text_only);
+    for (slot, device) in [
+        (cli.pico_slot, ExpansionDevice::PicoVga),
+        (cli.tms_slot, ExpansionDevice::Tms9918a),
+        (cli.saa_slot, ExpansionDevice::Saa1099),
+    ] {
+        if let Some(slot) = slot {
+            if bus.assign_expansion_slot(slot, device) {
+                eprintln!("Expansion {:?} attached to CS{}", device, slot);
+            } else {
+                eprintln!("Could not attach {:?} to CS{} for board {}.",
+                    device, slot, revision.name());
+            }
+        }
+    }
+    if revision == BoardRevision::V11_1_1 && cli.pico_slot.is_none() {
+        eprintln!("Board 11-1-1 has no onboard video; use --pico-slot CS3..CS15 for a PicoVGA card.");
+    }
 
     // Set chip family (address decoder timing model)
     let family: ChipFamily = cli.family.parse().unwrap_or_else(|e| {
@@ -99,15 +146,28 @@ fn main() {
         ChipFamily::HCT
     });
     bus.chip_family = family;
-    eprintln!("Chip family: {}  (decode delay: {} ns)",
-        family.name(), bus.decode_delay_ns());
+    if revision == BoardRevision::V10_2_1 {
+        eprintln!("Chip family: {}  (decode delay: {} ns)",
+            family.name(), bus.decode_delay_ns());
+    } else {
+        eprintln!("Board 11-1-1 selected; the v10 74HCT139 timing estimate is not applied.");
+    }
 
     // Load ROM if provided
     if let Some(path) = &cli.rom {
         match std::fs::read(path) {
             Ok(data) => {
-                bus.rom.load(&data);
-                eprintln!("Loaded ROM: {} ({} bytes)", path, data.len());
+                if bus.load_rom(&data) {
+                    eprintln!("Loaded ROM for board {}: {} ({} bytes)",
+                        revision.name(), path, data.len());
+                } else {
+                    let expected = match revision {
+                        BoardRevision::V10_2_1 => "exactly 8192 bytes",
+                        BoardRevision::V11_1_1 => "8192 or 16384 bytes",
+                    };
+                    eprintln!("Could not load ROM '{}': board {} requires {}.",
+                        path, revision.name(), expected);
+                }
             }
             Err(e) => {
                 eprintln!("Warning: could not load ROM '{}': {}", path, e);
@@ -238,17 +298,31 @@ fn cpu_thread(
                     }
                     Cmd::LoadAt { data, addr, reset } => {
                         let mut st = shared.lock().unwrap();
-                        if addr >= 0xE000 {
-                            // Load into ROM struct (writes to ROM are ignored by bus)
-                            st.bus.rom.load(&data);
+                        let is_rom = match st.bus.revision {
+                            BoardRevision::V10_2_1 => addr >= 0xE000,
+                            BoardRevision::V11_1_1 => addr == 0xE000,
+                        };
+                        let ram_range_valid = st.bus.revision != BoardRevision::V11_1_1
+                            || (addr < 0x8000 && data.len() <= (0x8000 - addr) as usize);
+                        let load_succeeded = if is_rom {
+                            let loaded = st.bus.load_rom(&data);
+                            if !loaded {
+                                eprintln!("ROM load rejected: {} bytes is invalid for board {}.",
+                                    data.len(), st.bus.revision.name());
+                            }
+                            loaded
+                        } else if !ram_range_valid {
+                            eprintln!("RAM load rejected: v11 internal RAM ends at $7FFF.");
+                            false
                         } else {
                             // Write into RAM through normal bus write path
                             for (i, &b) in data.iter().enumerate() {
                                 let target = addr.wrapping_add(i as u16);
                                 st.bus.write(target, b);
                             }
-                        }
-                        if reset {
+                            true
+                        };
+                        if reset && load_succeeded {
                             st.bus.picovga.reset();
                             cpu.reset(&mut st.bus);
                         }

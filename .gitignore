@@ -2,6 +2,10 @@ __pycache__
 target/
 *.lock
 .claude/
+/studio/output/
+.vscode/
+.venv/
+.ai/
 *.o
 *.bin
 *.hex

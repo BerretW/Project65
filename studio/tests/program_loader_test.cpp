@@ -87,6 +87,13 @@ int main() {
         reject(":03020000A94213\n" + eof, "record length");
         reject(data + record(0x0201, 0, {0}) + eof, "overlap");
         reject(record(0xbfff, 0, {0, 1}) + eof, "RAM boundary");
+        program = p65::parseIntelHex(record(0xbfff, 0, {0, 1}) + record(0xffff, 0, {0x42}) + eof, 0x10000);
+        require(program.segments[0].address == 0xbfff && program.segments[1].address == 0xffff,
+                "explicit full address space");
+        try {
+            (void)p65::parseIntelHex(record(0xffff, 0, {0, 1}) + eof, 0x10000);
+            throw std::runtime_error("full address space wrap accepted");
+        } catch (const std::invalid_argument&) {}
         reject(record(0xffff, 0, {0, 1}) + eof, "address wrap");
         reject(record(0, 4, {0, 1}) + data + eof, "extended address outside RAM");
         reject(data + record(0, 5, {0, 1, 0, 0}) + eof, "entry outside 16-bit space");
