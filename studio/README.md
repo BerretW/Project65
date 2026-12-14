@@ -13,6 +13,9 @@ and expansion slots before the ROM path, for example:
 
 `--board` accepts `v10` (default) or `v11`; the v11 option `--pico-slot`
 assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
+For V11, `--gal-config PATH` loads a CUPL `.pld` source before emulation;
+without it, the current `GAL/gal.pld` is embedded as the default. The `status`
+response also reports the active GAL configuration name.
 The `status` response includes the selected board and its internal RAM size.
 RAM writes and loaders are bounded by that profile (`$0000–$BFFF` on v10,
 `$0000–$7FFF` on v11).
@@ -69,6 +72,20 @@ and use the returned data to decide what to do next. The existing
 
 The Qt desktop is the sole emulator and Debug Studio. Its board toolbar selects
 BigBoard 10-2-1 or 11-1-1; the latter exposes a CS3–CS15 selector for PicoVGA.
+Use **Board → Load GAL PLD source...** to load an edited V11 decoder without
+rebuilding the Studio. The source must retain the BigBoard 11-1-1 physical pin
+assignments and the `RAM_CS`, `MMU_A`, `MMU_B`, `ROM_CS`, and `IO_CS` output
+signals; the emulator checks that wiring before applying it. The parser
+supports combinational CUPL equations using signal names, `!`, `&`, `#`,
+parentheses, and `0`/`1`. It loads source equations, not JEDEC fuse files or
+GAL timing behavior. `A8`–`A15` and `RW` come from each CPU access; `PHI2` and
+`RESET_N` are high, and `WRITE_LOCK` remains asserted. Invalid configurations
+leave the active mapping intact.
+The selected outputs drive V11 RAM, MMU, ROM, I/O, and read/write-strobe
+decoding. Overlapping chip selects are treated as an open bus. The ACIA, VIA,
+IRQ latch, and PicoVGA remain at offsets `$00`, `$10`, `$20`, and CS3–CS15
+within the GAL-selected I/O page, so changing `IO_CS` relocates those devices
+together.
 TMS9918A and SAA1099 cards are not emulated and their chip-selects are open bus.
 It accepts an 8 KiB ROM for v10, and an 8 or
 16 KiB ROM for v11. It provides a RAM binary loader, instruction-level
@@ -130,6 +147,12 @@ Recording and clearing are explicit; the logs survive CPU reset. Model
 acceptance is not proof of acceptance by physical hardware.
 The I/O registers tab displays non-invasive VIA1/IC18, VIA2/IC16, ACIA,
 PicoVGA and IRQ-latch values from the current emulated device models.
+The **VIA pinout** tab visualizes the selected W65C22's PA/PB pins and CA/CB
+control lines. Pins configured as inputs are virtual switches that drive the
+emulated external level; output pins are read-only LEDs showing the current
+logic level. CA2/CB2 direction follows PCR and, for CB2, the active shift
+register mode. Board 10-2-1 offers both VIAs; board 11-1-1 shows its single
+VIA at `$C010`.
 **Watch bytes** tracks up to 64 hexadecimal addresses using the same
 non-invasive access; unmapped addresses display `--`. Expressions and
 stop-on-change watches are not yet supported.
@@ -186,7 +209,8 @@ setting controls pacing and does not reconfigure the individual models' clock
 assumptions. Long delays
 have bounded catch-up. The C++ CPU passes external functional suites, but
 instruction timing and device models have not been fully verified; it is not
-bus-cycle accurate. V11 models the GAL memory map and PicoVGA chip-select.
+bus-cycle accurate. V11 evaluates the loaded GAL equations for address decode
+and PicoVGA chip-select.
 The VIA models ports, handshake/control lines, timers, interrupts and shift
 register; host-side board APIs can drive its input pins. The Studio does not
 emulate the PS/2 keyboard microcontroller or the TMS9918A/SAA1099 cards.

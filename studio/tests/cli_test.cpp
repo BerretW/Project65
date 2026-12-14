@@ -135,7 +135,8 @@ int main() {
         std::istringstream v11Responses(v11Output.str());
         std::getline(v11Responses, line);
         require(line.find("\"board\":\"11-1-1\"") != std::string::npos
-                && line.find("\"ram_bytes\":32768") != std::string::npos, "CLI board status");
+                && line.find("\"ram_bytes\":32768") != std::string::npos
+                && line.find("\"gal_config\":\"Project65\"") != std::string::npos, "CLI board status");
         std::getline(v11Responses, line);
         require(line.find("\"bytes_written\":1") != std::string::npos, "v11 RAM write");
         std::getline(v11Responses, line);

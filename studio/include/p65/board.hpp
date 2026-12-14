@@ -1,5 +1,6 @@
 #pragma once
 
+#include "p65/gal.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
 #include <chrono>
@@ -27,6 +28,10 @@ struct BoardVia {
     bool t1Running = false, t2Running = false;
     std::uint8_t portA() const;
     std::uint8_t portB() const;
+    std::uint8_t portAInput() const { return inputA_; }
+    std::uint8_t portBInput() const { return inputB_; }
+    bool ca2OutputEnabled() const { return ((pcr >> 1) & 7) >= 4; }
+    bool cb2OutputEnabled() const;
     bool ca1Pin() const { return ca1_; }
     void setPortAInput(std::uint8_t value);
     void setPortBInput(std::uint8_t value);
@@ -138,6 +143,11 @@ public:
     bool writeRam(std::uint16_t address, std::uint8_t value);
     bool assignPicoVgaSlot(std::uint8_t slot);
     std::optional<std::uint8_t> picoVgaSlot() const { return picoVgaSlot_; }
+    std::optional<std::uint16_t> ioBase() const;
+    std::optional<std::uint16_t> picoVgaBase() const;
+    void loadGalConfig(std::string_view source);
+    std::string_view galConfigName() const { return gal_.name(); }
+    std::string_view galConfigSource() const { return gal_.source(); }
     std::uint8_t read(std::uint16_t address) override;
     void write(std::uint16_t address, std::uint8_t value) override;
     std::optional<std::uint8_t> peek(std::uint16_t address) const;
@@ -163,6 +173,10 @@ public:
     BoardPicoVga& picoVga() { return pico_; }
     const BoardPicoVga& picoVga() const { return pico_; }
 private:
+    struct GalSelects {
+        bool ram = false, mmuA = false, mmuB = false, rom = false, io = false;
+        bool memRead = false, memWrite = false;
+    };
     BoardRevision revision_;
     std::array<std::uint8_t, 0xc000> ram_{};
     std::array<std::uint8_t, 0x4000> rom_{};
@@ -170,6 +184,9 @@ private:
     BoardAcia acia_;
     BoardVia via1_, via2_;
     BoardPicoVga pico_;
+    GalConfiguration gal_;
+    std::optional<std::uint16_t> ioBase_;
+    std::array<GalSelects, 512> galDecodeTable_{};
     std::optional<std::uint8_t> picoVgaSlot_;
     std::uint8_t irqActive_ = 0;
     bool videoLogEnabled_ = false;
@@ -177,6 +194,10 @@ private:
     std::deque<BoardVideoWrite> videoLog_;
     std::deque<BoardSpriteCommand> spriteLog_;
     std::uint8_t irqEncoded() const;
-    bool picoVgaSelected(std::uint16_t address) const;
+    GalSelects decodeGal(std::uint16_t address, bool write) const;
+    GalSelects evaluateGal(std::uint16_t address, bool write) const;
+    void updateGalTable();
+    void updateIoBase();
+    bool picoVgaSelected(std::uint16_t address, bool ioSelected) const;
 };
 }

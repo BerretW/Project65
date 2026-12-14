@@ -1,6 +1,8 @@
 #include "p65/board.hpp"
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
+#include <utility>
 
 namespace p65 {
 
@@ -61,7 +63,8 @@ void BoardVia::setCb1(bool level) {
 void BoardVia::setCb2(bool level) {
     const auto shiftMode = static_cast<std::uint8_t>((acr >> 2) & 7);
     const auto mode = static_cast<std::uint8_t>((pcr >> 5) & 7);
-    if (cb2_ == level || shiftMode >= 4 || mode >= 4) return;
+    if (cb2_ == level || cb2OutputEnabled()) return;
+    if (shiftMode != 0) { cb2_ = level; return; }
     const bool active = (mode & 2) ? level : !level;
     cb2_ = level;
     if (active) ifr |= 0x08;
@@ -72,8 +75,11 @@ bool BoardVia::ca2Pin() const {
     return mode >= 4 ? ca2Output_ : ca2_;
 }
 bool BoardVia::cb2Pin() const {
+    return cb2OutputEnabled() ? cb2Output_ : cb2_;
+}
+bool BoardVia::cb2OutputEnabled() const {
     const auto shiftMode = static_cast<std::uint8_t>((acr >> 2) & 7);
-    return shiftMode >= 4 || ((pcr >> 5) & 7) >= 4 ? cb2Output_ : cb2_;
+    return shiftMode != 0 ? shiftMode >= 4 : ((pcr >> 5) & 7) >= 4;
 }
 void BoardVia::portAccess(bool portA) {
     if (portA) {
@@ -422,7 +428,13 @@ void BoardPicoVga::put(std::uint8_t v) {
     }
 }
 
-Board::Board(BoardRevision revision) : revision_(revision) { rom_.fill(0xff); }
+Board::Board(BoardRevision revision)
+    : revision_(revision), gal_(GalConfiguration::parse(GalConfiguration::defaultSource())) {
+    gal_.validateV11();
+    rom_.fill(0xff);
+    updateGalTable();
+    updateIoBase();
+}
 bool Board::loadRom(std::span<const std::uint8_t> bytes) {
     if (bytes.size() != 0x2000 && !(revision_ == BoardRevision::V11_1_1 && bytes.size() == 0x4000)) return false;
     rom_.fill(0xff);
@@ -447,12 +459,71 @@ bool Board::assignPicoVgaSlot(std::uint8_t slot) {
     picoVgaSlot_ = slot;
     return true;
 }
-bool Board::picoVgaSelected(std::uint16_t address) const {
+void Board::loadGalConfig(std::string_view source) {
+    if (revision_ != BoardRevision::V11_1_1)
+        throw std::invalid_argument("GAL configuration is only available on board 11-1-1.");
+    auto replacement = GalConfiguration::parse(source);
+    replacement.validateV11();
+    gal_ = std::move(replacement);
+    updateGalTable();
+    updateIoBase();
+}
+std::optional<std::uint16_t> Board::ioBase() const {
+    return ioBase_;
+}
+void Board::updateIoBase() {
+    ioBase_.reset();
+    if (revision_ != BoardRevision::V11_1_1) return;
+    for (std::uint32_t page = 0; page <= 0xff00; page += 0x100) {
+        const auto address = static_cast<std::uint16_t>(page);
+        const auto selects = decodeGal(address, false);
+        if (selects.io && !selects.ram && !selects.mmuA && !selects.mmuB && !selects.rom) {
+            ioBase_ = address;
+            return;
+        }
+    }
+}
+std::optional<std::uint16_t> Board::picoVgaBase() const {
+    if (revision_ == BoardRevision::V10_2_1) return 0xcf00;
+    if (!picoVgaSlot_ || !ioBase_) return std::nullopt;
+    return static_cast<std::uint16_t>(*ioBase_ + *picoVgaSlot_ * 16);
+}
+Board::GalSelects Board::decodeGal(std::uint16_t address, bool write) const {
+    const auto index = static_cast<std::size_t>(address >> 8) * 2 + static_cast<std::size_t>(write);
+    return galDecodeTable_[index];
+}
+Board::GalSelects Board::evaluateGal(std::uint16_t address, bool write) const {
+    std::array<bool, 24> pins{};
+    pins[1] = true;
+    pins[2] = (address & 0x0100) != 0;
+    pins[3] = (address & 0x0200) != 0;
+    pins[4] = (address & 0x0400) != 0;
+    pins[5] = (address & 0x0800) != 0;
+    pins[6] = (address & 0x1000) != 0;
+    pins[7] = (address & 0x2000) != 0;
+    pins[8] = (address & 0x4000) != 0;
+    pins[9] = (address & 0x8000) != 0;
+    pins[10] = !write;
+    pins[11] = true;
+    pins[13] = true;
+    const auto outputs = gal_.simulate(pins);
+    return {!outputs[23], !outputs[22], !outputs[21], !outputs[20], !outputs[19],
+            !outputs[18], !outputs[17]};
+}
+void Board::updateGalTable() {
+    for (std::size_t page = 0; page < 256; ++page) {
+        const auto address = static_cast<std::uint16_t>(page << 8);
+        galDecodeTable_[page * 2] = evaluateGal(address, false);
+        galDecodeTable_[page * 2 + 1] = evaluateGal(address, true);
+    }
+}
+bool Board::picoVgaSelected(std::uint16_t address, bool ioSelected) const {
     if (revision_ == BoardRevision::V10_2_1)
         return address >= 0xcf00 && address <= 0xcfff;
-    if (!picoVgaSlot_) return false;
-    const auto base = static_cast<std::uint16_t>(0xc000 + *picoVgaSlot_ * 16);
-    return address >= base && address < base + 16;
+    if (!ioSelected || !picoVgaSlot_) return false;
+    const auto offset = static_cast<std::uint8_t>(address);
+    const auto base = static_cast<unsigned>(*picoVgaSlot_ * 16);
+    return offset >= base && offset < base + 16;
 }
 std::uint8_t Board::irqEncoded() const {
     if (!irqActive_) return 0x7f;
@@ -460,50 +531,94 @@ std::uint8_t Board::irqEncoded() const {
     return 0x80 | line;
 }
 std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
+    if (revision_ == BoardRevision::V11_1_1) {
+        const auto selects = decodeGal(a, false);
+        const unsigned selectedCount = static_cast<unsigned>(selects.ram)
+            + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
+            + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
+        if (selectedCount != 1) return std::nullopt;
+        if (selects.ram) return ram_[a & 0x7fff];
+        if (selects.rom) return rom_[a & 0x3fff];
+        if (!selects.io) return std::nullopt;
+
+        const auto offset = static_cast<std::uint8_t>(a);
+        if (offset < 0x10) return acia_.peek(offset);
+        if (offset < 0x20) return via2_.peek(offset);
+        if (offset < 0x30) return irqEncoded();
+        if (picoVgaSelected(a, true)) return pico_.peek(a);
+        return std::nullopt;
+    }
     if (a < 0x8000 || (revision_ == BoardRevision::V10_2_1 && a < 0xc000)) return ram_[a];
     if (a < 0xc000) return std::nullopt;
-    if (revision_ == BoardRevision::V11_1_1) {
-        if (a < 0xc010) return acia_.peek(a);
-        if (a < 0xc020) return via2_.peek(a);
-        if (a < 0xc030) return irqEncoded();
-        if (a >= 0xc100) return rom_[a & 0x3fff];
-    } else {
-        if (a >= 0xe000) return rom_[a & 0x1fff];
-        if (a >= 0xc400 && a < 0xc800) return (a & 0x80) ? irqEncoded() : std::uint8_t{0xff};
-        if (a >= 0xc800 && a < 0xcc00) return acia_.peek(a);
-        if (a >= 0xcc00 && a < 0xcc80) return via1_.peek(a);
-        if (a >= 0xcc80 && a < 0xcd00) return via2_.peek(a);
-    }
-    if (picoVgaSelected(a)) return pico_.peek(a);
+    if (a >= 0xe000) return rom_[a & 0x1fff];
+    if (a >= 0xc400 && a < 0xc800) return (a & 0x80) ? irqEncoded() : std::uint8_t{0xff};
+    if (a >= 0xc800 && a < 0xcc00) return acia_.peek(a);
+    if (a >= 0xcc00 && a < 0xcc80) return via1_.peek(a);
+    if (a >= 0xcc80 && a < 0xcd00) return via2_.peek(a);
+    if (picoVgaSelected(a, true)) return pico_.peek(a);
     return std::nullopt;
 }
 std::uint8_t Board::read(std::uint16_t a) {
     if (revision_ == BoardRevision::V11_1_1) {
-        if (a >= 0xc000 && a < 0xc010) return acia_.read(a);
-        if (a >= 0xc010 && a < 0xc020) return via2_.read(a);
-    } else {
-        if (a >= 0xc800 && a < 0xcc00) return acia_.read(a);
-        if (a >= 0xcc00 && a < 0xcc80) return via1_.read(a);
-        if (a >= 0xcc80 && a < 0xcd00) return via2_.read(a);
+        const auto selects = decodeGal(a, false);
+        const unsigned selectedCount = static_cast<unsigned>(selects.ram)
+            + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
+            + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
+        if (selectedCount != 1 || !selects.memRead) return 0xff;
+        if (selects.ram) return ram_[a & 0x7fff];
+        if (selects.rom) return rom_[a & 0x3fff];
+        if (!selects.io) return 0xff;
+
+        const auto offset = static_cast<std::uint8_t>(a);
+        if (offset < 0x10) return acia_.read(offset);
+        if (offset < 0x20) return via2_.read(offset);
+        if (offset < 0x30) return irqEncoded();
+        if (picoVgaSelected(a, true)) return pico_.read(a);
+        return 0xff;
     }
-    if (picoVgaSelected(a)) return pico_.read(a);
+    if (a >= 0xc800 && a < 0xcc00) return acia_.read(a);
+    if (a >= 0xcc00 && a < 0xcc80) return via1_.read(a);
+    if (a >= 0xcc80 && a < 0xcd00) return via2_.read(a);
+    if (picoVgaSelected(a, true)) return pico_.read(a);
     return peek(a).value_or(0xff);
 }
 void Board::write(std::uint16_t a, std::uint8_t v) {
-    if (writeRam(a,v)) return;
     if (revision_ == BoardRevision::V11_1_1) {
-        if (a >= 0xc000 && a < 0xc010) { acia_.write(a,v); return; }
-        if (a >= 0xc010 && a < 0xc020) { via2_.write(a,v); return; }
-    } else {
-        if (a >= 0xc400 && a < 0xc800) {
-            if (!(a & 0x80)) setIrqLine(v&7,false);
-            return;
+        const auto selects = decodeGal(a, true);
+        const unsigned selectedCount = static_cast<unsigned>(selects.ram)
+            + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
+            + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
+        if (selectedCount != 1 || !selects.memWrite) return;
+        if (selects.ram) { ram_[a & 0x7fff] = v; return; }
+        if (!selects.io) return;
+
+        const auto offset = static_cast<std::uint8_t>(a);
+        if (offset < 0x10) { acia_.write(offset, v); return; }
+        if (offset < 0x20) { via2_.write(offset, v); return; }
+        if (offset < 0x30) return;
+        if (!picoVgaSelected(a, true)) return;
+        pico_.write(a, v);
+        auto event = pico_.takeSpriteEvent();
+        if (videoLogEnabled_) {
+            if (videoLog_.size() == 2048) videoLog_.pop_front();
+            videoLog_.push_back({cycles_,a,v});
+            if (event) {
+                if (spriteLog_.size() == 256) spriteLog_.pop_front();
+                event->cycles = cycles_; spriteLog_.push_back(*event);
+            }
         }
-        if (a >= 0xc800 && a < 0xcc00) { acia_.write(a,v); return; }
-        if (a >= 0xcc00 && a < 0xcc80) { via1_.write(a,v); return; }
-        if (a >= 0xcc80 && a < 0xcd00) { via2_.write(a,v); return; }
+        return;
     }
-    if (picoVgaSelected(a)) {
+
+    if (writeRam(a, v)) return;
+    if (a >= 0xc400 && a < 0xc800) {
+        if (!(a & 0x80)) setIrqLine(v&7,false);
+        return;
+    }
+    if (a >= 0xc800 && a < 0xcc00) { acia_.write(a,v); return; }
+    if (a >= 0xcc00 && a < 0xcc80) { via1_.write(a,v); return; }
+    if (a >= 0xcc80 && a < 0xcd00) { via2_.write(a,v); return; }
+    if (picoVgaSelected(a, true)) {
         pico_.write(a,v);
         auto event = pico_.takeSpriteEvent();
         if (videoLogEnabled_) {

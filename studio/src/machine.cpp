@@ -14,6 +14,13 @@ BoardVia& viaFor(Board& board, ViaId id) {
     }
     throw std::invalid_argument("Unknown VIA.");
 }
+const BoardVia& viaFor(const Board& board, ViaId id) {
+    switch (id) {
+    case ViaId::Via1: return board.via1();
+    case ViaId::Via2: return board.via2();
+    }
+    throw std::invalid_argument("Unknown VIA.");
+}
 
 constexpr std::array<std::uint32_t, 8> colors{
     0x000000, 0xff0000, 0x00ff00, 0xffff00,
@@ -28,7 +35,8 @@ std::uint8_t reverseBits(std::uint8_t value) {
 }
 
 Machine::Machine(BoardRevision revision)
-    : cpu_(std::make_unique<W65C02>()), board_(revision) {}
+    : cpu_(std::make_unique<W65C02>()), board_(revision),
+      galConfigSource_(board_.galConfigSource()) {}
 Machine::~Machine() = default;
 Machine::Machine(Machine&&) noexcept = default;
 Machine& Machine::operator=(Machine&&) noexcept = default;
@@ -37,6 +45,8 @@ void Machine::configureBoard(BoardRevision revision, std::optional<std::uint8_t>
     Board replacement(revision);
     if (picoSlot && !replacement.assignPicoVgaSlot(*picoSlot))
         throw std::invalid_argument("PicoVGA slot must be CS3-CS15 on board 11-1-1.");
+    if (revision == BoardRevision::V11_1_1)
+        replacement.loadGalConfig(galConfigSource_);
 
     const auto image = board_.romImage();
     if (!image.empty() && !replacement.loadRom(image))
@@ -51,6 +61,14 @@ void Machine::configureBoard(BoardRevision revision, std::optional<std::uint8_t>
 
 BoardRevision Machine::boardRevision() const { return board_.revision(); }
 std::optional<std::uint8_t> Machine::picoVgaSlot() const { return board_.picoVgaSlot(); }
+std::optional<std::uint16_t> Machine::ioBase() const { return board_.ioBase(); }
+std::optional<std::uint16_t> Machine::picoVgaBase() const { return board_.picoVgaBase(); }
+const BoardVia& Machine::via(ViaId id) const { return viaFor(board_, id); }
+void Machine::loadGalConfig(std::string_view source) {
+    board_.loadGalConfig(source);
+    galConfigSource_ = board_.galConfigSource();
+}
+std::string_view Machine::galConfigName() const { return board_.galConfigName(); }
 std::size_t Machine::ramSize() const {
     return board_.revision() == BoardRevision::V10_2_1 ? 0xc000 : 0x8000;
 }

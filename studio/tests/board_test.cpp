@@ -30,6 +30,59 @@ void mapsAndRom() {
     v11.write(0x8000, 5);
     require(!v11.peek(0x8000) && v11.read(0xbfff) == 0xff && !v11.peek(0xc030), "MMU and empty CS");
 }
+void programmableGalMap() {
+    p65::Board board(p65::BoardRevision::V11_1_1);
+    require(board.galConfigName() == "Project65", "default GAL configuration is embedded");
+    std::string source(board.galConfigSource());
+    const auto replaceEquation = [&source](const std::string& name, const std::string& equation) {
+    const auto start = source.find(name + " = ");
+    if (start == std::string::npos) throw std::runtime_error("missing equation in default GAL source");
+    const auto end = source.find(';', start);
+    if (end == std::string::npos) throw std::runtime_error("unterminated equation in default GAL source");
+    source.replace(start, end - start + 1, equation);
+    };
+    replaceEquation("ROM_CS", "ROM_CS = A15 & A14 & A13;");
+    replaceEquation("IO_CS",
+    "IO_CS = A15 & A14 & !A13 & A12 & !A11 & !A10 & !A9 & !A8;");
+
+    std::array<std::uint8_t, 0x4000> rom{};
+    rom[0x2000] = 0xa5;
+    require(board.loadRom(rom) && board.assignPicoVgaSlot(3), "prepare GAL remap test");
+    board.loadGalConfig(source);
+    require(board.galConfigName() == "Project65"
+        && board.peek(0xe000) == 0xa5 && !board.peek(0xc100),
+        "GAL equations remap the ROM window");
+    board.write(0xd030, 'G');
+    require(board.picoVga().characters[0] == 'G' && !board.peek(0xc030),
+        "GAL equations relocate the I/O and PicoVGA selects");
+    board.write(0xd003, 15);
+    board.write(0xd002, 2);
+    board.write(0xd000, 0x55);
+    std::array<std::uint8_t, 1> tx{};
+    require(board.receiveSerial(tx) == 1 && tx[0] == 0x55,
+        "GAL equations relocate the ACIA within the I/O page");
+
+    std::string blockedSource = source;
+    const auto replaceStrobe = [&blockedSource](const std::string& name, const std::string& equation) {
+        const auto start = blockedSource.find(name + " = ");
+        if (start == std::string::npos) throw std::runtime_error("missing strobe equation in GAL source");
+        const auto end = blockedSource.find(';', start);
+        if (end == std::string::npos) throw std::runtime_error("unterminated strobe equation in GAL source");
+        blockedSource.replace(start, end - start + 1, equation);
+    };
+    replaceStrobe("MEMR", "MEMR = 0;");
+    replaceStrobe("MEMW", "MEMW = 0;");
+    board.loadGalConfig(blockedSource);
+    board.write(0xd000, 0x66);
+    require(board.read(0xd000) == 0xff && board.receiveSerial(tx) == 0,
+        "GAL memory strobes gate bus reads and writes");
+
+    bool invalidRejected = false;
+    try { board.loadGalConfig("NAME Broken;"); }
+    catch (const std::invalid_argument&) { invalidRejected = true; }
+    require(invalidRejected && board.peek(0xe000) == 0xa5,
+        "invalid GAL input leaves the active configuration unchanged");
+}
 void peripherals() {
     p65::Board b;
     b.write(0xcc8e, 0xc0); b.write(0xcc84, 0); b.write(0xcc85, 0);
@@ -164,6 +217,16 @@ void viaBehavior() {
     externalShifter.setCb1(false);
     require(!externalShifter.cb2Pin(), "externally clocked shift output");
 
+    p65::BoardVia cb2Direction;
+    cb2Direction.write(12, 0xe0);
+    require(cb2Direction.cb2OutputEnabled(), "PCR configures CB2 output");
+    cb2Direction.write(11, 0x08);
+    require(!cb2Direction.cb2OutputEnabled(), "shift input overrides CB2 PCR direction");
+    cb2Direction.setCb2(false);
+    require(!cb2Direction.cb2Pin(), "CB2 input follows external level in shift input mode");
+    cb2Direction.write(11, 0x18);
+    require(cb2Direction.cb2OutputEnabled(), "shift output overrides CB2 PCR direction");
+
     p65::BoardVia independent;
     independent.write(12, 0x02);
     independent.setCa2(false);
@@ -205,4 +268,4 @@ void cpuIntegration() {
     require(board.picoVga().characters[0] == 'Z', "CPU bus integration");
 }
 }
-int main() { mapsAndRom(); peripherals(); viaBehavior(); videoAndPicoVga(); cpuIntegration(); }
+int main() { mapsAndRom(); programmableGalMap(); peripherals(); viaBehavior(); videoAndPicoVga(); cpuIntegration(); }

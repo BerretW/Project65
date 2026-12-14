@@ -18,8 +18,15 @@ if(P65_CPU_ONLY)
     return()
 endif()
 
-add_library(EmulatorCore STATIC src/board.cpp src/machine.cpp src/disassembler.cpp src/intel_hex.cpp src/prg.cpp src/srecord.cpp)
-target_include_directories(EmulatorCore PUBLIC include PRIVATE src)
+set(P65_DEFAULT_GAL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../GAL/gal.pld")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${P65_DEFAULT_GAL_FILE}")
+file(READ "${P65_DEFAULT_GAL_FILE}" P65_DEFAULT_GAL_SOURCE)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated/p65")
+configure_file(src/gal_default.hpp.in
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/p65/gal_default.hpp" @ONLY)
+
+add_library(EmulatorCore STATIC src/board.cpp src/gal.cpp src/machine.cpp src/disassembler.cpp src/intel_hex.cpp src/prg.cpp src/srecord.cpp)
+target_include_directories(EmulatorCore PUBLIC include PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated/p65")
 target_link_libraries(EmulatorCore PUBLIC p65cpu)
 
 add_executable(p65studio-cli src/cli.cpp src/cli_session.cpp)

@@ -7,6 +7,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace p65 {
@@ -67,6 +69,11 @@ public:
     void configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot = {});
     BoardRevision boardRevision() const;
     std::optional<std::uint8_t> picoVgaSlot() const;
+    std::optional<std::uint16_t> ioBase() const;
+    std::optional<std::uint16_t> picoVgaBase() const;
+    const BoardVia& via(ViaId id) const;
+    void loadGalConfig(std::string_view source);
+    std::string_view galConfigName() const;
     std::size_t ramSize() const;
     void loadRom(std::span<const std::uint8_t> bytes);
     std::span<const std::uint8_t> romImage() const;
@@ -114,6 +121,7 @@ private:
     };
     std::unique_ptr<W65C02> cpu_;
     Board board_;
+    std::string galConfigSource_;
     std::vector<WatchRange> watchpoints_;
     std::vector<std::uint16_t> breakpoints_;
     std::deque<TraceEntry> trace_;

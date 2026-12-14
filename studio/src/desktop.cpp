@@ -16,6 +16,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QFontDatabase>
 #include <QImage>
@@ -45,6 +47,9 @@
 #include <QTextBlock>
 #include <QTemporaryDir>
 #include <QToolBar>
+#include <QToolButton>
+#include <QVariantList>
+#include <QVariantMap>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -192,6 +197,249 @@ private:
     bool raw_ = false;
 };
 
+class ViaPinout final : public QWidget {
+    Q_OBJECT
+public:
+    explicit ViaPinout(QWidget* parent = nullptr) : QWidget(parent) {
+        setObjectName("viaPinout");
+        auto* root = new QVBoxLayout(this);
+        root->setContentsMargins(8, 8, 8, 8);
+        root->setSpacing(8);
+
+        auto* heading = new QHBoxLayout;
+        auto* title = new QLabel("W65C22 VIA", this);
+        title->setStyleSheet("font-size: 15px; font-weight: 700; color: #E4E9E8;");
+        selector_ = new QComboBox(this);
+        selector_->setObjectName("viaSelector");
+        selector_->setMinimumWidth(190);
+        heading->addWidget(title);
+        heading->addStretch();
+        heading->addWidget(selector_);
+        root->addLayout(heading);
+
+        auto* pinout = new QGridLayout;
+        pinout->setContentsMargins(0, 0, 0, 0);
+        pinout->setHorizontalSpacing(8);
+        pinout->setVerticalSpacing(3);
+        auto* portA = new QLabel("PORT A", this);
+        auto* portB = new QLabel("PORT B", this);
+        portA->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        portB->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        portA->setStyleSheet("color: #91A0AE; font-weight: 700;");
+        portB->setStyleSheet("color: #91A0AE; font-weight: 700;");
+        pinout->addWidget(portA, 0, 0);
+        pinout->addWidget(portB, 0, 2);
+
+        auto* chip = new QFrame(this);
+        chip->setObjectName("viaChip");
+        chip->setMinimumWidth(148);
+        chip->setStyleSheet(
+            "QFrame#viaChip { background: #20293B; border: 2px solid #667386; }"
+            "QLabel { border: none; background: transparent; color: #E4E9E8; }");
+        auto* chipLayout = new QVBoxLayout(chip);
+        chipLayout->setContentsMargins(10, 14, 10, 14);
+        chipLayout->setSpacing(8);
+        auto* chipMark = new QLabel("W65C22S", chip);
+        chipMark->setAlignment(Qt::AlignCenter);
+        chipMark->setStyleSheet("font-size: 14px; font-weight: 700;");
+        chipDetail_ = new QLabel("No VIA detected", chip);
+        chipDetail_->setObjectName("viaChipDetail");
+        chipDetail_->setAlignment(Qt::AlignCenter);
+        chipDetail_->setWordWrap(true);
+        chipLayout->addStretch();
+        chipLayout->addWidget(chipMark);
+        chipLayout->addWidget(chipDetail_);
+        chipLayout->addStretch();
+        pinout->addWidget(chip, 1, 1, 8, 1, Qt::AlignCenter);
+
+        for (int row = 0; row < 8; ++row) {
+            const int bit = 7 - row;
+            portButtons_[0][bit] = makePinButton(QString("PA%1").arg(bit), 0, bit);
+            portButtons_[1][bit] = makePinButton(QString("PB%1").arg(bit), 1, bit);
+            pinout->addWidget(portButtons_[0][bit], row + 1, 0);
+            pinout->addWidget(portButtons_[1][bit], row + 1, 2);
+        }
+        pinout->setColumnStretch(0, 1);
+        pinout->setColumnStretch(2, 1);
+        root->addLayout(pinout);
+
+        auto* controlTitle = new QLabel("CONTROL LINES", this);
+        controlTitle->setStyleSheet("color: #91A0AE; font-weight: 700;");
+        root->addWidget(controlTitle);
+        auto* controls = new QHBoxLayout;
+        controls->setSpacing(5);
+        const QStringList names = {"CA1", "CA2", "CB1", "CB2"};
+        for (int line = 0; line < 4; ++line) {
+            controlButtons_[line] = makePinButton(names[line], line + 2, 0);
+            controlButtons_[line]->setMinimumWidth(100);
+            controls->addWidget(controlButtons_[line]);
+        }
+        root->addLayout(controls);
+        root->addStretch();
+
+        connect(selector_, qOverload<int>(&QComboBox::currentIndexChanged),
+                this, [this] { refresh(); });
+        setStyleSheet(
+            "QToolButton { padding: 5px 7px; text-align: left; }"
+            "QToolButton[pinDirection=\"input\"] { color: #7FD2D9; background: #17313A; border: 1px solid #397D86; }"
+            "QToolButton[pinDirection=\"input\"]:checked { color: #D5FAF7; background: #285660; }"
+            "QToolButton[pinDirection=\"output\"] { color: #778390; background: #292A2A; border: 1px solid #665A43; }"
+            "QToolButton[pinDirection=\"output\"][pinHigh=\"true\"] { color: #F2C66D; background: #3A3020; }"
+            "QToolButton:disabled { color: #66717D; background: #171D29; border-color: #303949; }");
+    }
+
+    void setSnapshot(const QVariantList& snapshots) {
+        const int previousId = currentViaId();
+        states_ = {};
+        for (const QVariant& item : snapshots) {
+            const QVariantMap map = item.toMap();
+            const int id = map.value("id").toInt();
+            if (id < 0 || id >= static_cast<int>(states_.size())) continue;
+            State& state = states_[id];
+            state.present = true;
+            state.id = id;
+            state.title = map.value("title").toString();
+            state.base = map.value("base").toUInt();
+            state.ddra = static_cast<std::uint8_t>(map.value("ddra").toUInt());
+            state.ddrb = static_cast<std::uint8_t>(map.value("ddrb").toUInt());
+            state.portA = static_cast<std::uint8_t>(map.value("portA").toUInt());
+            state.portB = static_cast<std::uint8_t>(map.value("portB").toUInt());
+            state.inputA = static_cast<std::uint8_t>(map.value("inputA").toUInt());
+            state.inputB = static_cast<std::uint8_t>(map.value("inputB").toUInt());
+            state.ca2Output = map.value("ca2Output").toBool();
+            state.cb2Output = map.value("cb2Output").toBool();
+            state.controlLevels[0] = map.value("ca1").toBool();
+            state.controlLevels[1] = map.value("ca2").toBool();
+            state.controlLevels[2] = map.value("cb1").toBool();
+            state.controlLevels[3] = map.value("cb2").toBool();
+        }
+
+        {
+            const QSignalBlocker blocker(selector_);
+            selector_->clear();
+            for (const State& state : states_)
+                if (state.present) selector_->addItem(state.title, state.id);
+            int index = selector_->findData(previousId);
+            if (index < 0 && selector_->count() > 0) index = 0;
+            selector_->setCurrentIndex(index);
+        }
+        selector_->setEnabled(selector_->count() > 0);
+        refresh();
+    }
+
+signals:
+    void portInputRequested(int viaId, int port, int value);
+    void controlInputRequested(int viaId, int line, bool high);
+
+private:
+    struct State {
+        bool present = false;
+        int id = -1;
+        QString title;
+        unsigned int base = 0;
+        std::uint8_t ddra = 0;
+        std::uint8_t ddrb = 0;
+        std::uint8_t portA = 0;
+        std::uint8_t portB = 0;
+        std::uint8_t inputA = 0xFF;
+        std::uint8_t inputB = 0xFF;
+        bool ca2Output = false;
+        bool cb2Output = false;
+        bool controlLevels[4] = {true, true, true, true};
+    };
+
+    QToolButton* makePinButton(const QString& name, int port, int bit) {
+        auto* button = new QToolButton(this);
+        button->setObjectName(port < 2
+            ? QString("via-port-%1-bit-%2").arg(port).arg(bit)
+            : QString("via-control-%1").arg(port - 2));
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setCheckable(true);
+        button->setMinimumWidth(170);
+        button->setText(QString("%1   SWITCH   HIGH").arg(name));
+        if (port < 2) {
+            connect(button, &QToolButton::toggled, this, [this, port, bit](bool high) {
+                const int id = currentViaId();
+                if (id < 0) return;
+                State& state = states_[id];
+                std::uint8_t& value = port == 0 ? state.inputA : state.inputB;
+                const auto mask = static_cast<std::uint8_t>(1u << bit);
+                value = high ? static_cast<std::uint8_t>(value | mask)
+                             : static_cast<std::uint8_t>(value & static_cast<std::uint8_t>(~mask));
+                emit portInputRequested(id, port, value);
+            });
+        } else {
+            const int line = port - 2;
+            connect(button, &QToolButton::toggled, this, [this, line](bool high) {
+                const int id = currentViaId();
+                if (id < 0) return;
+                states_[id].controlLevels[line] = high;
+                emit controlInputRequested(id, line, high);
+            });
+        }
+        return button;
+    }
+
+    int currentViaId() const {
+        return selector_->currentData().toInt();
+    }
+
+    void updatePin(QToolButton* button, const QString& name, bool input, bool high) {
+        const QSignalBlocker blocker(button);
+        button->setEnabled(states_[currentViaId()].present);
+        button->setCheckable(input);
+        button->setChecked(input && high);
+        button->setText(QString("%1   %2   %3")
+            .arg(name, input ? "SWITCH" : "LED", high ? "HIGH" : "LOW"));
+        button->setProperty("pinDirection", input ? "input" : "output");
+        button->setProperty("pinHigh", high ? "true" : "false");
+        button->setToolTip(input
+            ? "Toggle the virtual input level."
+            : "Output level shown by the virtual LED.");
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+    }
+
+    void refresh() {
+        const int id = currentViaId();
+        if (id < 0 || id >= static_cast<int>(states_.size()) || !states_[id].present) {
+            chipDetail_->setText("No VIA detected");
+            for (auto& port : portButtons_)
+                for (QToolButton* button : port) button->setEnabled(false);
+            for (QToolButton* button : controlButtons_) button->setEnabled(false);
+            return;
+        }
+
+        const State& state = states_[id];
+        chipDetail_->setText(QString("%1\n$%2")
+            .arg(state.title)
+            .arg(state.base, 4, 16, QLatin1Char('0')).toUpper());
+        for (int port = 0; port < 2; ++port) {
+            const std::uint8_t ddr = port == 0 ? state.ddra : state.ddrb;
+            const std::uint8_t output = port == 0 ? state.portA : state.portB;
+            const std::uint8_t input = port == 0 ? state.inputA : state.inputB;
+            for (int bit = 0; bit < 8; ++bit) {
+                const bool isOutput = (ddr & (1u << bit)) != 0;
+                const bool high = ((isOutput ? output : input) & (1u << bit)) != 0;
+                updatePin(portButtons_[port][bit],
+                          QString("%1%2").arg(port == 0 ? "PA" : "PB").arg(bit),
+                          !isOutput, high);
+            }
+        }
+        const bool outputMode[4] = {false, state.ca2Output, false, state.cb2Output};
+        const QString names[4] = {"CA1", "CA2", "CB1", "CB2"};
+        for (int line = 0; line < 4; ++line)
+            updatePin(controlButtons_[line], names[line], !outputMode[line],
+                      state.controlLevels[line]);
+    }
+
+    QComboBox* selector_ = nullptr;
+    QLabel* chipDetail_ = nullptr;
+    QToolButton* portButtons_[2][8] = {};
+    QToolButton* controlButtons_[4] = {};
+    std::array<State, 2> states_{};
+};
+
 class EmulatorWorker : public QObject {
     Q_OBJECT
 public:
@@ -249,6 +497,22 @@ public slots:
             loaded_ = !machine_.romImage().empty();
             emit status(loaded_ ? "Board configured; ROM retained, paused"
                                 : "Board configured; load a ROM to begin");
+            publish();
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
+    void loadGalConfig(const QByteArray& source) {
+        running_ = false;
+        runUntil_.reset();
+        timer_->setInterval(4);
+        try {
+            machine_.loadGalConfig(std::string_view(source.constData(),
+                static_cast<std::size_t>(source.size())));
+            const auto name = machine_.galConfigName();
+            emit status(QString("GAL configuration loaded: %1; paused")
+                .arg(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))));
             publish();
         } catch (const std::exception& e) {
             emit error(QString::fromUtf8(e.what()));
@@ -354,6 +618,27 @@ public slots:
             return;
         }
         emit status("CPU flag updated; paused");
+        publish();
+    }
+
+    void setViaPortInput(int viaId, int port, int value) {
+        if (viaId < 0 || viaId > 1 || port < 0 || port > 1 || value < 0 || value > 0xff) {
+            emit error("Invalid VIA port input.");
+            return;
+        }
+        machine_.setViaPortInput(static_cast<p65::ViaId>(viaId),
+            port == 0 ? p65::BoardPort::A : p65::BoardPort::B,
+            static_cast<std::uint8_t>(value));
+        publish();
+    }
+
+    void setViaControlInput(int viaId, int line, bool high) {
+        if (viaId < 0 || viaId > 1 || line < 0 || line > 3) {
+            emit error("Invalid VIA control-line input.");
+            return;
+        }
+        machine_.setViaControlLine(static_cast<p65::ViaId>(viaId),
+            static_cast<p65::BoardControlLine>(line), high);
         publish();
     }
 
@@ -586,7 +871,7 @@ signals:
     void snapshot(const QString& registers, const QString& memory, const QString& disassembly,
                   const QVector<int>& targets, const QString& stack, const QString& picoMemory,
                   const QString& io, const QString& trace, const QString& watches,
-                  const QString& videoLog, const QImage& video);
+                  const QString& videoLog, const QImage& video, const QVariantList& vias);
     void serialOutput(const QByteArray& data);
     void serialInputFailed(const QString& error);
     void ramDump(const QString& path, const QByteArray& data);
@@ -833,20 +1118,32 @@ private:
             io += "\nIRQ latch\n";
             appendRegister("Encoded IRQ", 0xc480);
         } else {
-            appendVia("Onboard VIA / IRQ1", 0xc010);
-            io += "ACIA / IC19\n";
-            appendRegister("RX data", 0xc000);
-            appendRegister("Status", 0xc001);
-            appendRegister("Command", 0xc002);
-            appendRegister("Control", 0xc003);
-            if (const auto slot = machine_.picoVgaSlot()) {
-                io += QString("\nPicoVGA / CS%1\n").arg(*slot);
-                appendPico(static_cast<std::uint16_t>(0xc000 + *slot * 16));
+            const auto galName = machine_.galConfigName();
+            io += QString("GAL22V10 configuration: %1\n\n")
+                .arg(QString::fromUtf8(galName.data(), static_cast<qsizetype>(galName.size())));
+            if (const auto base = machine_.ioBase()) {
+                appendVia("Onboard VIA / IRQ1", static_cast<std::uint16_t>(*base + 0x10));
+                io += "ACIA / IC19\n";
+                appendRegister("RX data", *base);
+                appendRegister("Status", static_cast<std::uint16_t>(*base + 1));
+                appendRegister("Command", static_cast<std::uint16_t>(*base + 2));
+                appendRegister("Control", static_cast<std::uint16_t>(*base + 3));
+                if (const auto slot = machine_.picoVgaSlot()) {
+                    if (const auto picoBase = machine_.picoVgaBase()) {
+                        const auto address = QString("%1").arg(*picoBase, 4, 16, QLatin1Char('0')).toUpper();
+                        io += QString("\nPicoVGA / CS%1 at $%2\n").arg(*slot).arg(address);
+                        appendPico(*picoBase);
+                    } else {
+                        io += QString("\nPicoVGA / CS%1 is not selected by the GAL\n").arg(*slot);
+                    }
+                } else {
+                    io += "\nPicoVGA not assigned to a chip select\n";
+                }
+                io += "\nIRQ latch\n";
+                appendRegister("Encoded IRQ", static_cast<std::uint16_t>(*base + 0x20));
             } else {
-                io += "\nPicoVGA not assigned to a chip select\n";
+                io += "GAL does not select an unconflicted I/O page.\n";
             }
-            io += "\nIRQ latch\n";
-            appendRegister("Encoded IRQ", 0xc020);
         }
         QString trace = "Latest 256 instructions (registers after execution)\n"
                         "Cycles       PC   Op A  X  Y  SP P\n";
@@ -915,7 +1212,31 @@ private:
         auto* pixels = reinterpret_cast<std::uint32_t*>(image.bits());
         machine_.renderVideo(std::span(pixels, 320 * 240));
         for (int i = 0; i < 320 * 240; ++i) pixels[i] |= 0xff000000;
-        emit snapshot(registers, memory, disassembly, targets, stack, picoMemory, io, trace, watches, videoLog, image);
+        QVariantList vias;
+        const bool v11 = machine_.boardRevision() == p65::BoardRevision::V11_1_1;
+        for (int id = v11 ? 1 : 0; id < 2; ++id) {
+            const auto via = machine_.via(static_cast<p65::ViaId>(id));
+            const unsigned int base = v11 ? 0xc010u : id == 0 ? 0xcc00u : 0xcc80u;
+            QVariantMap state;
+            state["id"] = id;
+            state["title"] = v11 ? "VIA / IRQ1" : id == 0 ? "VIA1 / IC18 · NMI" : "VIA2 / IC16 · IRQ1";
+            state["base"] = base;
+            state["ddra"] = via.ddra;
+            state["ddrb"] = via.ddrb;
+            state["portA"] = via.portA();
+            state["portB"] = via.portB();
+            state["inputA"] = via.portAInput();
+            state["inputB"] = via.portBInput();
+            state["ca2Output"] = via.ca2OutputEnabled();
+            state["cb2Output"] = via.cb2OutputEnabled();
+            state["ca1"] = via.ca1Pin();
+            state["ca2"] = via.ca2Pin();
+            state["cb1"] = via.cb1Pin();
+            state["cb2"] = via.cb2Pin();
+            vias.push_back(state);
+        }
+        emit snapshot(registers, memory, disassembly, targets, stack, picoMemory, io, trace,
+                      watches, videoLog, image, vias);
     }
 
     p65::Machine machine_;
@@ -1123,6 +1444,12 @@ public:
         io_ = panel("I/O registers", Qt::BottomDockWidgetArea);
         io_->setObjectName("ioRegisters");
         tabifyDockWidget(disassemblyDock, findChild<QDockWidget*>("I/O registers"));
+        auto* viaDock = new QDockWidget("VIA pinout", this);
+        viaDock->setObjectName("viaPinoutDock");
+        viaPinout_ = new ViaPinout(viaDock);
+        viaDock->setWidget(viaPinout_);
+        addDockWidget(Qt::BottomDockWidgetArea, viaDock);
+        tabifyDockWidget(disassemblyDock, viaDock);
         disassemblyDock->raise();
         auto* serialDock = new QDockWidget("ACIA serial", this);
         serialDock->setObjectName("ACIA serial");
@@ -1381,6 +1708,28 @@ public:
         auto* exportRom = fileMenu->addAction("Save ROM...");
         auto* quit = fileMenu->addAction("Quit");
         connect(quit, &QAction::triggered, this, &QWidget::close);
+        auto* boardMenu = menuBar()->addMenu("Board");
+        auto* loadGal = boardMenu->addAction("Load GAL PLD source...");
+        loadGal->setObjectName("loadGalConfig");
+        const auto updateGalAction = [boardProfile, loadGal] {
+            loadGal->setEnabled(boardProfile->currentData().toInt() == 1);
+        };
+        connect(boardProfile, &QComboBox::currentIndexChanged, this,
+            [updateGalAction](int) { updateGalAction(); });
+        updateGalAction();
+        connect(loadGal, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Load GAL PLD source", {},
+                "CUPL PLD sources (*.pld);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray source;
+            QString error;
+            if (!readBoundedFile(file, 64 * 1024, source, error)) {
+                QMessageBox::critical(this, "Load GAL PLD source", error);
+                return;
+            }
+            emit galConfigRequested(source);
+        });
         connect(exportTrace, &QAction::triggered, this, [this] {
             const auto path = QFileDialog::getSaveFileName(this, "Save instruction trace", {}, "CSV files (*.csv)");
             if (!path.isEmpty()) emit exportTraceRequested(path);
@@ -1672,7 +2021,10 @@ public:
         connect(&thread_, &QThread::started, worker, &EmulatorWorker::start);
         connect(&thread_, &QThread::finished, worker, &QObject::deleteLater);
         connect(this, &MainWindow::loadRequested, worker, &EmulatorWorker::loadRom);
+        connect(this, &MainWindow::galConfigRequested, worker, &EmulatorWorker::loadGalConfig);
         connect(this, &MainWindow::boardSettingsRequested, worker, &EmulatorWorker::configureBoard);
+        connect(viaPinout_, &ViaPinout::portInputRequested, worker, &EmulatorWorker::setViaPortInput);
+        connect(viaPinout_, &ViaPinout::controlInputRequested, worker, &EmulatorWorker::setViaControlInput);
         connect(this, &MainWindow::serialRequested, uploader, &Uploader::sendTerminal);
         connect(uploader, &Uploader::emulatorInput, worker, &EmulatorWorker::serialInput);
         connect(worker, &EmulatorWorker::serialInputFailed, uploader, &Uploader::emulatorInputFailed);
@@ -1965,7 +2317,7 @@ public:
         connect(worker, &EmulatorWorker::traceDump, this, [this](const QString& path, const QByteArray& bytes) {
             saveBytes(path, bytes, "Trace");
         });
-        connect(worker, &EmulatorWorker::snapshot, this, [this, pending](const QString& r, const QString& m, const QString& d, const QVector<int>& targets, const QString& stack, const QString& picoMemory, const QString& io, const QString& trace, const QString& watches, const QString& videoLog, const QImage& frame) {
+        connect(worker, &EmulatorWorker::snapshot, this, [this, pending](const QString& r, const QString& m, const QString& d, const QVector<int>& targets, const QString& stack, const QString& picoMemory, const QString& io, const QString& trace, const QString& watches, const QString& videoLog, const QImage& frame, const QVariantList& vias) {
             const auto updateText = [](QPlainTextEdit* view, const QString& text) {
                 if (view->toPlainText() == text) return;
                 const int vertical = view->verticalScrollBar()->value();
@@ -1988,6 +2340,7 @@ public:
             updateText(trace_, trace);
             updateText(watches_, watches);
             updateText(videoLog_, videoLog);
+            viaPinout_->setSnapshot(vias);
             video_.setFrame(frame);
             pending->store(false);
         });
@@ -2022,6 +2375,7 @@ public:
 signals:
     void loadRequested(const QByteArray& bytes);
     void boardSettingsRequested(int revision, int picoSlot);
+    void galConfigRequested(const QByteArray& source);
     void serialRequested(const QByteArray& bytes);
     void selectMemoryRequested(quint16 address);
     void selectDisassemblyRequested(quint16 address, bool follow);
@@ -2089,6 +2443,7 @@ private:
     QPlainTextEdit* stack_ = nullptr;
     QPlainTextEdit* picoMemory_ = nullptr;
     QPlainTextEdit* io_ = nullptr;
+    ViaPinout* viaPinout_ = nullptr;
     QPlainTextEdit* trace_ = nullptr;
     QPlainTextEdit* watches_ = nullptr;
     QPlainTextEdit* videoLog_ = nullptr;
@@ -2167,6 +2522,53 @@ int main(int argc, char** argv) {
         worker.dumpRamRange({}, 2, 1);
         if (error.isEmpty() || memory != QByteArray("\x34\x56", 2)) return 104;
     }
+    {
+        ViaPinout pinout;
+        QVariantMap state;
+        state["id"] = 0;
+        state["title"] = "VIA1 / IC18";
+        state["base"] = 0xcc00;
+        state["ddra"] = 0x01;
+        state["ddrb"] = 0x80;
+        state["portA"] = 0x01;
+        state["portB"] = 0x80;
+        state["inputA"] = 0xff;
+        state["inputB"] = 0xff;
+        state["ca2Output"] = true;
+        state["cb2Output"] = false;
+        state["ca1"] = true;
+        state["ca2"] = true;
+        state["cb1"] = true;
+        state["cb2"] = true;
+        int changedVia = -1, changedPort = -1, changedValue = -1;
+        int changedLine = -1;
+        bool changedLevel = true;
+        QObject::connect(&pinout, &ViaPinout::portInputRequested, &app,
+            [&](int viaId, int port, int value) {
+                changedVia = viaId;
+                changedPort = port;
+                changedValue = value;
+            });
+        QObject::connect(&pinout, &ViaPinout::controlInputRequested, &app,
+            [&](int viaId, int line, bool high) {
+                changedVia = viaId;
+                changedLine = line;
+                changedLevel = high;
+            });
+        pinout.setSnapshot({state});
+        auto* outputPin = pinout.findChild<QToolButton*>("via-port-0-bit-0");
+        auto* inputPin = pinout.findChild<QToolButton*>("via-port-1-bit-0");
+        auto* ca2Pin = pinout.findChild<QToolButton*>("via-control-1");
+        auto* cb1Pin = pinout.findChild<QToolButton*>("via-control-2");
+        if (!outputPin || outputPin->isCheckable() || !outputPin->text().contains("LED   HIGH")
+            || !inputPin || !inputPin->isCheckable() || !inputPin->isChecked()
+            || !ca2Pin || ca2Pin->isCheckable()
+            || !cb1Pin || !cb1Pin->isCheckable()) return 146;
+        inputPin->click();
+        if (changedVia != 0 || changedPort != 1 || changedValue != 0xfe) return 147;
+        cb1Pin->click();
+        if (changedVia != 0 || changedLine != 2 || changedLevel) return 148;
+    }
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsTemp.path());
     MainWindow window(QSettings::IniFormat);
     window.show();
@@ -2199,6 +2601,8 @@ int main(int argc, char** argv) {
     auto* stack = window.findChild<QPlainTextEdit*>("stack");
     auto* picoMemory = window.findChild<QPlainTextEdit*>("picoMemory");
     auto* io = window.findChild<QPlainTextEdit*>("ioRegisters");
+    auto* viaSelector = window.findChild<QComboBox*>("viaSelector");
+    auto* viaDetail = window.findChild<QLabel*>("viaChipDetail");
     auto* trace = window.findChild<QPlainTextEdit*>("trace");
     auto* watches = window.findChild<QPlainTextEdit*>("watches");
     auto* watchAddress = window.findChild<QLineEdit*>("watchAddress");
@@ -2217,6 +2621,7 @@ int main(int argc, char** argv) {
     auto* pause = window.findChild<QAction*>("pause");
     auto* speed = window.findChild<QComboBox*>("speed");
     auto* boardProfile = window.findChild<QComboBox*>("boardProfile");
+    auto* loadGalAction = window.findChild<QAction*>("loadGalConfig");
     auto* picoSlot = window.findChild<QComboBox*>("picoSlot");
     auto* accessAddress = window.findChild<QLineEdit*>("accessAddress");
     auto* accessEnd = window.findChild<QLineEdit*>("accessEnd");
@@ -2239,14 +2644,42 @@ int main(int argc, char** argv) {
         if (widget->objectName() == "picoVideo") video = dynamic_cast<VideoWindow*>(widget);
     }
     if (!registers || !serial || !serialEntry || !rawSerial || !terminal || !terminalButton || !terminalAction
-        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !picoSlot || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
-    if (boardProfile->currentData().toInt() != 0 || picoSlot->isEnabled()) return 135;
+        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !viaSelector || !viaDetail || !loadGalAction || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !picoSlot || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+    if (boardProfile->currentData().toInt() != 0 || picoSlot->isEnabled()
+        || loadGalAction->isEnabled()) return 135;
+    if (!waitFor([&] { return viaSelector->count() == 2; })) return 149;
     boardProfile->setCurrentIndex(1);
     picoSlot->setCurrentIndex(picoSlot->findData(3));
     if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3")
-                               && io->toPlainText().contains("$C030"); })) return 136;
+                               && io->toPlainText().contains("$C030")
+                               && viaSelector->count() == 1
+                               && viaSelector->currentData().toInt() == 1
+                               && viaDetail->text().contains("$C010")
+                               && loadGalAction->isEnabled(); })) return 136;
+    std::string customGal(p65::GalConfiguration::defaultSource());
+    const auto replaceGalEquation = [&customGal](const std::string& name, const std::string& equation) {
+        const auto start = customGal.find(name + " = ");
+        if (start == std::string::npos) return false;
+        const auto end = customGal.find(';', start);
+        if (end == std::string::npos) return false;
+        customGal.replace(start, end - start + 1, equation);
+        return true;
+    };
+    if (!replaceGalEquation("ROM_CS", "ROM_CS = A15 & A14 & A13;")
+        || !replaceGalEquation("IO_CS",
+            "IO_CS = A15 & A14 & !A13 & A12 & !A11 & !A10 & !A9 & !A8;")) return 150;
+    emit window.galConfigRequested(QByteArray(customGal.data(), static_cast<qsizetype>(customGal.size())));
+    if (!waitFor([&] { return io->toPlainText().contains("GAL22V10 configuration: Project65")
+                           && io->toPlainText().contains("PicoVGA / CS3 at $D030")
+                           && io->toPlainText().contains("$D010"); })) return 151;
+    const auto defaultGal = p65::GalConfiguration::defaultSource();
+    emit window.galConfigRequested(QByteArray(defaultGal.data(), static_cast<qsizetype>(defaultGal.size())));
+    if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3 at $C030"); })) return 152;
     boardProfile->setCurrentIndex(0);
-    if (!waitFor([&] { return io->toPlainText().contains("VIA1 / IC18 (NMI)"); })) return 137;
+    if (!waitFor([&] { return io->toPlainText().contains("VIA1 / IC18 (NMI)")
+                               && viaSelector->count() == 2
+                               && viaSelector->currentData().toInt() == 1
+                               && !loadGalAction->isEnabled(); })) return 137;
     if (!waitFor([&] { return terminal->isVisible(); }) || serial->window() != terminal
         || uploader->window() != &window || !rawSerial->isChecked()) return 123;
     targetSelector->setCurrentIndex(2);

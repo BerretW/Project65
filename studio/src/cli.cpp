@@ -10,6 +10,7 @@
 #include <iterator>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,7 +20,8 @@ void printUsage(std::ostream& out) {
            "       p65studio-cli [BOARD OPTIONS] --interactive ROM.bin\n"
            "Options:\n"
            "  --board v10|v11       Select BigBoard 10-2-1 or 11-1-1 (default: v10)\n"
-           "  --pico-slot CS        Assign PicoVGA to CS3-CS15 (v11 only)\n";
+           "  --pico-slot CS        Assign PicoVGA to CS3-CS15 (v11 only)\n"
+           "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n";
 }
 
 std::uint8_t parseSlot(std::string_view text) {
@@ -42,10 +44,24 @@ std::vector<std::uint8_t> readRom(std::string_view path) {
     return bytes;
 }
 
+std::string readGalConfig(std::string_view path) {
+    constexpr std::size_t limit = 64 * 1024;
+    std::ifstream file(std::string(path), std::ios::binary);
+    if (!file) throw std::runtime_error("Cannot open GAL source");
+    std::string source(limit + 1, '\0');
+    file.read(source.data(), static_cast<std::streamsize>(source.size()));
+    if (file.bad()) throw std::runtime_error("Cannot read GAL source");
+    const auto count = static_cast<std::size_t>(file.gcount());
+    if (count > limit) throw std::invalid_argument("GAL source exceeds 64 KiB");
+    source.resize(count);
+    return source;
+}
+
 struct Arguments {
     bool interactive = false;
     p65::BoardRevision revision = p65::BoardRevision::V10_2_1;
     std::optional<std::uint8_t> picoSlot;
+    std::optional<std::string_view> galConfig;
     std::vector<std::string_view> positional;
 };
 
@@ -66,6 +82,7 @@ Arguments parseArguments(int argc, char** argv) {
                 result.revision = p65::BoardRevision::V11_1_1;
             else throw std::invalid_argument("Board must be v10 or v11.");
         } else if (arg == "--pico-slot") result.picoSlot = parseSlot(next("--pico-slot"));
+        else if (arg == "--gal-config") result.galConfig = next("--gal-config");
         else if (arg == "--help" || arg == "-h") {
             printUsage(std::cout);
             std::exit(0);
@@ -83,16 +100,21 @@ int main(int argc, char** argv) {
     try {
         const auto args = parseArguments(argc, argv);
         const bool hasSlots = args.picoSlot.has_value();
+        const bool hasGalConfig = args.galConfig.has_value();
         if (args.interactive ? args.positional.size() != 1 : args.positional.size() != 2) {
             printUsage(std::cerr);
             return 2;
         }
         if (hasSlots && args.revision != p65::BoardRevision::V11_1_1)
             throw std::invalid_argument("Expansion slot options require --board v11.");
+        if (hasGalConfig && args.revision != p65::BoardRevision::V11_1_1)
+            throw std::invalid_argument("--gal-config requires --board v11.");
 
         p65::Machine machine(args.revision);
         if (hasSlots)
             machine.configureBoard(args.revision, args.picoSlot);
+        if (hasGalConfig)
+            machine.loadGalConfig(readGalConfig(*args.galConfig));
         const auto rom = readRom(args.positional[0]);
         machine.loadRom(rom);
         machine.reset();

@@ -116,7 +116,11 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         endArguments(in);
         out << ",\"board\":"
             << jsonString(machine.boardRevision() == p65::BoardRevision::V10_2_1 ? "10-2-1" : "11-1-1")
-            << ",\"ram_bytes\":" << machine.ramSize() << ",\"registers\":";
+            << ",\"ram_bytes\":" << machine.ramSize()
+            << ",\"gal_config\":"
+            << jsonString(machine.boardRevision() == p65::BoardRevision::V11_1_1
+                ? machine.galConfigName() : std::string_view{})
+            << ",\"registers\":";
         registers(out, machine.registers());
     } else if (name == "reset") {
         endArguments(in);

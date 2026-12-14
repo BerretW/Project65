@@ -115,6 +115,23 @@ void boardProfileMachineTest() {
     machine.loadRom(legacy);
     require(machine.romImage().size() == legacy.size() && machine.peek(0xc100) == 0xff
             && machine.peek(0xe000) == 0, "v11 legacy 8 KiB ROM placement");
+
+    std::string galSource(p65::GalConfiguration::defaultSource());
+    const auto replaceEquation = [&galSource](const std::string& name, const std::string& equation) {
+        const auto start = galSource.find(name + " = ");
+        if (start == std::string::npos) throw std::runtime_error("missing default GAL equation");
+        const auto end = galSource.find(';', start);
+        if (end == std::string::npos) throw std::runtime_error("unterminated default GAL equation");
+        galSource.replace(start, end - start + 1, equation);
+    };
+    replaceEquation("ROM_CS", "ROM_CS = A15 & A14 & A13;");
+    replaceEquation("IO_CS",
+        "IO_CS = A15 & A14 & !A13 & A12 & !A11 & !A10 & !A9 & !A8;");
+    machine.loadGalConfig(galSource);
+    machine.configureBoard(p65::BoardRevision::V10_2_1);
+    machine.configureBoard(p65::BoardRevision::V11_1_1, 3);
+    require(machine.picoVgaBase() == 0xd030 && machine.peek(0xe000) == 0
+            && !machine.peek(0xc100), "custom GAL survives board reconfiguration");
 }
 
 void realFirmwareTest() {

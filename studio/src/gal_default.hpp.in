@@ -1,0 +1,5 @@
+#pragma once
+
+namespace p65::detail {
+inline constexpr char defaultGalPld[] = R"P65GAL(@P65_DEFAULT_GAL_SOURCE@)P65GAL";
+}
