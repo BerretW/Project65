@@ -94,11 +94,9 @@ std::string remainingPath(std::istream& input) {
 }
 
 void writeRam(p65::Machine& machine, std::uint16_t address, std::span<const std::uint8_t> bytes) {
-    if (bytes.empty() || static_cast<std::size_t>(address) + bytes.size() > 0xc000)
-        throw std::invalid_argument("Write must fit within RAM $0000-$BFFF");
-    for (std::size_t i = 0; i < bytes.size(); ++i)
-        if (!machine.writeRam(static_cast<std::uint16_t>(address + i), bytes[i]))
-            throw std::runtime_error("RAM write failed");
+    if (bytes.empty() || static_cast<std::size_t>(address) + bytes.size() > machine.ramSize())
+        throw std::invalid_argument("Write must fit within the selected board's internal RAM.");
+    if (!machine.loadRam(address, bytes)) throw std::runtime_error("RAM write failed.");
 }
 
 void registers(std::ostream& out, const p65::Registers& r) {
@@ -116,7 +114,9 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
     out << "{\"ok\":true,\"command\":" << jsonString(name);
     if (name == "status") {
         endArguments(in);
-        out << ",\"registers\":";
+        out << ",\"board\":"
+            << jsonString(machine.boardRevision() == p65::BoardRevision::V10_2_1 ? "10-2-1" : "11-1-1")
+            << ",\"ram_bytes\":" << machine.ramSize() << ",\"registers\":";
         registers(out, machine.registers());
     } else if (name == "reset") {
         endArguments(in);
@@ -182,19 +182,23 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         out << ']';
     } else if (name == "write") {
         const auto address = number(token(in), 16, 0xffff);
-        const auto bytes = hexBytes(token(in), 0xc000);
+        const auto bytes = hexBytes(token(in), machine.ramSize());
         endArguments(in);
         writeRam(machine, static_cast<std::uint16_t>(address), bytes);
         out << ",\"bytes_written\":" << bytes.size();
     } else if (name == "load-bin") {
         const auto address = number(token(in), 16, 0xffff);
-        const auto bytes = readFile(remainingPath(in), 0xc000);
+        const auto bytes = readFile(remainingPath(in), machine.ramSize());
         writeRam(machine, static_cast<std::uint16_t>(address), bytes);
         out << ",\"bytes_written\":" << bytes.size();
     } else if (name == "load-hex") {
         const auto bytes = readFile(remainingPath(in), 1024 * 1024);
         const std::string text(bytes.begin(), bytes.end());
         const auto image = p65::parseIntelHex(text);
+        for (const auto& segment : image.segments) {
+            if (static_cast<std::size_t>(segment.address) + segment.bytes.size() > machine.ramSize())
+                throw std::invalid_argument("Intel HEX data must fit within the selected board's internal RAM.");
+        }
         std::size_t count = 0;
         for (const auto& segment : image.segments) {
             writeRam(machine, segment.address, segment.bytes);

@@ -1,6 +1,6 @@
 # Project65 — SBC 65C02 IRQ BigBoard
 
-A fully custom **W65C02-based single-board computer** featuring an 8-priority-level IRQ subsystem, three ISA-8 expansion slots, a PS/2 keyboard interface, RS-232 serial port, and a complete firmware stack — including an interactive OS with a RAM-disk filesystem. Accompanied by a **full-featured Rust emulator** with a terminal UI.
+A fully custom **W65C02-based single-board computer** featuring an 8-priority-level IRQ subsystem, three ISA-8 expansion slots, a PS/2 keyboard interface, RS-232 serial port, and a complete firmware stack — including an interactive OS with a RAM-disk filesystem. The Qt/C++ Studio is the single emulator, debugger, uploader and serial terminal for BigBoard 10-2-1 and 11-1-1.
 
 ---
 
@@ -14,7 +14,7 @@ A fully custom **W65C02-based single-board computer** featuring an 8-priority-le
 - **Interrupt system:** 74HC148 priority encoder + 74HC574 latch — 8 prioritized IRQ lines + NMI
 - **Expansion:** 3× ISA-8 slots (TMS9918A video card, GameDuino graphics card)
 - **Firmware:** Two build targets — minimal bootloader and full AppartusOS
-- **Emulator:** Rust TUI emulator (`p65emu`) with modeled peripherals
+- **Studio:** Qt/C++ emulator, debugger, serial terminal, program uploader and JSON-line CLI
 
 ---
 
@@ -33,8 +33,7 @@ Project65/
 │   ├── output/         # Build artifacts (*.bin, *.map)
 │   ├── build_minimal.bat
 │   └── build_appartus.bat
-├── emulator/           # Rust emulator (p65emu)
-│   └── src/            # cpu, bus, ram, rom, acia, via, irq_latch, tui
+├── studio/             # C++20 emulator, Qt debugger, uploader and automation CLI
 ├── tools/
 │   └── uploader.py     # Python/tkinter firmware uploader (COM or TCP)
 └── CLAUDE.md           # Full hardware reference (address map, ICs, bugs)
@@ -188,96 +187,39 @@ VECTORS: $FFFA         (NMI / RESET / IRQ vectors)
 
 ---
 
-## Emulator — p65emu
+## Emulator & Debug Studio
 
-An instruction-level Rust emulator with a ratatui terminal UI.
+The C++/Qt application in [studio/](studio) is the only emulator. It includes
+an integrated program uploader and serial terminal, plus `p65studio-cli` for
+scripted and AI-driven workflows. It runs the C++ W65C02 with modeled board
+peripherals; timing is instruction-level, not bus-cycle accurate.
 
-An early native Qt debugger is also available in [studio/README.md](studio/README.md).
-It is a work in progress and uses the existing instruction-level emulator core;
-neither implementation should be assumed to provide bus-cycle-accurate emulation.
+On Windows, install CMake, Visual Studio C++ build tools and Qt 6.4+ with
+Widgets, Network and SerialPort. Build and launch:
 
-### Build Requirements
-
-- [Rust toolchain](https://rustup.rs/) (stable)
-
-### Build & Run
-
-```sh
-cargo run --manifest-path emulator/Cargo.toml -- [ROM.bin] [-s SPEED_HZ] [-p TCP_PORT]
+```powershell
+.\studio\build.bat C:\Qt\6.8.3\msvc2022_64
+.\studio\output\p65studio.exe
 ```
 
-| Flag | Default | Description |
-| ---- | ------- | ----------- |
-| `ROM.bin` | — | ROM image to load at `$E000` |
-| `-s SPEED_HZ` | `1000000` | Emulation speed in Hz |
-| `-p TCP_PORT` | `6551` | TCP serial port (0 = disabled) |
-| `--family` | `HCT` | Logic family timing model (`LS`, `ALS`, `HCT`, `HC`, `AC`, `ACT`) |
-| `--video` | `pico` | Display window: native PicoVGA (`pico`) or expansion TMS9918A (`tms`) |
-| `--no-video` | off | Disable the video window; both devices remain accessible |
-| `--pico-text-only` | off | Use the documented text-only PicoVGA firmware without ESC sprite packets |
-| `--no-audio` | off | Disable audio output |
+In the Studio toolbar, select BigBoard 10-2-1 or 11-1-1. For 11-1-1, assign
+PicoVGA explicitly to CS3–CS15; the Studio does not emulate TMS9918A or SAA1099,
+and their unassigned chip-selects remain open bus. The v11 profile models
+32 KiB internal RAM, open-bus MMU
+windows at `$8000–$BFFF`, ACIA at `$C000`, VIA at `$C010`, IRQ latch at `$C020`,
+expansion registers at `$C030–$C0FF`, and ROM at `$C100–$FFFF`. It accepts a
+16 KiB ROM bank or an 8 KiB legacy ROM mapped at `$E000–$FFFF`. The v10 profile
+remains the default.
 
-PicoVGA occupies `$CF00–$CFFF`, with its eight registers mirrored throughout
-DEV2. The default 640×480 window displays its 40×25 character screen, colors,
-cursor, borders and direct VRAM/CRAM writes. It also supports the newer
-PicoVGA firmware's ESC sprite packets (monochrome, multicolor and move/hide).
-Use `--pico-text-only` for the text-only firmware documented in
-`PicoVGA-dokumentace.md`, where ESC is ignored rather than starting a packet.
-This firmware selection survives CPU reset; the default remains sprite-capable.
-The serial console and BASIC `PRINT` still use ACIA, not the PicoVGA window;
-use `PICO`, the PicoVGA API or `POKE` to write to it. F4 resets PicoVGA as
-well as the CPU. `--video tms` selects the existing TMS9918A window.
+`p65studio-cli --interactive ROM.bin` provides a persistent JSON-lines
+automation session. Select v11 and PicoVGA on CS3 with:
 
-Sprite packets are written byte by byte to `$CF00`: `ESC,1,id,xlo,xhi,y,color`,
-32 monochrome bitmap bytes, `visible`; `ESC,3,id,xlo,xhi,y`, 128 packed
-multicolor bytes, `visible`; or `ESC,2,id,xlo,xhi,y,visible` to move/hide.
-There are four 16×16 sprites in 320×240 coordinates. In multicolor bitmaps
-each nibble is a pixel: 0 is transparent, 1–8 select colors 0–7, and 9–15 are
-transparent. Higher sprite IDs appear in front.
+```powershell
+.\studio\output\p65studio-cli.exe --board v11 --pico-slot 3 --interactive ROM.bin
+```
 
-The emulator uses a compatible 8×8 ASCII font rather than the hardware's exact
-font; PicoVGA graphic characters use the documented bitmaps. VBLANK and cursor
-blink are approximated from host time, and VRAM reads increment reliably:
-real hardware timing, write loss, and experimental read races are not modeled.
-The emulated screen starts blank instead of showing the PicoVGA boot banner.
-CPU instructions and interrupt entry advance the emulated peripherals by their
-reported cycle counts; this remains an instruction-level approximation, not
-a bus-cycle-accurate model.
-
-### Emulated Components
-
-| Module | Hardware |
-| ------ | -------- |
-| `cpu.rs` | W65C02 — fetch/decode/execute + NMI/IRQ |
-| `ram.rs` | IC6 + IC7 SRAM |
-| `rom.rs` | 8 KB EEPROM |
-| `acia.rs` | R6551 — TX/RX queues shared with TUI and TCP |
-| `via.rs` | VIA1 (`$CC00`) + VIA2 (`$CC80`) — T1/T2 timers |
-| `irq_latch.rs` | 74HC574 latch + 74HC148 encoder |
-| `picovga.rs` | PicoVGA text terminal and sprite display (`$CF00`) |
-| `tms9918a.rs` | TMS9918A video (minifb window) |
-| `saa1099.rs` | SAA1099 audio (rodio) |
-
-### TUI Keyboard Shortcuts
-
-| Key | Action |
-| --- | ------ |
-| F2 | Single step |
-| F3 | Run / Pause |
-| F4 | Reset CPU |
-| F5–F9 | Speed: 1K / 10K / 100K / 1M / MAX Hz |
-| +/- | Speed ×2 / ÷2 |
-| Tab | Memory view: ZP / RAM / HiRAM / I/O / ROM / Addr |
-| Shift+Tab | Right panel: CPU / VIA1 / VIA2 / ACIA / IRQ |
-| PgUp/PgDn | Scroll memory |
-| Shift+Pg | Scroll terminal |
-| Ctrl+O | File browser — load ROM or RAM image |
-| Ctrl+G | Jump to hex address in memory dump |
-| Ctrl+M | Edit byte at address |
-| Ctrl+R | Edit CPU registers (A/X/Y/SP/PC/P) |
-| F10 / Ctrl+Q | Quit |
-
-The TCP serial port (default `127.0.0.1:6551`) allows PuTTY, netcat, or `uploader.py` to connect as if it were real hardware.
+See [studio/README.md](studio/README.md) for CLI commands, build and test
+details, hardware upload, and emulation limitations.
 
 ---
 
@@ -293,7 +235,8 @@ supports a persistent, JSON-line automation session for AI and other tools.
 
 ### tools/uploader.py
 
-Python/tkinter GUI for uploading firmware to the real board or the emulator.
+Optional Python/tkinter GUI for uploading firmware to real hardware. Studio
+already includes an uploader and terminal for both the emulator and hardware.
 The window can be resized; use **A-** and **A+** below the terminal to adjust
 the interface and terminal font from 8 to 20 pt.
 
@@ -306,7 +249,7 @@ pip install pyserial
 **Connection modes:**
 
 - **COM port** — real hardware (19200 Bd, 8N1)
-- **TCP** — emulator (`127.0.0.1:6551`)
+- **TCP** — compatible serial bridge (`127.0.0.1:6551`)
 
 **BASIC source upload:** Start `BASIC` from the AppartusOS shell, select a
 `.bas` file and click **Nahrát BASIC** while the interpreter is at its prompt.
@@ -346,8 +289,8 @@ Intel HEX upload button):
 # 1. Build firmware
 cd Firmware && build_appartus.bat
 
-# 2. Start emulator
-cargo run --manifest-path emulator/Cargo.toml -- Firmware/output/APPARTUS_OS.bin
+# 2. Start the Studio and open Firmware/output/APPARTUS_OS.bin
+studio\output\p65studio.exe
 
 # 3. Keep AppartusOS at its shell prompt, select a .hex file in uploader.py,
 #    and click "Nahrát a spustit" (it sends LOAD, SAVE, and RUN automatically)

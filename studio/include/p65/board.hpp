@@ -1,0 +1,182 @@
+#pragma once
+
+#include "p65/w65c02.hpp"
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace p65 {
+
+enum class BoardRevision { V10_2_1, V11_1_1 };
+enum class ViaId { Via1, Via2 };
+enum class BoardPort { A, B };
+enum class BoardControlLine { CA1, CA2, CB1, CB2 };
+
+struct BoardLines { bool nmi, irq; };
+
+struct BoardVia {
+    std::uint8_t ora = 0, orb = 0, ddra = 0, ddrb = 0;
+    std::uint8_t sr = 0, acr = 0, pcr = 0, ifr = 0, ier = 0;
+    std::uint16_t t1Counter = 0xffff, t1Latch = 0xffff, t2Counter = 0xffff;
+    std::uint8_t t2LatchLow = 0xff;
+    bool t1Running = false, t2Running = false;
+    std::uint8_t portA() const;
+    std::uint8_t portB() const;
+    bool ca1Pin() const { return ca1_; }
+    void setPortAInput(std::uint8_t value);
+    void setPortBInput(std::uint8_t value);
+    void setCa1(bool level);
+    void setCa2(bool level);
+    bool cb1Pin() const { return cb1_; }
+    void setCb1(bool level);
+    void setCb2(bool level);
+    bool ca2Pin() const;
+    bool cb2Pin() const;
+    std::uint8_t peek(std::uint16_t reg) const;
+    std::uint8_t read(std::uint16_t reg);
+    void write(std::uint16_t reg, std::uint8_t value);
+    bool tick(std::uint32_t cycles);
+private:
+    std::uint8_t inputA_ = 0xff, inputB_ = 0xff;
+    std::uint8_t latchedA_ = 0xff, latchedB_ = 0xff;
+    bool aLatchValid_ = false, bLatchValid_ = false;
+    bool ca1_ = true, ca2_ = true, cb1_ = true, cb2_ = true;
+    bool ca2Output_ = true, cb2Output_ = true, t1Pb7_ = true;
+    bool ca2PulsePending_ = false, cb2PulsePending_ = false;
+    bool shiftRunning_ = false;
+    std::uint8_t shiftBits_ = 0, shiftMode_ = 0;
+    std::uint32_t shiftDivider_ = 0;
+    std::uint8_t readPortA() const;
+    std::uint8_t readPortB() const;
+    void portAccess(bool portA);
+    void shiftOnce();
+    void shiftMany(std::uint64_t count);
+    void tickTimer1(std::uint32_t cycles);
+    void tickTimer2(std::uint32_t cycles);
+    void countT2Pulse();
+    void updateControlOutputs();
+    void updateIrq();
+};
+
+struct BoardAcia {
+    std::uint8_t status = 0x10, command = 0, control = 0, rxData = 0;
+    bool rdrf = false, irqPending = false;
+    std::uint32_t baudDivider = 8680, rxTimer = 0;
+    std::deque<std::uint8_t> rx, tx;
+    std::uint8_t peek(std::uint16_t reg) const;
+    std::uint8_t read(std::uint16_t reg);
+    void write(std::uint16_t reg, std::uint8_t value);
+    bool tick(std::uint32_t cycles);
+private:
+    void updateStatus();
+};
+
+struct BoardPicoSprite {
+    std::uint16_t x = 0;
+    std::uint8_t y = 0, color = 0;
+    bool enabled = false, multicolor = false;
+    std::array<std::uint8_t, 128> bitmap{};
+};
+struct BoardVideoWrite {
+    std::uint64_t cycles;
+    std::uint16_t address;
+    std::uint8_t value;
+};
+struct BoardSpriteCommand {
+    std::uint64_t cycles = 0;
+    std::uint16_t x = 0;
+    std::uint8_t opcode = 0, sprite = 0, y = 0, color = 0, visible = 0;
+    // 1 = applied, 2 = unknown opcode, 3 = invalid parameters.
+    std::uint8_t status = 0, bitmapLength = 0;
+    std::array<std::uint8_t, 128> bitmap{};
+};
+struct BoardPicoVga {
+    static constexpr std::size_t cells = 1000;
+    std::array<std::uint8_t, cells> characters{}, attributes{};
+    std::array<BoardPicoSprite, 4> sprites{};
+    std::uint16_t address = 0;
+    std::uint8_t x = 0, y = 0, color = 2, control = 5;
+    bool colorMemory = false, spriteProtocol = true;
+    BoardPicoVga();
+    void reset();
+    bool cursorVisible() const;
+    void setSpriteProtocol(bool enabled);
+    bool editCell(std::size_t index, std::uint8_t character, std::uint8_t attribute);
+    std::uint8_t peek(std::uint16_t reg) const;
+    std::uint8_t read(std::uint16_t reg);
+    void write(std::uint16_t reg, std::uint8_t value);
+    std::optional<BoardSpriteCommand> takeSpriteEvent();
+private:
+    std::chrono::steady_clock::time_point started_;
+    std::optional<std::uint8_t> opcode_;
+    std::optional<BoardSpriteCommand> spriteEvent_;
+    std::vector<std::uint8_t> packet_;
+    void clear();
+    void nextRow();
+    void right();
+    void left();
+    void advance();
+    void put(std::uint8_t value);
+    bool receiveSprite(std::uint8_t value);
+    std::uint8_t attribute() const;
+};
+
+// Single-owner, not thread-safe. tick returns asserted line levels, not edges.
+class Board final : public CpuBus {
+public:
+    explicit Board(BoardRevision revision = BoardRevision::V10_2_1);
+    BoardRevision revision() const { return revision_; }
+    bool loadRom(std::span<const std::uint8_t> bytes);
+    // Empty before the first successful load; content changes on the next successful load.
+    std::span<const std::uint8_t> romImage() const;
+    bool loadRam(std::uint16_t address, std::span<const std::uint8_t> bytes);
+    bool writeRam(std::uint16_t address, std::uint8_t value);
+    bool assignPicoVgaSlot(std::uint8_t slot);
+    std::optional<std::uint8_t> picoVgaSlot() const { return picoVgaSlot_; }
+    std::uint8_t read(std::uint16_t address) override;
+    void write(std::uint16_t address, std::uint8_t value) override;
+    std::optional<std::uint8_t> peek(std::uint16_t address) const;
+    BoardLines tick(std::uint32_t cycles);
+    void setCycleCount(std::uint64_t cycles) { cycles_ = cycles; }
+    // Lines 0-2 are updated by tick; 3-7 are available to external devices.
+    bool setIrqLine(std::uint8_t line, bool asserted);
+    std::uint8_t irqActive() const { return irqActive_; }
+    void sendSerial(std::span<const std::uint8_t> bytes);
+    std::size_t receiveSerial(std::span<std::uint8_t> bytes);
+    void resetVideo();
+    // Bounded logs (2048 writes, 256 commands), timestamped at the last tick.
+    void enableVideoLog(bool enabled) { videoLogEnabled_ = enabled; }
+    void clearVideoLog() { videoLog_.clear(); spriteLog_.clear(); }
+    const std::deque<BoardVideoWrite>& videoLog() const { return videoLog_; }
+    const std::deque<BoardSpriteCommand>& spriteLog() const { return spriteLog_; }
+    BoardAcia& acia() { return acia_; }
+    const BoardAcia& acia() const { return acia_; }
+    BoardVia& via1() { return via1_; }
+    const BoardVia& via1() const { return via1_; }
+    BoardVia& via2() { return via2_; }
+    const BoardVia& via2() const { return via2_; }
+    BoardPicoVga& picoVga() { return pico_; }
+    const BoardPicoVga& picoVga() const { return pico_; }
+private:
+    BoardRevision revision_;
+    std::array<std::uint8_t, 0xc000> ram_{};
+    std::array<std::uint8_t, 0x4000> rom_{};
+    std::size_t romLength_ = 0;
+    BoardAcia acia_;
+    BoardVia via1_, via2_;
+    BoardPicoVga pico_;
+    std::optional<std::uint8_t> picoVgaSlot_;
+    std::uint8_t irqActive_ = 0;
+    bool videoLogEnabled_ = false;
+    std::uint64_t cycles_ = 0;
+    std::deque<BoardVideoWrite> videoLog_;
+    std::deque<BoardSpriteCommand> spriteLog_;
+    std::uint8_t irqEncoded() const;
+    bool picoVgaSelected(std::uint16_t address) const;
+};
+}

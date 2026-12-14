@@ -195,8 +195,17 @@ private:
 class EmulatorWorker : public QObject {
     Q_OBJECT
 public:
-    explicit EmulatorWorker(std::shared_ptr<std::atomic_bool> pending)
-        : pending_(std::move(pending)) {}
+    explicit EmulatorWorker(std::shared_ptr<std::atomic_bool> pending, int revision = 0,
+                            int picoSlot = -1)
+        : machine_(revision == 1 ? p65::BoardRevision::V11_1_1 : p65::BoardRevision::V10_2_1),
+          pending_(std::move(pending)) {
+        if (revision == 1) {
+            const auto slot = [](int value) -> std::optional<std::uint8_t> {
+                return value < 0 ? std::nullopt : std::optional<std::uint8_t>(static_cast<std::uint8_t>(value));
+            };
+            machine_.configureBoard(p65::BoardRevision::V11_1_1, slot(picoSlot));
+        }
+    }
 public slots:
     void start() {
         timer_ = new QTimer(this);
@@ -221,8 +230,33 @@ public slots:
         publish();
     }
 
+    void configureBoard(int revision, int picoSlot) {
+        running_ = false;
+        runUntil_.reset();
+        timer_->setInterval(4);
+        if (revision < 0 || revision > 1) {
+            emit error("Unknown board revision.");
+            return;
+        }
+        try {
+            const auto slot = [](int value) -> std::optional<std::uint8_t> {
+                if (value < 0) return std::nullopt;
+                if (value > 255) throw std::invalid_argument("Invalid expansion slot.");
+                return static_cast<std::uint8_t>(value);
+            };
+            const auto selected = static_cast<p65::BoardRevision>(revision);
+            machine_.configureBoard(selected, slot(picoSlot));
+            loaded_ = !machine_.romImage().empty();
+            emit status(loaded_ ? "Board configured; ROM retained, paused"
+                                : "Board configured; load a ROM to begin");
+            publish();
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
     void run() {
-        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        if (!loaded_) { emit error("Load a ROM first."); return; }
         if (machine_.registers().halted) { emit error("CPU is stopped; reset it first."); return; }
         runUntil_.reset();
         running_ = true;
@@ -247,7 +281,7 @@ public slots:
     }
 
     void step() {
-        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        if (!loaded_) { emit error("Load a ROM first."); return; }
         running_ = false;
         machine_.step();
         emit status(machine_.registers().halted ? "CPU stopped" : "Paused");
@@ -255,7 +289,7 @@ public slots:
     }
 
     void stepOver() {
-        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        if (!loaded_) { emit error("Load a ROM first."); return; }
         const auto cpu = machine_.registers();
         if (cpu.waiting || cpu.halted || (cpu.pc >= 0xc000 && cpu.pc < 0xe000)
             || machine_.peek(cpu.pc) != 0x20) {
@@ -267,7 +301,7 @@ public slots:
     }
 
     void reset() {
-        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        if (!loaded_) { emit error("Load a ROM first."); return; }
         running_ = false;
         machine_.reset();
         emit status("Reset; paused");
@@ -481,8 +515,8 @@ public slots:
 
     void loadRam(const QByteArray& data, quint16 address, bool setPc) {
         running_ = false;
-        if (data.isEmpty() || static_cast<std::uint32_t>(address) + data.size() > 0xc000) {
-            emit error("The binary must be nonempty and fit entirely in RAM ($0000–$BFFF).");
+        if (data.isEmpty() || static_cast<std::uint32_t>(address) + data.size() > machine_.ramSize()) {
+            emit error("The binary must be nonempty and fit entirely in the selected board's internal RAM.");
             return;
         }
         const auto cpu = machine_.registers();
@@ -490,12 +524,11 @@ public slots:
             emit error("Reset the CPU before setting PC while it is in STP or WAI.");
             return;
         }
-        for (qsizetype i = 0; i < data.size(); ++i) {
-            if (!machine_.writeRam(static_cast<quint16>(address + i),
-                                   static_cast<std::uint8_t>(data[i]))) {
-                emit error("Unable to write RAM.");
-                return;
-            }
+        if (!machine_.loadRam(address, std::span(
+                reinterpret_cast<const std::uint8_t*>(data.constData()),
+                static_cast<std::size_t>(data.size())))) {
+            emit error("Unable to write RAM.");
+            return;
         }
         if (setPc && !machine_.setPc(address)) {
             emit error("Unable to set PC.");
@@ -524,12 +557,12 @@ public slots:
     }
 
     void dumpRam(const QString& path) {
-        dumpRamRange(path, 0, 0xbfff);
+        dumpRamRange(path, 0, static_cast<quint16>(machine_.ramSize() - 1));
     }
 
     void dumpRamRange(const QString& path, quint16 first, quint16 last) {
-        if (first > last || last > 0xbfff) {
-            emit error("RAM range must be ordered and lie within $0000–$BFFF.");
+        if (first > last || last >= machine_.ramSize()) {
+            emit error("RAM range must lie within the selected board's internal RAM.");
             return;
         }
         QByteArray bytes(static_cast<qsizetype>(last - first + 1), '\0');
@@ -541,13 +574,11 @@ public slots:
 
     void dumpRom(const QString& path) {
         if (!loaded_) {
-            emit error("Load an 8 KiB ROM first.");
+            emit error("Load a ROM first.");
             return;
         }
-        QByteArray bytes(8192, '\0');
-        for (std::uint32_t i = 0; i < 8192; ++i)
-            bytes[static_cast<qsizetype>(i)] =
-                static_cast<char>(*machine_.peek(static_cast<std::uint16_t>(0xe000 + i)));
+        const auto image = machine_.romImage();
+        QByteArray bytes(reinterpret_cast<const char*>(image.data()), static_cast<qsizetype>(image.size()));
         emit romDump(path, bytes);
     }
 
@@ -572,13 +603,17 @@ private:
             emit error("Reset the CPU before setting PC while it is in STP or WAI.");
             return;
         }
+        for (const auto& segment : program.segments) {
+            if (static_cast<std::size_t>(segment.address) + segment.bytes.size() > machine_.ramSize()) {
+                emit error(format + " data must fit within the selected board's internal RAM.");
+                return;
+            }
+        }
         running_ = false;
         for (const auto& segment : program.segments) {
-            for (std::size_t i = 0; i < segment.bytes.size(); ++i) {
-                if (!machine_.writeRam(static_cast<std::uint16_t>(segment.address + i), segment.bytes[i])) {
-                    emit error("Unable to write RAM.");
-                    return;
-                }
+            if (!machine_.loadRam(segment.address, segment.bytes)) {
+                emit error("Unable to write RAM.");
+                return;
             }
         }
         if (setPc && !machine_.setPc(program.entry.value_or(program.segments.front().address))) {
@@ -771,26 +806,48 @@ private:
             "ORB", "ORA", "DDRB", "DDRA", "T1 counter low", "T1 counter high",
             "T1 latch low", "T1 latch high", "T2 counter low", "T2 counter high",
             "Shift register", "ACR", "PCR", "IFR", "IER", "ORA no handshake"};
-        for (const auto& via : std::initializer_list<std::pair<const char*, std::uint16_t>>{
-                 {"VIA1 / IC18 (NMI)", 0xcc00}, {"VIA2 / IC16 (IRQ1)", 0xcc80}}) {
-            io += QString::fromLatin1(via.first) + "\n";
-            for (std::uint16_t i = 0; i < viaRegisters.size(); ++i)
-                appendRegister(viaRegisters[i], static_cast<std::uint16_t>(via.second + i));
-            io += "\n";
-        }
-        io += "ACIA / IC19\n";
-        appendRegister("RX data", 0xc800);
-        appendRegister("Status", 0xc801);
-        appendRegister("Command", 0xc802);
-        appendRegister("Control", 0xc803);
-        io += "\nPicoVGA / DEV2\n";
         const std::array<const char*, 8> picoRegisters{
             "Status", "Address low", "Address high", "Memory data",
             "Cursor X", "Cursor Y", "Color", "Control"};
-        for (std::uint16_t i = 0; i < picoRegisters.size(); ++i)
-            appendRegister(picoRegisters[i], static_cast<std::uint16_t>(0xcf00 + i));
-        io += "\nIRQ latch\n";
-        appendRegister("Encoded IRQ", 0xc480);
+        const auto appendVia = [&](const char* title, std::uint16_t base) {
+            io += QString::fromLatin1(title) + "\n";
+            for (std::uint16_t i = 0; i < viaRegisters.size(); ++i)
+                appendRegister(viaRegisters[i], static_cast<std::uint16_t>(base + i));
+            io += "\n";
+        };
+        const auto appendPico = [&](std::uint16_t base) {
+            io += "PicoVGA\n";
+            for (std::uint16_t i = 0; i < picoRegisters.size(); ++i)
+                appendRegister(picoRegisters[i], static_cast<std::uint16_t>(base + i));
+        };
+        if (machine_.boardRevision() == p65::BoardRevision::V10_2_1) {
+            appendVia("VIA1 / IC18 (NMI)", 0xcc00);
+            appendVia("VIA2 / IC16 (IRQ1)", 0xcc80);
+            io += "ACIA / IC19\n";
+            appendRegister("RX data", 0xc800);
+            appendRegister("Status", 0xc801);
+            appendRegister("Command", 0xc802);
+            appendRegister("Control", 0xc803);
+            io += "\nPicoVGA / DEV2\n";
+            appendPico(0xcf00);
+            io += "\nIRQ latch\n";
+            appendRegister("Encoded IRQ", 0xc480);
+        } else {
+            appendVia("Onboard VIA / IRQ1", 0xc010);
+            io += "ACIA / IC19\n";
+            appendRegister("RX data", 0xc000);
+            appendRegister("Status", 0xc001);
+            appendRegister("Command", 0xc002);
+            appendRegister("Control", 0xc003);
+            if (const auto slot = machine_.picoVgaSlot()) {
+                io += QString("\nPicoVGA / CS%1\n").arg(*slot);
+                appendPico(static_cast<std::uint16_t>(0xc000 + *slot * 16));
+            } else {
+                io += "\nPicoVGA not assigned to a chip select\n";
+            }
+            io += "\nIRQ latch\n";
+            appendRegister("Encoded IRQ", 0xc020);
+        }
         QString trace = "Latest 256 instructions (registers after execution)\n"
                         "Cycles       PC   Op A  X  Y  SP P\n";
         for (const auto& entry : machine_.trace(256)) {
@@ -972,7 +1029,7 @@ public:
         setWindowTitle("Project65 — Emulator & Debug Studio");
         resize(1100, 680);
         setDockNestingEnabled(true);
-        auto* central = new QLabel("Project65\nW65C02 · BigBoard\n\nLoad an 8 KiB ROM to begin.");
+        auto* central = new QLabel("Project65\nW65C02 · BigBoard\n\nSelect a board and load its ROM.");
         central->setAlignment(Qt::AlignCenter);
         setCentralWidget(central);
 
@@ -1267,6 +1324,45 @@ public:
         toolbar->addWidget(traceEnabled);
         auto* clearTrace = toolbar->addAction("Clear trace");
         clearTrace->setObjectName("clearTrace");
+        auto* boardToolbar = addToolBar("Board");
+        boardToolbar->setMovable(false);
+        boardToolbar->addWidget(new QLabel("Board "));
+        auto* boardProfile = new QComboBox;
+        boardProfile->setObjectName("boardProfile");
+        boardProfile->addItem("BigBoard 10-2-1", 0);
+        boardProfile->addItem("BigBoard 11-1-1", 1);
+        boardToolbar->addWidget(boardProfile);
+        const auto addSlotSelector = [boardToolbar](const char* label, const char* objectName) {
+            boardToolbar->addWidget(new QLabel(QString::fromLatin1(label) + " "));
+            auto* selector = new QComboBox;
+            selector->setObjectName(QString::fromLatin1(objectName));
+            selector->addItem("None", -1);
+            for (int slot = 3; slot <= 15; ++slot)
+                selector->addItem(QString("CS%1").arg(slot), slot);
+            boardToolbar->addWidget(selector);
+            return selector;
+        };
+        auto* picoSlot = addSlotSelector("PicoVGA", "picoSlot");
+        const auto updateSlotSelectors = [boardProfile, picoSlot] {
+            const bool configurable = boardProfile->currentData().toInt() == 1;
+            picoSlot->setEnabled(configurable);
+        };
+        const auto boardRamSize = [boardProfile] {
+            return boardProfile->currentData().toInt() == 1 ? 0x8000u : 0xc000u;
+        };
+        const auto sendBoardSettings = [this, boardProfile, picoSlot] {
+            const int revision = boardProfile->currentData().toInt();
+            emit boardSettingsRequested(revision,
+                revision == 1 ? picoSlot->currentData().toInt() : -1);
+        };
+        connect(boardProfile, &QComboBox::currentIndexChanged, this,
+                [updateSlotSelectors, sendBoardSettings](int) {
+                    updateSlotSelectors();
+                    sendBoardSettings();
+                });
+        connect(picoSlot, &QComboBox::currentIndexChanged, this,
+                [sendBoardSettings](int) { sendBoardSettings(); });
+        updateSlotSelectors();
         run->setObjectName("run");
         pause->setObjectName("pause");
         step->setObjectName("step");
@@ -1293,23 +1389,27 @@ public:
             const auto path = QFileDialog::getSaveFileName(this, "Save visible disassembly", {}, "Text files (*.txt)");
             if (!path.isEmpty()) emit saveDisassemblyRequested(path);
         });
-        connect(exportRamRange, &QAction::triggered, this, [this] {
+        connect(exportRamRange, &QAction::triggered, this, [this, boardRamSize] {
             bool ok = false;
+            const auto lastRamAddress = boardRamSize() - 1;
+            const auto lastAddressText = QString("%1").arg(lastRamAddress, 4, 16, QLatin1Char('0')).toUpper();
             const auto firstInput = QInputDialog::getText(this, "Save RAM range", "First address (hex):",
                                                         QLineEdit::Normal, "0000", &ok);
             if (!ok) return;
             bool valid = false;
             const auto first = firstInput.trimmed().toUInt(&valid, 16);
-            if (!valid || first > 0xbfff) {
-                QMessageBox::warning(this, "Save RAM range", "First address must be between 0000 and BFFF.");
+            if (!valid || first > lastRamAddress) {
+                QMessageBox::warning(this, "Save RAM range",
+                    QString("First address must be between 0000 and %1.").arg(lastAddressText));
                 return;
             }
             const auto lastInput = QInputDialog::getText(this, "Save RAM range", "Last address (hex, inclusive):",
-                                                       QLineEdit::Normal, "BFFF", &ok);
+                                                       QLineEdit::Normal, lastAddressText, &ok);
             if (!ok) return;
             const auto last = lastInput.trimmed().toUInt(&valid, 16);
-            if (!valid || last > 0xbfff || last < first) {
-                QMessageBox::warning(this, "Save RAM range", "Last address must be between the first address and BFFF.");
+            if (!valid || last > lastRamAddress || last < first) {
+                QMessageBox::warning(this, "Save RAM range",
+                    QString("Last address must be between the first address and %1.").arg(lastAddressText));
                 return;
             }
             const auto path = QFileDialog::getSaveFileName(this, "Save RAM range", {}, "Binary files (*.bin);;All files (*)");
@@ -1463,29 +1563,32 @@ public:
             }
             emit runUntilRequested(static_cast<quint16>(address));
         });
-        connect(open, &QAction::triggered, this, [this] {
+        connect(open, &QAction::triggered, this, [this, boardProfile] {
             const auto path = QFileDialog::getOpenFileName(this, "Open ROM", {}, "ROM images (*.bin *.rom);;All files (*)");
             if (path.isEmpty()) return;
             QFile file(path);
             QByteArray bytes;
             QString error;
-            if (!readBoundedFile(file, 8192, bytes, error)) {
+            if (!readBoundedFile(file, 0x4000, bytes, error)) {
                 QMessageBox::critical(this, "ROM", error);
                 return;
             }
-            if (bytes.size() != 8192) {
-                QMessageBox::warning(this, "ROM", "ROM must contain exactly 8192 bytes.");
+            const auto revision = static_cast<p65::BoardRevision>(boardProfile->currentData().toInt());
+            if (bytes.size() != 8192 && !(revision == p65::BoardRevision::V11_1_1 && bytes.size() == 0x4000)) {
+                QMessageBox::warning(this, "ROM", revision == p65::BoardRevision::V10_2_1
+                    ? "Board 10-2-1 requires an 8192-byte ROM."
+                    : "Board 11-1-1 accepts an 8192-byte legacy ROM or a 16384-byte bank.");
                 return;
             }
             emit loadRequested(bytes);
         });
-        connect(loadRam, &QAction::triggered, this, [this] {
+        connect(loadRam, &QAction::triggered, this, [this, boardRamSize] {
             const auto path = QFileDialog::getOpenFileName(this, "Load RAM", {}, "Binary files (*.bin);;All files (*)");
             if (path.isEmpty()) return;
             QFile file(path);
             QByteArray bytes;
             QString error;
-            if (!readBoundedFile(file, 0xc000, bytes, error)) {
+            if (!readBoundedFile(file, boardRamSize(), bytes, error)) {
                 QMessageBox::critical(this, "Load RAM", error);
                 return;
             }
@@ -1494,13 +1597,16 @@ public:
                 return;
             }
             bool ok = false;
-            const auto input = QInputDialog::getText(this, "Load RAM", "Hex load address ($0000–$BFFF):",
+            const auto lastRamAddress = boardRamSize() - 1;
+            const auto maxAddressText = QString("%1").arg(lastRamAddress, 4, 16, QLatin1Char('0')).toUpper();
+            const auto input = QInputDialog::getText(this, "Load RAM",
+                                                     QString("Hex load address ($0000–$%1):").arg(maxAddressText),
                                                      QLineEdit::Normal, "0200", &ok);
             if (!ok) return;
             bool valid = false;
             const auto address = input.trimmed().toUInt(&valid, 16);
-            if (!valid || address > 0xbfff) {
-                QMessageBox::warning(this, "Load RAM", "Address must be hexadecimal RAM address 0000–BFFF.");
+            if (!valid || address >= boardRamSize() || address + static_cast<std::uint32_t>(bytes.size()) > boardRamSize()) {
+                QMessageBox::warning(this, "Load RAM", "The binary must fit entirely within internal RAM.");
                 return;
             }
             const bool setPc = QMessageBox::question(this, "Load RAM", "Set PC to the load address?")
@@ -1560,11 +1666,13 @@ public:
         });
 
         auto pending = std::make_shared<std::atomic_bool>(false);
-        auto* worker = new EmulatorWorker(pending);
+        auto* worker = new EmulatorWorker(pending, boardProfile->currentData().toInt(),
+            picoSlot->currentData().toInt());
         worker->moveToThread(&thread_);
         connect(&thread_, &QThread::started, worker, &EmulatorWorker::start);
         connect(&thread_, &QThread::finished, worker, &QObject::deleteLater);
         connect(this, &MainWindow::loadRequested, worker, &EmulatorWorker::loadRom);
+        connect(this, &MainWindow::boardSettingsRequested, worker, &EmulatorWorker::configureBoard);
         connect(this, &MainWindow::serialRequested, uploader, &Uploader::sendTerminal);
         connect(uploader, &Uploader::emulatorInput, worker, &EmulatorWorker::serialInput);
         connect(worker, &EmulatorWorker::serialInputFailed, uploader, &Uploader::emulatorInputFailed);
@@ -1729,14 +1837,16 @@ public:
             }
             emit runUntilRequested(static_cast<quint16>(address));
         });
-        connect(edit, &QPushButton::clicked, this, [this] {
+        connect(edit, &QPushButton::clicked, this, [this, boardRamSize] {
             bool ok = false;
-            const auto address = QInputDialog::getText(this, "Edit RAM", "Hex address ($0000–$BFFF):", QLineEdit::Normal, {}, &ok);
+            const auto maxAddressText = QString("%1").arg(boardRamSize() - 1, 4, 16, QLatin1Char('0')).toUpper();
+            const auto address = QInputDialog::getText(this, "Edit RAM",
+                QString("Hex address ($0000–$%1):").arg(maxAddressText), QLineEdit::Normal, {}, &ok);
             if (!ok) return;
             bool valid = false;
             const auto location = address.trimmed().toUInt(&valid, 16);
-            if (!valid || location > 0xbfff) {
-                QMessageBox::warning(this, "Memory", "Address must be hexadecimal RAM address 0000–BFFF.");
+            if (!valid || location >= boardRamSize()) {
+                QMessageBox::warning(this, "Memory", "Address must be within internal RAM.");
                 return;
             }
             const auto byte = QInputDialog::getText(this, "Edit RAM", "Hex byte:", QLineEdit::Normal, {}, &ok);
@@ -1911,6 +2021,7 @@ public:
     }
 signals:
     void loadRequested(const QByteArray& bytes);
+    void boardSettingsRequested(int revision, int picoSlot);
     void serialRequested(const QByteArray& bytes);
     void selectMemoryRequested(quint16 address);
     void selectDisassemblyRequested(quint16 address, bool follow);
@@ -2105,6 +2216,8 @@ int main(int argc, char** argv) {
     auto* run = window.findChild<QAction*>("run");
     auto* pause = window.findChild<QAction*>("pause");
     auto* speed = window.findChild<QComboBox*>("speed");
+    auto* boardProfile = window.findChild<QComboBox*>("boardProfile");
+    auto* picoSlot = window.findChild<QComboBox*>("picoSlot");
     auto* accessAddress = window.findChild<QLineEdit*>("accessAddress");
     auto* accessEnd = window.findChild<QLineEdit*>("accessEnd");
     auto* accessType = window.findChild<QComboBox*>("accessType");
@@ -2126,7 +2239,14 @@ int main(int argc, char** argv) {
         if (widget->objectName() == "picoVideo") video = dynamic_cast<VideoWindow*>(widget);
     }
     if (!registers || !serial || !serialEntry || !rawSerial || !terminal || !terminalButton || !terminalAction
-        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !picoSlot || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+    if (boardProfile->currentData().toInt() != 0 || picoSlot->isEnabled()) return 135;
+    boardProfile->setCurrentIndex(1);
+    picoSlot->setCurrentIndex(picoSlot->findData(3));
+    if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3")
+                               && io->toPlainText().contains("$C030"); })) return 136;
+    boardProfile->setCurrentIndex(0);
+    if (!waitFor([&] { return io->toPlainText().contains("VIA1 / IC18 (NMI)"); })) return 137;
     if (!waitFor([&] { return terminal->isVisible(); }) || serial->window() != terminal
         || uploader->window() != &window || !rawSerial->isChecked()) return 123;
     targetSelector->setCurrentIndex(2);

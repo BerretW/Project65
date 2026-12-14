@@ -1,12 +1,13 @@
 #pragma once
+
+#include "p65/board.hpp"
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
-
-struct P65Machine;
 
 namespace p65 {
 class W65C02;
@@ -49,20 +50,26 @@ struct SpriteCommand {
 };
 
 // Not thread-safe: one owner must serialize all machine access.
-class Machine {
+class Machine final : private CpuBus {
 public:
     static constexpr std::size_t traceCapacity = 4096;
     static constexpr std::size_t videoLogCapacity = 2048;
     static constexpr std::size_t spriteLogCapacity = 256;
     static constexpr std::size_t watchpointLimit = 64;
-    Machine();
+    static constexpr std::size_t serialInputLimit = 65536;
+    explicit Machine(BoardRevision revision = BoardRevision::V10_2_1);
     ~Machine();
     Machine(Machine&&) noexcept;
     Machine& operator=(Machine&&) noexcept;
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
 
+    void configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot = {});
+    BoardRevision boardRevision() const;
+    std::optional<std::uint8_t> picoVgaSlot() const;
+    std::size_t ramSize() const;
     void loadRom(std::span<const std::uint8_t> bytes);
+    std::span<const std::uint8_t> romImage() const;
     void reset();
     std::uint32_t step();
     // Returns true on an execution breakpoint or a modeled memory watchpoint.
@@ -88,18 +95,38 @@ public:
     // Returns nullopt for unmapped addresses; never triggers device read side effects.
     std::optional<std::uint8_t> peek(std::uint16_t address) const;
     bool writeRam(std::uint16_t address, std::uint8_t value);
+    bool loadRam(std::uint16_t address, std::span<const std::uint8_t> bytes);
     // Cannot change PC while WAI or STP is active.
     bool setPc(std::uint16_t address);
     bool setRegister(Register8 reg, std::uint8_t value);
     void renderVideo(std::span<std::uint32_t> pixels) const;
     PicoMemory videoMemory() const;
     bool editVideoCell(std::size_t index, std::uint8_t character, std::uint8_t attribute);
+    void setViaPortInput(ViaId via, BoardPort port, std::uint8_t value);
+    void setViaControlLine(ViaId via, BoardControlLine line, bool level);
     void sendSerial(std::span<const std::uint8_t> bytes);
     std::size_t receiveSerial(std::span<std::uint8_t> bytes);
 
 private:
-    struct Deleter { void operator()(P65Machine*) const; };
+    struct WatchRange {
+        std::uint16_t first, last;
+        MemoryAccess access;
+    };
     std::unique_ptr<W65C02> cpu_;
-    std::unique_ptr<P65Machine, Deleter> machine_;
+    Board board_;
+    std::vector<WatchRange> watchpoints_;
+    std::vector<std::uint16_t> breakpoints_;
+    std::deque<TraceEntry> trace_;
+    std::optional<WatchHit> watchHit_;
+    bool watchpointsArmed_ = false;
+    bool breakHit_ = false;
+    bool traceEnabled_ = false;
+    bool nmi_ = false, irq_ = false;
+
+    std::uint8_t read(std::uint16_t address) override;
+    void write(std::uint16_t address, std::uint8_t value) override;
+    std::uint32_t stepUntil(bool checkBreakpoints, std::optional<std::uint16_t> stopAt,
+                            std::optional<std::uint8_t> stopSp);
+    void recordWatchpoint(std::uint16_t address, std::uint8_t value, MemoryAccess access);
 };
 }

@@ -276,83 +276,32 @@ VDP přesunout do IO prostoru ($C000–$CFFF) nebo použít !VERA_CS ($C000–$C
 
 ---
 
-## Emulátor — p65emu
+## Emulátor — Project65 Studio
 
-**Umístění:** `emulator/` — Rust, TUI pomocí ratatui + crossterm.
+Jediný emulátor je C++20 aplikace v `studio/`; zahrnuje Qt debugger,
+PicoVGA okno, nahrávání programů a samostatný sériový terminál. Automatizaci
+zajišťuje `p65studio-cli --interactive ROM.bin`, který přijímá příkazy a vrací
+JSON řádky na stdin/stdout.
 
-**Spuštění:**
-```
-cargo run --manifest-path emulator/Cargo.toml -- [ROM.bin] [-s SPEED_HZ] [-p TCP_PORT]
-```
-Výchozí rychlost: 1 MHz. Výchozí TCP port: 6551 (0 = zakázáno).
+V10.2.1 je výchozí profil. V11.1.1 odpovídá `GAL/gal.pld`: interní RAM
+`$0000–$7FFF`, otevřená MMU okna `$8000–$BFFF`, ACIA `$C000`, jediná VIA
+`$C010`, IRQ latch `$C020`, výběry expanzních karet CS3–CS15 od `$C030` a ROM
+od `$C100`. Slot PicoVGA se musí nastavit výslovně; Studio jej neodhaduje.
+TMS9918A a SAA1099 se neemulují a nepřiřazené chip-selecty zůstávají otevřenou
+sběrnicí. V11 přijímá 16KB ROM banku nebo kompatibilní 8KB ROM mapovanou na
+`$E000–$FFFF`.
 
-**Emulované komponenty** (`emulator/src/`):
-- `cpu.rs` — W65C02 (krok, reset, NMI/IRQ poll, snapshot)
-- `ram.rs` — IC6 ($0000–$7FFF); IC7 / MMU okna se liší podle profilu
-- `rom.rs` — EEPROM 8 KB ve v10 nebo vybraný 16 KB ROM bank ve v11
-- `acia.rs` — R6551 ($C800 v10, $C000 v11), TX/RX fronty sdílené s TUI a TCP
-- `via.rs` — dvě VIA v10 nebo jediná IRQ VIA v11; T1 timer
-- `irq_latch.rs` — IC27 ($C400 v10, $C020 v11)
-- `bus.rs` — dekódování adres, `tick()` generuje NMI/IRQ signály
-- `app.rs` — TUI (ratatui), file browser, command channel TUI→CPU vlákno
-- `main.rs` — hlavní vlákno TUI + CPU vlákno + TCP sériový server
-
-**Profily desky:**
+Pro CLI lze profil a sloty vybrat například takto:
 
 ```
-p65emu --board v10 ROM.bin                 # BigBoard 10-2-1 (výchozí)
-p65emu --board v11 ROM.bin --pico-slot 3   # BigBoard 11-1-1 + PicoVGA na CS3
+p65studio-cli --board v11 --pico-slot 3 --interactive ROM.bin
 ```
 
-Profil v11 odpovídá `GAL/gal.pld`: 32 KB interní RAM `$0000–$7FFF`,
-nepřipojená MMU okna `$8000–$BFFF`, ACIA `$C000`, jediná VIA `$C010`,
-IRQ latch `$C020`, 16bajtové výběry ISA karet CS3–CS15 od `$C030` a ROM
-od `$C100`. Nepřiřazené sloty a MMU okna vracejí při CPU čtení `$FF`.
-Přiřazení PicoVGA, TMS9918A a SAA1099 se zadává výslovně přes
-`--pico-slot`, `--tms-slot` a `--saa-slot`; emulátor nehádá jejich CS.
-ROM profil v11 přijímá 16KB obraz vybrané banky nebo kompatibilní 8KB ROM,
-kterou mapuje do horní poloviny `$E000–$FFFF`. Profil v10 zůstává výchozí.
-
-**TUI klávesy:**
-
-| Klávesa | Akce |
-|---------|------|
-| F2 | Jeden krok (step) |
-| F3 | Run / Pause |
-| F4 | Reset CPU |
-| F5–F9 | Rychlost: 1K / 10K / 100K / 1M / MAX Hz |
-| +/- | Rychlost ×2 / ÷2 |
-| Tab | Přepnout záložku paměti (ZP/RAM/HiRAM/I/O/ROM/Addr) |
-| Shift+Tab | Přepnout záložku pravého panelu (CPU/VIA1/VIA2/ACIA/IRQ) |
-| PgUp/PgDn | Scroll paměti |
-| Shift+Pg | Scroll terminálu |
-| Ctrl+O | File browser — načíst ROM/RAM soubor |
-| Ctrl+G | Zadání hex adresy pro memory dump |
-| Ctrl+M | Editace bajtu v paměti (adresa → hodnota) |
-| Ctrl+R | Editace registrů CPU (A/X/Y/SP/PC/P) |
-| F10 / Ctrl+Q | Quit |
-
-**Pravý panel — záložky:**
-- **CPU** — registry A/X/Y/SP/PC/P + příznaky
-- **VIA1** — $CC00: ORA/ORB/DDR, T1/T2 čítače, ACR/PCR/IFR/IER
-- **VIA2** — $CC80: totéž pro IC16
-- **ACIA** — $C800: STATUS/COMMAND/CONTROL/RX DATA, baud rate
-- **IRQ** — latch $C480: aktivní bity 0–7, prioritní enkodér
-
-**Výběr rodiny obvodů (`--family`):**
-
-```
-p65emu --family HCT   # default — skutečná deska
-p65emu --family LS    # starší LS logika
-p65emu --family AC    # rychlá AC logika
-```
-
-Rodiny: `LS` (25 ns), `ALS` (11 ns), `HCT` (16 ns), `HC` (12 ns), `AC`/`ACT` (7 ns).  
-Titulek emulatoru zobrazuje `[HCT OK]` / `[LS ~MRG]` / `[LS SLOW!]` dle aktuální rychlosti.
-
-Model: 4 stupně dekodéru (IC9+IC11) × tpd + 7 ns (AC brány). Dostupný čas = T/2 − 60 ns.
-
-**TCP sériový port:** emulátor naslouchá na `127.0.0.1:6551` — připojení PuTTY / nc / uploader.py.
+Emulace je instrukčně časovaná, ne na úrovni jednotlivých sběrnicových cyklů.
+VIA modeluje porty, handshake, řídicí vstupy/výstupy, časovače, přerušení a
+posuvný registr; vstupní piny lze řídit přes C++ API desky. Emulátor neobsahuje
+model PS/2 mikrokontroléru. Návod k sestavení, CLI a omezením je v
+`studio/README.md`.
 
 ---
 
@@ -360,13 +309,14 @@ Model: 4 stupně dekodéru (IC9+IC11) × tpd + 7 ns (AC brány). Dostupný čas 
 
 ### tools/uploader.py — P65 SBC Uploader
 
-Python/tkinter GUI pro nahrávání programů do SBC nebo emulátoru.
+Volitelná Python/tkinter utilita pro nahrávání přes COM port nebo kompatibilní
+TCP sériový bridge. Studio už obsahuje integrovaný uploader pro emulátor i HW.
 
 **Závislosti:** `pip install pyserial`
 
 **Režimy připojení:**
 - COM port — reálný hardware (19200 Bd, 8N1)
-- TCP — emulátor p65emu (výchozí `127.0.0.1:6551`)
+- TCP — kompatibilní sériový bridge (výchozí `127.0.0.1:6551`)
 
 **Protokol bootloaderu:**
 

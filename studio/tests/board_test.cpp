@@ -1,0 +1,208 @@
+#include "p65/board.hpp"
+#include <array>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+
+void mapsAndRom() {
+    p65::Board v10;
+    require(v10.revision() == p65::BoardRevision::V10_2_1 && v10.romImage().empty(), "defaults");
+    std::vector<std::uint8_t> small(0x2000, 0x42), bank(0x4000);
+    for (std::size_t i=0; i<bank.size(); ++i) bank[i] = static_cast<std::uint8_t>(i >> 8);
+    require(!v10.loadRom(bank) && v10.loadRom(small), "v10 ROM size");
+    require(v10.romImage().size() == small.size() && v10.read(0xfffc) == 0x42, "v10 ROM export");
+    v10.write(0xbfff, 0x12); v10.write(0xe000, 0x13);
+    require(v10.read(0xbfff) == 0x12 && v10.read(0xe000) == 0x42, "v10 map");
+    require(!v10.peek(0xc000) && !v10.peek(0xcd00) && !v10.peek(0xce00)
+        && v10.read(0xd000) == 0xff, "v10 unmapped expansion bus");
+
+    p65::Board v11(p65::BoardRevision::V11_1_1);
+    require(v11.loadRom(bank) && v11.read(0xc100) == 1 && v11.read(0xfffa) == 0x3f, "v11 ROM bank");
+    require(v11.romImage().size() == 0x4000 && v11.romImage()[0] == 0, "bank export");
+    require(v11.loadRom(small) && v11.read(0xc100) == 0xff && v11.read(0xe000) == 0x42, "v11 legacy ROM");
+    require(!v11.loadRom(std::span<const std::uint8_t>(bank.data(), 0x3000))
+        && v11.romImage().size() == 0x2000 && v11.romImage()[0] == 0x42, "invalid load preserves image");
+    std::array<std::uint8_t, 2> bytes{9, 8};
+    require(v11.loadRam(0x7ffe, bytes) && v11.read(0x7fff) == 8, "RAM load");
+    require(!v11.loadRam(0x7fff, bytes) && v11.read(0x7fff) == 8, "RAM load atomic");
+    v11.write(0x8000, 5);
+    require(!v11.peek(0x8000) && v11.read(0xbfff) == 0xff && !v11.peek(0xc030), "MMU and empty CS");
+}
+void peripherals() {
+    p65::Board b;
+    b.write(0xcc8e, 0xc0); b.write(0xcc84, 0); b.write(0xcc85, 0);
+    auto lines = b.tick(1);
+    require(lines.irq && !lines.nmi && b.read(0xc480) == 0x81, "VIA IRQ");
+    require(b.peek(0xcc84).has_value() && (b.peek(0xcc8d).value() & 0x40), "VIA peek");
+    b.read(0xcc84); require(!b.tick(0).irq, "VIA read clears");
+    b.write(0xcc0e, 0xc0); b.write(0xcc04, 0); b.write(0xcc05, 0);
+    require(b.tick(1).nmi, "v10 VIA NMI");
+    require(b.setIrqLine(7, true) && b.setIrqLine(4, true) && b.read(0xc480) == 0x84, "IRQ priority");
+    b.write(0xc400, 4); require(b.read(0xc480) == 0x87, "IRQ acknowledge");
+    require(!b.setIrqLine(8, true), "IRQ range");
+
+    b.write(0xc803, 15); b.write(0xc802, 2);
+    const std::array<std::uint8_t, 1> rx{0x5a}; b.sendSerial(rx);
+    b.tick(52); require(b.peek(0xc800) == 0x5a && (b.peek(0xc801).value() & 8), "ACIA receive");
+    require(b.peek(0xc800) == 0x5a && (b.peek(0xc801).value() & 8), "ACIA peek");
+    require(b.read(0xc800) == 0x5a && !(b.peek(0xc801).value() & 8), "ACIA consume");
+    b.write(0xc800, 0x77); std::array<std::uint8_t, 2> tx{};
+    require(b.receiveSerial(tx) == 1 && tx[0] == 0x77, "ACIA transmit");
+
+    p65::Board v11(p65::BoardRevision::V11_1_1);
+    v11.write(0xc01e, 0xc0); v11.write(0xc014, 0); v11.write(0xc015, 0);
+    lines = v11.tick(1);
+    require(lines.irq && !lines.nmi && v11.read(0xc020) == 0x81, "v11 VIA IRQ");
+}
+void viaBehavior() {
+    p65::BoardVia via;
+    via.setPortAInput(0xa5);
+    require(via.peek(1) == 0xa5, "VIA input pins read while DDR is input");
+    via.write(3, 0x0f);
+    via.write(1, 0x0c);
+    require(via.peek(1) == 0xac, "VIA mixed input and output pins");
+
+    via.write(12, 0x01);
+    via.write(11, 0x01);
+    via.setCa1(false);
+    via.setPortAInput(0x5a);
+    via.setCa1(true);
+    via.setPortAInput(0xa5);
+    via.write(3, 0);
+    require(via.peek(1) == 0x5a, "CA1 edge latches port A input");
+    via.read(15);
+    require(via.peek(13) & 0x02, "ORA no-handshake read preserves CA1 flag");
+    via.read(1);
+    require(!(via.peek(13) & 0x02), "ORA read clears CA1 flag");
+
+    via.write(12, 0x08);
+    via.write(1, 0x33);
+    require(!via.ca2Pin(), "CA2 handshake output asserts on ORA access");
+    via.setCa1(false);
+    require(via.ca2Pin(), "CA1 active edge releases CA2 handshake");
+    via.write(12, 0x0a);
+    via.write(1, 0x44);
+    require(!via.ca2Pin(), "CA2 pulse output asserts on ORA access");
+    via.tick(1);
+    require(via.ca2Pin(), "CA2 pulse output releases after one cycle");
+
+    p65::BoardVia timer;
+    timer.write(14, 0xc0);
+    timer.write(4, 1);
+    timer.write(5, 0);
+    timer.tick(1);
+    require(!(timer.peek(13) & 0x40), "T1 does not underflow early");
+    timer.tick(1);
+    require((timer.peek(13) & 0xc0) == 0xc0 && timer.tick(0), "T1 underflow raises enabled IRQ");
+    timer.read(4);
+    require(!(timer.peek(13) & 0xc0), "T1 low-counter read clears its IRQ");
+
+    timer.write(2, 0x80);
+    timer.write(11, 0xc0);
+    timer.write(4, 1);
+    timer.write(5, 0);
+    timer.tick(2);
+    require(timer.peek(0) & 0x80, "T1 free-run drives PB7 high on underflow");
+    timer.tick(2);
+    require(!(timer.peek(0) & 0x80), "T1 free-run toggles PB7 at the next underflow");
+
+    p65::BoardVia pulseTimer;
+    pulseTimer.write(14, 0xa0);
+    pulseTimer.write(8, 0);
+    pulseTimer.write(9, 0);
+    pulseTimer.tick(1);
+    require((pulseTimer.peek(13) & 0xa0) == 0xa0, "T2 timed underflow raises enabled IRQ");
+
+    p65::BoardVia pulseCounter;
+    pulseCounter.write(11, 0x20);
+    pulseCounter.write(8, 1);
+    pulseCounter.write(9, 0);
+    pulseCounter.setPortBInput(0xbf);
+    require(!(pulseCounter.peek(13) & 0x20) && pulseCounter.peek(8) == 0,
+            "T2 pulse-count mode decrements on PB6 falling edges");
+    pulseCounter.setPortBInput(0xff);
+    pulseCounter.setPortBInput(0xbf);
+    require(pulseCounter.peek(13) & 0x20, "T2 pulse-count underflow");
+
+    p65::BoardVia shifter;
+    shifter.write(11, 0x08);
+    shifter.setCb2(false);
+    shifter.write(10, 0);
+    shifter.tick(8);
+    require(shifter.peek(13) & 0x04, "VIA shifts serial input on phi2");
+    shifter.read(10);
+    require(!(shifter.peek(13) & 0x04), "shift-register read clears its IRQ flag");
+    shifter.write(11, 0x18);
+    shifter.write(10, 0xa5);
+    require(shifter.cb2Pin(), "VIA shift output starts at the most significant bit");
+    shifter.tick(1);
+    require(!shifter.cb2Pin(), "VIA shift output advances on phi2");
+    shifter.tick(7);
+    require(shifter.peek(13) & 0x04, "eight serial bits complete a shift");
+
+    p65::BoardVia timerShifter;
+    timerShifter.write(8, 0);
+    timerShifter.write(9, 0);
+    timerShifter.write(11, 0x04);
+    timerShifter.setCb2(true);
+    timerShifter.write(10, 0);
+    timerShifter.tick(2);
+    require(timerShifter.peek(10) == 1, "T2-clocked shift input");
+
+    p65::BoardVia externalShifter;
+    externalShifter.write(11, 0x0c);
+    externalShifter.setCb2(true);
+    externalShifter.write(10, 0);
+    externalShifter.setCb1(false);
+    require(externalShifter.peek(10) == 1, "externally clocked shift input");
+    externalShifter.write(11, 0x1c);
+    externalShifter.write(10, 0x80);
+    require(externalShifter.cb2Pin(), "external shift output starts on MSB");
+    externalShifter.setCb1(true);
+    externalShifter.setCb1(false);
+    require(!externalShifter.cb2Pin(), "externally clocked shift output");
+
+    p65::BoardVia independent;
+    independent.write(12, 0x02);
+    independent.setCa2(false);
+    independent.read(1);
+    require(independent.peek(13) & 0x01, "independent CA2 interrupt survives ORA access");
+    independent.write(13, 0x01);
+    require(!(independent.peek(13) & 0x01), "IFR write-one-to-clear");
+}
+void videoAndPicoVga() {
+    p65::Board b(p65::BoardRevision::V11_1_1);
+    require(b.assignPicoVgaSlot(3) && b.picoVgaSlot() == 3, "PicoVGA slot assignment");
+    require(!b.assignPicoVgaSlot(2) && !b.assignPicoVgaSlot(16)
+        && b.picoVgaSlot() == 3, "reject invalid PicoVGA slots");
+    require(!b.peek(0xc040) && !b.peek(0xc041), "unemulated cards remain open bus");
+    b.enableVideoLog(true); b.tick(7);
+    b.write(0xc038, 'A'); require(b.picoVga().characters[0] == 'A', "Pico mirror");
+    b.write(0xc031, 0); b.write(0xc032, 0);
+    require(b.peek(0xc033) == 'A' && b.peek(0xc031) == 0, "Pico side effect free peek");
+    require(b.read(0xc033) == 'A' && b.peek(0xc031) == 1, "Pico read advances");
+    b.write(0xc030, 0x1b); b.write(0xc030, 0xfe);
+    require(b.spriteLog().size() == 1 && b.spriteLog().back().status == 2
+        && b.spriteLog().back().cycles == 7 && b.videoLog().back().address == 0xc030, "video logging");
+    for (auto v : {0x1b, 1, 0, 12, 0, 15, 2}) b.write(0xc030, static_cast<std::uint8_t>(v));
+    for (int i=0; i<32; ++i) b.write(0xc030, 0xff);
+    b.write(0xc030, 1);
+    require(b.picoVga().sprites[0].enabled && b.picoVga().sprites[0].x == 12
+        && b.spriteLog().back().status == 1 && b.spriteLog().back().bitmapLength == 32, "sprite packet");
+    b.resetVideo();
+    require(b.picoVga().characters[0] == ' ', "PicoVGA reset");
+}
+void cpuIntegration() {
+    p65::Board board;
+    std::vector<std::uint8_t> rom(0x2000, 0xea);
+    rom[0] = 0xa9; rom[1] = 'Z'; // LDA #'Z'
+    rom[2] = 0x8d; rom[3] = 0; rom[4] = 0xcf; // STA $CF00
+    rom[0x1ffc] = 0; rom[0x1ffd] = 0xe0;
+    require(board.loadRom(rom), "CPU ROM");
+    p65::W65C02 cpu; cpu.reset(board); cpu.step(board); cpu.step(board);
+    require(board.picoVga().characters[0] == 'Z', "CPU bus integration");
+}
+}
+int main() { mapsAndRom(); peripherals(); viaBehavior(); videoAndPicoVga(); cpuIntegration(); }

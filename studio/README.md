@@ -1,10 +1,21 @@
-# Project65 Emulator & Debug Studio — initial implementation
+# Project65 Studio
 
 ## CLI for automation
 
-`p65studio-cli --interactive ROM.bin` starts a **separate**, initially reset
-emulated machine. It does not control an already running Studio window or
-physical hardware. The process owns the machine until `quit` or stdin EOF.
+`p65studio-cli --interactive ROM.bin` starts a separate emulated machine. It
+does not control an already running Studio window or physical hardware. The
+process owns the machine until `quit` or stdin EOF. Select hardware profiles
+and expansion slots before the ROM path, for example:
+
+```powershell
+.\p65studio-cli.exe --board v11 --pico-slot 3 --interactive ROM.bin
+```
+
+`--board` accepts `v10` (default) or `v11`; the v11 option `--pico-slot`
+assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
+The `status` response includes the selected board and its internal RAM size.
+RAM writes and loaders are bounded by that profile (`$0000–$BFFF` on v10,
+`$0000–$7FFF` on v11).
 Send one command per line to stdin and read one JSON object per line from
 stdout. Each response is flushed immediately. Successful responses have
 `"ok":true`; errors have `"ok":false` and `"error"` and do not end the
@@ -24,7 +35,7 @@ without quotes. Byte strings are contiguous hexadecimal pairs.
 | `break ADDRESS on\|off` | Add or remove an execution breakpoint |
 | `set pc\|a\|x\|y\|sp\|p VALUE` | Set a CPU register; PC cannot change while WAI or STP is active |
 | `read ADDRESS COUNT` | Non-invasive inspection; up to 4096 bytes as numbers or `null` for unmapped addresses |
-| `write ADDRESS HEX` | Write bytes directly to RAM (`$0000–$BFFF`) |
+| `write ADDRESS HEX` | Write bytes to internal RAM (range depends on board profile) |
 | `load-bin ADDRESS PATH` | Load a binary directly into RAM |
 | `load-hex PATH` | Validate and load Intel HEX directly into RAM; report its entry point without changing PC |
 | `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
@@ -56,12 +67,15 @@ keep the process open, send the next command after parsing each JSON line,
 and use the returned data to decide what to do next. The existing
 `p65studio-cli ROM.bin INSTRUCTIONS` one-shot interface is unchanged.
 
-The desktop shell is a work in progress, not the complete Debug Studio. It
-provides an 8 KiB ROM loader, RAM binary loader, instruction-level
+The Qt desktop is the sole emulator and Debug Studio. Its board toolbar selects
+BigBoard 10-2-1 or 11-1-1; the latter exposes a CS3–CS15 selector for PicoVGA.
+TMS9918A and SAA1099 cards are not emulated and their chip-selects are open bus.
+It accepts an 8 KiB ROM for v10, and an 8 or
+16 KiB ROM for v11. It provides a RAM binary loader, instruction-level
 Run/Pause/Step/Reset, live W65C02 registers, a memory view, and a separate
-PicoVGA window. RAM bytes can be edited and the 48 KiB RAM saved as a binary.
-**File → Save RAM range** exports an inclusive range within `$0000–$BFFF`.
-**File → Save ROM** exports the currently loaded 8 KiB ROM image; EEPROM
+PicoVGA window. RAM bytes can be edited and the selected board's internal RAM
+saved as a binary. **File → Save RAM range** exports an inclusive internal-RAM range.
+**File → Save ROM** exports the currently loaded ROM image; EEPROM
 programming and persistence are not modeled.
 The CPU panel counts fetched instructions separately from cycles; WAI idle
 and stopped CPU steps do not add instructions. Both counters are cumulative
@@ -142,7 +156,8 @@ model when **Internal emulator** is selected. Select **Serial hardware**,
 refresh and choose a COM/serial port, then connect at 19200 baud, 8N1; **TCP**
 connects to a separate emulator or serial bridge. The terminal and uploader
 share the selected connection; debugger and PicoVGA panels always show the
-internal emulator, not the physical device. The host input queue is
+internal emulator, not the physical device. TCP connects to an external serial
+server or bridge, not another Project65 emulator. The host input queue is
 limited to 65536 bytes; writes that do not fit are rejected with an error.
 **Upload program** supports the uploader's 8192-byte bootloader BIN (`w`,
 then use **Start $6000**), AppartusOS Intel HEX (`LOAD`), and numbered BASIC
@@ -171,17 +186,15 @@ setting controls pacing and does not reconfigure the individual models' clock
 assumptions. Long delays
 have bounded catch-up. The C++ CPU passes external functional suites, but
 instruction timing and device models have not been fully verified; it is not
-bus-cycle accurate. Other requested
-processors, hardware profiles, full memory inspector,
-full interactive/source debugging, conditional breakpoints and diagnostics are not implemented.
-The existing Rust TUI remains available independently.
+bus-cycle accurate. V11 models the GAL memory map and PicoVGA chip-select.
+The VIA models ports, handshake/control lines, timers, interrupts and shift
+register; host-side board APIs can drive its input pins. The Studio does not
+emulate the PS/2 keyboard microcontroller or the TMS9918A/SAA1099 cards.
 
 ## Requirements
 
-- CMake 3.22+, a C++20 compiler, Rust stable and Cargo.
+- CMake 3.22+ and a C++20 compiler.
 - Qt 6.4+ Widgets, SerialPort and Network for the desktop; no Qt is needed for headless builds.
-- On Linux the existing emulator's Cargo dependencies also require ALSA and
-  window-system development libraries.
 
 The Windows build, GUI ROM-load handler, stepping, serial output and video were
 tested locally. The native file-selection dialog and Linux build still need
@@ -197,16 +210,8 @@ compare the real `$3100` HEX image against its binary byte-for-byte.
 With `P65_TEST_APPARTUS_ROM` and `P65_TEST_PICO_BIN` set, the CTest machine
 test also boots the ROM with the C++ CPU and executes the stress binary in
 both PicoVGA protocol modes, checking video memory and serial completion.
-With `P65_TEST_APPARTUS_ROM` and `P65_TEST_PICO_BIN` set, the optional Rust
-test `picovga_stress_program_runs_against_real_firmware` boots AppartusOS,
-runs that stress binary and checks its completion message and PicoVGA summary:
-
-```powershell
-cargo test --manifest-path emulator\Cargo.toml --release --offline --lib picovga_stress_program_runs_against_real_firmware -- --ignored
-```
-
-On Windows, install CMake, Visual Studio C++ build tools, Rust with the MSVC
-toolchain, and Qt 6 with Widgets, Network and SerialPort. From the repository root:
+On Windows, install CMake, Visual Studio C++ build tools, and Qt 6 with
+Widgets, Network and SerialPort. From the repository root:
 
 ```powershell
 .\studio\build.bat C:\Qt\6.8.3\msvc2022_64
@@ -236,12 +241,13 @@ incremental dependency tracking is affected.
 
 For Ninja the executable is directly in `build-studio`. Qt runtime DLLs must be
 on `PATH`; for example, prepend `C:\Qt\6.8.3\msvc2022_64\bin`. The debugger
-accepts exactly 8192-byte ROMs. Choose **Open ROM**, then **Run** or **Step**. **Load RAM** loads a binary
-entirely within `$0000–$BFFF`, optionally setting PC to its load address.
+accepts 8 KiB ROMs for v10 and 8 or 16 KiB ROMs for v11. Choose **Open ROM**,
+then **Run** or **Step**. **Load RAM** loads a binary entirely within the
+selected board's internal RAM, optionally setting PC to its load address.
 The Memory panel accepts a hexadecimal address and inspects device registers
 without read side effects; unmapped locations display `--` in hex and `?` in
 the ASCII preview. Non-printable bytes appear as `.`. **Edit RAM byte** pauses execution, and
-**Save RAM** writes `$0000–$BFFF` as a 49152-byte binary.
+**Save RAM** writes the complete internal RAM for the selected board.
 Close the PicoVGA window without stopping the machine and reopen it using
 **PicoVGA**. Use **View** to toggle fullscreen or save the current native
 320×240 framebuffer as PNG; F11 and Escape work in the video window. **View →
@@ -264,7 +270,7 @@ or changing the PicoVGA cursor, address or control registers.
 
 **File → Load Intel HEX** loads addressed data records into RAM without a
 restart. Checksums, record lengths, EOF, overlapping records and the
-`$0000–$BFFF` RAM boundary are validated before any data is written.
+selected board's internal-RAM boundary are validated before any data is written.
 Extended segment and linear addresses and start-address records are accepted
 only when they resolve to the 16-bit CPU address space; data must fit RAM.
 An optional PC change uses the start record, or the first data record when no
@@ -289,14 +295,12 @@ an exact maximum number of instruction steps and prints actual register state:
 
 Memory peeks use non-invasive inspection rather than triggering device side
 effects. PicoVGA starts blank and follows the behavior and limitations
-documented in the root README. Studio executes the standalone C++ W65C02
-through a C ABI bridge to the existing Rust bus and devices. The Rust TUI
-continues to use its original CPU. `EmulatorCore` is independent of Qt but
-is not yet an all-C++ implementation. The C++ CPU models instruction-level
-accesses, not dummy bus cycles; reserved NOP behavior and instruction timing
-still need independent hardware-level verification.
+documented in the root README. `EmulatorCore` contains the C++ W65C02 and
+board/peripheral models and is independent of Qt. The CPU models instruction-
+level accesses, not dummy bus cycles; reserved NOP behavior and instruction
+timing still need independent hardware-level verification.
 
-To build and test just the C++ CPU without Rust or Qt:
+To build and test just the C++ CPU without Qt:
 
 ```powershell
 cmake -S studio -B build-cpu -DP65_CPU_ONLY=ON
@@ -320,9 +324,8 @@ FA12BFC761E6F9057E4CC01A665A7B800FF01AE91F598AF1E39A1201D01953FD
 $env:P65_KLAUS_6502_BIN = 'C:\tests\6502_functional_test.bin'
 $env:P65_KLAUS_65C02_BIN = 'C:\tests\65C02_extended_opcodes_test.bin'
 ctest --test-dir build-cpu -C Release -R '^cpp-cpu$' --output-on-failure
-cargo test --manifest-path emulator\Cargo.toml --test cpu_functional -- --ignored --nocapture
 ```
 
-These execute the C++ and Rust CPUs separately with a flat 64 KiB test bus,
-not the Project65 device map. The provided extended test skips WAI and STP; interrupt
-timing and cycle-accurate bus behavior are not established by these tests.
+The external functional tests use a flat 64 KiB test bus, not the Project65
+device map. The provided extended test skips WAI and STP; interrupt timing and
+cycle-accurate bus behavior are not established by these tests.

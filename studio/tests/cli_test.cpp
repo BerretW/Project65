@@ -122,6 +122,28 @@ int main() {
         require(next().find("\"command\":\"status\"") != std::string::npos, "continue after oversized command");
         require(next().find("\"command\":\"quit\"") != std::string::npos, "quit response");
         require(!std::getline(responses, line), "quit should end session");
+
+        p65::Machine v11(p65::BoardRevision::V11_1_1);
+        std::array<std::uint8_t, 0x4000> v11Rom{};
+        v11Rom[0x3ffc] = 0x00;
+        v11Rom[0x3ffd] = 0xc1;
+        v11.loadRom(v11Rom);
+        v11.reset();
+        std::istringstream v11Input("status\nwrite 7FFF 5A\nread 7FFF 1\nwrite 7FFF AABB\nread 7FFF 1\nquit\n");
+        std::ostringstream v11Output;
+        require(runCliSession(v11, v11Input, v11Output) == 0, "v11 CLI session failed");
+        std::istringstream v11Responses(v11Output.str());
+        std::getline(v11Responses, line);
+        require(line.find("\"board\":\"11-1-1\"") != std::string::npos
+                && line.find("\"ram_bytes\":32768") != std::string::npos, "CLI board status");
+        std::getline(v11Responses, line);
+        require(line.find("\"bytes_written\":1") != std::string::npos, "v11 RAM write");
+        std::getline(v11Responses, line);
+        require(line.find("\"bytes\":[90]") != std::string::npos, "v11 RAM read");
+        std::getline(v11Responses, line);
+        require(line.find("\"ok\":false") != std::string::npos, "v11 boundary write rejected");
+        std::getline(v11Responses, line);
+        require(line.find("\"bytes\":[90]") != std::string::npos, "v11 boundary write atomic");
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -17,35 +17,10 @@ endif()
 if(P65_CPU_ONLY)
     return()
 endif()
-find_program(CARGO_EXECUTABLE cargo REQUIRED)
 
-set(RUST_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/../emulator/Cargo.toml")
-set(RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargo")
-if(WIN32)
-    set(RUST_LIBRARY "${RUST_TARGET_DIR}/debug/p65core.lib")
-else()
-    set(RUST_LIBRARY "${RUST_TARGET_DIR}/debug/libp65core.a")
-endif()
-
-# Cargo tracks its own source dependencies; invoke it on every build.
-add_custom_target(p65_rust_build
-    COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${RUST_TARGET_DIR}"
-            "${CARGO_EXECUTABLE}" build --manifest-path "${RUST_MANIFEST}" --lib
-    BYPRODUCTS "${RUST_LIBRARY}"
-    VERBATIM)
-add_library(p65_rust STATIC IMPORTED GLOBAL)
-set_target_properties(p65_rust PROPERTIES IMPORTED_LOCATION "${RUST_LIBRARY}")
-add_dependencies(p65_rust p65_rust_build)
-
-add_library(EmulatorCore STATIC src/machine.cpp src/disassembler.cpp src/intel_hex.cpp src/prg.cpp src/srecord.cpp)
+add_library(EmulatorCore STATIC src/board.cpp src/machine.cpp src/disassembler.cpp src/intel_hex.cpp src/prg.cpp src/srecord.cpp)
 target_include_directories(EmulatorCore PUBLIC include PRIVATE src)
-target_link_libraries(EmulatorCore PUBLIC p65cpu p65_rust)
-if(WIN32)
-    target_link_libraries(EmulatorCore PUBLIC ws2_32 userenv bcrypt ntdll advapi32)
-else()
-    find_package(Threads REQUIRED)
-    target_link_libraries(EmulatorCore PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
-endif()
+target_link_libraries(EmulatorCore PUBLIC p65cpu)
 
 add_executable(p65studio-cli src/cli.cpp src/cli_session.cpp)
 target_link_libraries(p65studio-cli PRIVATE EmulatorCore)
@@ -58,6 +33,9 @@ if(P65_BUILD_GUI)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(p65board-tests tests/board_test.cpp)
+    target_link_libraries(p65board-tests PRIVATE EmulatorCore)
+    add_test(NAME board COMMAND p65board-tests)
     add_executable(p65core-tests tests/machine_test.cpp)
     target_link_libraries(p65core-tests PRIVATE EmulatorCore)
     add_test(NAME machine COMMAND p65core-tests)
@@ -81,9 +59,9 @@ if(BUILD_TESTING)
         set_tests_properties(uploader PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(WIN32)
             set_tests_properties(desktop PROPERTIES ENVIRONMENT_MODIFICATION
-                "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+                "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_QPA_PLATFORM_PLUGIN_PATH=set:$<TARGET_FILE_DIR:Qt6::Core>/../plugins/platforms")
             set_tests_properties(uploader PROPERTIES ENVIRONMENT_MODIFICATION
-                "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+                "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_QPA_PLATFORM_PLUGIN_PATH=set:$<TARGET_FILE_DIR:Qt6::Core>/../plugins/platforms")
         endif()
     endif()
 endif()

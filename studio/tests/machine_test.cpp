@@ -43,6 +43,80 @@ void cpuBusInterruptTest() {
             "NMI pushes return address through device bus");
 }
 
+void viaPinInterruptTest() {
+    p65::Machine machine;
+    std::array<std::uint8_t, 8192> rom{};
+    const std::array<std::uint8_t, 7> program{
+        0xa9, 0x82, 0x8d, 0x0e, 0xcc, 0xcb, 0xdb
+    };
+    std::copy(program.begin(), program.end(), rom.begin());
+    rom[0x1ffa] = 0x00; rom[0x1ffb] = 0xe1;
+    rom[0x1ffc] = 0x00; rom[0x1ffd] = 0xe0;
+    machine.setViaPortInput(p65::ViaId::Via1, p65::BoardPort::A, 0x5a);
+    require(machine.peek(0xcc01) == 0x5a, "host drives VIA port input pins");
+    machine.loadRom(rom);
+    machine.reset();
+    machine.step();
+    machine.step();
+    machine.step();
+    require(machine.registers().waiting, "CPU waits before external VIA edge");
+    machine.setBreakpoint(0xe100, true);
+    machine.setViaControlLine(p65::ViaId::Via1, p65::BoardControlLine::CA1, false);
+    require(machine.runStep() && machine.registers().pc == 0xe100
+            && !machine.registers().waiting, "external CA1 pin drives VIA1 NMI");
+}
+
+void boardProfileMachineTest() {
+    p65::Machine machine(p65::BoardRevision::V11_1_1);
+    require(machine.boardRevision() == p65::BoardRevision::V11_1_1 && machine.ramSize() == 0x8000,
+            "v11 machine configuration");
+    require(machine.writeRam(0x7fff, 0x5a) && !machine.writeRam(0x8000, 0x12)
+            && machine.peek(0x8000) == std::nullopt, "v11 internal RAM and MMU window");
+    const std::array<std::uint8_t, 2> overflow{0xaa, 0xbb};
+    require(!machine.loadRam(0x7fff, overflow) && machine.peek(0x7fff) == 0x5a,
+            "v11 bounded RAM load is atomic");
+
+    std::array<std::uint8_t, 0x4000> bank{};
+    bank.fill(0xea);
+    const std::array<std::uint8_t, 6> program{0xa9, 'P', 0x8d, 0x30, 0xc0, 0xdb};
+    std::copy(program.begin(), program.end(), bank.begin() + 0x100);
+    bank[0x3ffc] = 0x00;
+    bank[0x3ffd] = 0xc1;
+    bool partialRomRejected = false;
+    try { machine.loadRom(std::span<const std::uint8_t>(bank.data(), 0x3000)); }
+    catch (const std::invalid_argument&) { partialRomRejected = true; }
+    require(partialRomRejected, "reject partial v11 ROM");
+    machine.configureBoard(p65::BoardRevision::V11_1_1, 3);
+    require(machine.picoVgaSlot() == 3, "v11 PicoVGA slot configuration");
+    bool invalidSlotRejected = false;
+    try { machine.configureBoard(p65::BoardRevision::V11_1_1, 2); }
+    catch (const std::invalid_argument&) { invalidSlotRejected = true; }
+    require(invalidSlotRejected && machine.picoVgaSlot() == 3,
+            "invalid board setup leaves configuration intact");
+
+    machine.loadRom(bank);
+    machine.reset();
+    require(machine.registers().pc == 0xc100 && machine.peek(0xc100) == 0xa9
+            && machine.peek(0xd000) == 0xea, "v11 ROM bank address mapping");
+    machine.step();
+    machine.step();
+    require(machine.videoMemory().characters[0] == 'P', "v11 CPU access reaches assigned PicoVGA");
+    require(!machine.writeRam(0xc000, 0), "v11 RAM API rejects I/O");
+
+    bool incompatibleRejected = false;
+    try { machine.configureBoard(p65::BoardRevision::V10_2_1); }
+    catch (const std::invalid_argument&) { incompatibleRejected = true; }
+    require(incompatibleRejected && machine.boardRevision() == p65::BoardRevision::V11_1_1
+            && machine.peek(0xc100) == 0xa9, "incompatible profile change preserves machine");
+
+    std::array<std::uint8_t, 0x2000> legacy{};
+    legacy[0x1ffc] = 0x00;
+    legacy[0x1ffd] = 0xe0;
+    machine.loadRom(legacy);
+    require(machine.romImage().size() == legacy.size() && machine.peek(0xc100) == 0xff
+            && machine.peek(0xe000) == 0, "v11 legacy 8 KiB ROM placement");
+}
+
 void realFirmwareTest() {
     const auto* romPath = std::getenv("P65_TEST_APPARTUS_ROM");
     const auto* programPath = std::getenv("P65_TEST_PICO_BIN");
@@ -104,6 +178,8 @@ void realFirmwareTest() {
 int main() {
     try {
         cpuBusInterruptTest();
+        viaPinInterruptTest();
+        boardProfileMachineTest();
         realFirmwareTest();
         p65::CyclePacer pacer;
         pacer.advance(1'000'000);
@@ -164,7 +240,8 @@ int main() {
             d = p65::disassemble(decoder, 0xce00);
             require(d.length == 1 && d.mnemonic == "???" && !d.bytes[0], "unmapped opcode");
             d = p65::disassemble(decoder, 0xcdff);
-            require(d.mnemonic == "BBS7" && d.operand == "$??,$????" && !d.target, "unmapped operands");
+            require(d.length == 1 && d.mnemonic == "???" && !d.bytes[0],
+                    "unmapped expansion reads as open bus");
         }
         {
             p65::Machine video;
@@ -349,6 +426,10 @@ int main() {
         std::array<std::uint32_t, 320 * 240> pixels{};
         machine.renderVideo(pixels);
         require(pixels[0] == 0, "PicoVGA default border");
+        require(machine.editVideoCell(0, 0xd3, 0x41), "set graphics glyph for rendering");
+        machine.renderVideo(pixels);
+        require(pixels[21 * 320 + 1] == 0xff0000 && pixels[21 * 320] == 0x0000ff,
+                "PicoVGA graphics glyph and color rendering");
         bool badFrame = false;
         try { machine.renderVideo(std::span<std::uint32_t>(pixels.data(), 3)); }
         catch (const std::invalid_argument&) { badFrame = true; }

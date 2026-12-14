@@ -6,18 +6,11 @@ if not "%~2"=="" (
     exit /b 1
 )
 
-set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 where cmake >nul 2>&1
 if errorlevel 1 (
     echo ERROR: CMake was not found on PATH.
     exit /b 1
 )
-where cargo >nul 2>&1
-if errorlevel 1 (
-    echo ERROR: Cargo was not found. Install Rust with the MSVC toolchain.
-    exit /b 1
-)
-
 set "OUTPUT=%~dp0output"
 set "BUILD=%OUTPUT%\build"
 if not "%~1"=="" (
@@ -30,7 +23,7 @@ if not "%~1"=="" (
     cmake -S "%~dp0." -B "%BUILD%" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=%OUTPUT%" "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=%OUTPUT%"
 )
 if errorlevel 1 (
-    echo ERROR: CMake configuration failed. Check Visual Studio, Rust and Qt 6.
+    echo ERROR: CMake configuration failed. Check Visual Studio and Qt 6.
     exit /b 1
 )
 
