@@ -75,6 +75,28 @@ impl Via {
         }
     }
 
+    /// Inspect a register without clearing its interrupt flags.
+    pub fn peek(&self, addr: u16) -> u8 {
+        match addr & 0x0f {
+            0x0 => self.orb,
+            0x1 | 0xf => self.ora,
+            0x2 => self.ddrb,
+            0x3 => self.ddra,
+            0x4 => self.t1_counter as u8,
+            0x5 => (self.t1_counter >> 8) as u8,
+            0x6 => self.t1_latch as u8,
+            0x7 => (self.t1_latch >> 8) as u8,
+            0x8 => self.t2_counter as u8,
+            0x9 => (self.t2_counter >> 8) as u8,
+            0xa => self.sr,
+            0xb => self.acr,
+            0xc => self.pcr,
+            0xd => self.ifr,
+            0xe => self.ier | 0x80,
+            _ => unreachable!(),
+        }
+    }
+
     pub fn read(&mut self, addr: u16) -> u8 {
         match addr & 0x0F {
             0x0 => {

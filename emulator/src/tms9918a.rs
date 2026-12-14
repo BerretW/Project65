@@ -91,6 +91,11 @@ impl Default for Tms9918a {
 impl Tms9918a {
     // ── Bus interface ─────────────────────────────────────────────────────────
 
+    /// Inspect the prefetch buffer or status without clearing flags.
+    pub fn peek(&self, addr: u16) -> u8 {
+        if addr & 1 == 0 { self.read_buf } else { self.status }
+    }
+
     /// Read — A0=0 → data port, A0=1 → status port.
     pub fn read(&mut self, addr: u16) -> u8 {
         if addr & 1 == 0 {

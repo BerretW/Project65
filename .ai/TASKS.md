@@ -1,0 +1,81 @@
+# Milníky
+
+- [ ] M0: úplná inventura revizí, architektura, CMake, CI, testy.
+  - [x] CMake, základní CTest a CI konfigurace.
+  - [ ] Ověřit CI na GitHubu, ověřit úplné hardwarové podklady.
+- [ ] M1: nezávislé C++ jádro W65C02, úplné standardní CPU testy a CLI.
+  - [x] Prozatímní C++ rozhraní nad existujícím Rust jádrem, ROM a krokování.
+  - [x] Externí 6502 a 65C02 funkční testy nad plochou pamětí.
+  - [x] Samostatné C++ W65C02 pro Studio/CLI, napojené na prozatímní Rust sběrnici.
+  - [ ] Převést sběrnici a periferie na C++ a odstranit Rust závislost Studia.
+  - [ ] Prokázat instrukce, adresování, IRQ/NMI a časování standardní sadou.
+- [ ] M2: plnohodnotný Qt debugger, disassembler, editor paměti, BIN a dumpy.
+  - [x] Základní panely, ROM, Run/Pause/Step/Reset, oddělené video.
+  - [x] BIN do RAM, základní paměťový výpis/editace a binární dump RAM.
+  - [x] Binární export vybraného inkluzivního rozsahu RAM.
+  - [x] Binární export aktuálně načtené ROM.
+  - [x] Intel HEX do RAM s kontrolou checksumů, překryvů a volitelným PC.
+  - [x] PRG do RAM s 16bitovou little-endian adresou a volitelným PC.
+  - [x] Motorola S-record do RAM s validací a volitelným PC.
+  - [x] ASCII náhled paměti s rozlišením nemapovaných adres.
+  - [x] Základní řízení rychlosti dle instrukčních cyklů, limitovaný catch-up.
+  - [x] Základní W65C02 disassembly s neinvazivním čtením, sledováním PC a
+    ruční navigací a navigací na známé cíle větvení, JMP a JSR.
+  - [x] Jednorázové spuštění na zadanou adresu nebo na řádek disassembleru.
+  - [x] Step over pro JSR s kontrolou návratové adresy i SP; jinak jeden krok.
+  - [x] Export aktuálně zobrazených řádků disassembleru.
+  - [x] Základní inspektor stránky zásobníku a registru SP bez odhadů.
+  - [x] Neinvazivní přehled registrů VIA, ACIA, PicoVGA a IRQ latch.
+  - [x] Editace registrů W65C02 včetně ochrany PC při WAI/STP.
+  - [x] Samostatné nastavení jednotlivých příznaků CPU.
+  - [x] Registry v HEX/DEC/BIN a předchozí odlišná zobrazená hodnota.
+  - [ ] Zbylé požadavky a nezávislé UI integrační testy.
+- [ ] M3: ověřené profily, periférie, MMU, sériový terminál a firmware.
+  - [ ] JSON profily, editor a kontrola překrývajících se rozsahů.
+  - [ ] Ověřit VIA, ACIA a IRQ/NMI proti skutečným obvodům a firmware.
+  - [ ] Zdokumentovat a implementovat MMU teprve podle ověřené specifikace.
+  - [x] Základní ACIA terminál s řádkovým a okamžitým vstupem, test RX/TX přes model.
+  - [x] Integračně spustit AppartusOS a příkaz VER přes desktopový terminál.
+- [ ] M4: ověření PicoVGA a klávesnice; VRAM inspector, command monitor.
+  - [x] Skutečné AppartusOS ROM API zapisuje do emulované PicoVGA v GUI testu.
+  - [ ] Ověřit zápisy, čtení, barvy, text, grafické znaky a sprity.
+  - [ ] Propojit vstup klávesnice se skutečným modelem hardware.
+  - [x] Neinvazivní výpis a přímá editace buněk znakové a barevné paměti PicoVGA.
+  - [x] Import a export celé znakové i barevné paměti PicoVGA.
+  - [x] Omezený monitor skutečných zápisů CPU do registrů PicoVGA.
+  - [x] Dekódování sprite příkazů, parametrů a stavů; statistiky v rámci bufferu.
+  - [x] Volba textové či novější sprite verze protokolu PicoVGA.
+  - [ ] Další diagnostika a ověření proti fyzickému PicoVGA.
+  - [x] Samostatné video: znovuotevření, fullscreen, PNG snímek a automatické
+    proporcionální měřítko.
+  - [x] Volitelné celočíselné škálování video okna ve fyzických pixelech a
+    volitelné vyhlazování obrazu.
+  - [x] Volitelné udržování video okna nad ostatními (dle správce oken).
+  - [ ] Další požadované možnosti zobrazení a nezávislé ověření proti zařízení.
+- [ ] M5: breakpointy, watches, symboly, source debugging, snapshoty a dumpy.
+  - [x] Základní vykonávací breakpointy, včetně vstupu do IRQ handleru.
+  - [x] Breakpointy na modelované čtení a zápis adres i rozsahů, včetně I/O.
+  - [x] Základní neinvazivní sledování jednotlivých paměťových adres.
+  - [ ] Podmínky a watch výrazy.
+  - [ ] Pokročilý disassembler, symboly, mapy, zdrojový kód a historie zásobníku.
+  - [ ] Verzionované snapshoty, import/export a porovnání paměti.
+- [ ] M6: W65C816, 24bitové adresování a ověřený GX profil.
+  - [ ] Native/emulation režimy, banky, registry a instrukční testy.
+- [ ] M7: model sběrnicových cyklů, analyzátor, závady a rozšiřující karty.
+  - [ ] Skutečné signály, bus monitor, triggery, CSV/VCD.
+  - [ ] Deterministické injektování poruch a virtuální sloty.
+  - [ ] Virtuální přední panel s reálnými stavy modelu.
+- [ ] M8: trace, time travel, profiler a deterministický replay.
+  - [x] Volitelný omezený instrukční trace skutečně vykonaných instrukcí a CSV export.
+  - [ ] Import trace, checkpointy a záznam vstupů.
+  - [ ] Reverse step/continue, hledání zápisů, profiler a heatmapy.
+- [ ] M9: automatizace, JSON scénáře a JUnit reporty.
+  - [ ] Headless runner s kontrolou CPU, paměti, sériového výstupu a obrazu.
+  - [ ] Debug konzole, skripty a reprodukovatelné vstupy/poruchy.
+- [ ] M10: optimalizace, plná dokumentace, distribuce a regresní testy.
+  - [x] Uložení a obnovení rozložení panelů a umístění oken.
+  - [ ] Projektový soubor, témata a lokalizace CS/EN.
+  - [ ] Windows instalátor a portable build, Linux balíček a ukázkové projekty.
+  - [ ] Kompletní regresní sada, výkonnostní testy a dokumentace.
+
+Detailní požadavky jednotlivých oblastí jsou v MISSION.md, části 3–34.

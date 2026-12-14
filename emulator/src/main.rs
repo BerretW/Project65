@@ -13,6 +13,7 @@
 ///   2. TCP server — connect with PuTTY / nc / minicom to localhost:<PORT>
 
 mod cpu;
+mod execution;
 mod bus;
 mod ram;
 mod rom;
@@ -21,6 +22,7 @@ mod via;
 mod irq_latch;
 mod tms9918a;
 mod saa1099;
+mod picovga;
 mod app;
 
 use std::sync::{Arc, Mutex, mpsc};
@@ -41,6 +43,9 @@ use bus::{Bus, ChipFamily};
 use cpu::Cpu;
 use tms9918a::{WIDTH as VDP_W, HEIGHT as VDP_H};
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum VideoDevice { Pico, Tms }
+
 #[derive(Parser)]
 #[command(name = "p65emu", about = "Project65 SBC 65C02 Emulator")]
 struct Cli {
@@ -60,9 +65,17 @@ struct Cli {
     #[arg(short = 'f', long = "family", default_value = "HCT")]
     family: String,
 
-    /// Zakáže TMS9918A video okno
+    /// Video window device (both devices remain available on the bus)
+    #[arg(long, value_enum, default_value_t = VideoDevice::Pico)]
+    video: VideoDevice,
+
+    /// Disable the video window without disabling the emulated devices
     #[arg(long = "no-video", default_value_t = false)]
     no_video: bool,
+
+    /// Use the text-only PicoVGA firmware (ignore ESC sprite packets)
+    #[arg(long = "pico-text-only", default_value_t = false)]
+    pico_text_only: bool,
 
     /// Zakáže SAA1099 audio výstup
     #[arg(long = "no-audio", default_value_t = false)]
@@ -78,6 +91,7 @@ fn main() {
     // ── Build bus and initial state ───────────────────────────────────────
     let acia = acia::Acia::new(Arc::clone(&acia_io));
     let mut bus = Bus::new(acia);
+    bus.picovga.set_sprite_protocol(!cli.pico_text_only);
 
     // Set chip family (address decoder timing model)
     let family: ChipFamily = cli.family.parse().unwrap_or_else(|e| {
@@ -104,15 +118,17 @@ fn main() {
     let shared   = Arc::new(Mutex::new(SharedState::new(bus)));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
 
-    // ── TMS9918A video window thread ──────────────────────────────────────
+    // ── Video window thread ──────────────────────────────────────────────
     // Shared framebuffer: CPU thread copies VDP framebuf here after each frame.
     let vdp_fb: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(vec![0xFF000000u32; VDP_W * VDP_H]));
     let vdp_quit = Arc::new(AtomicBool::new(false));
     if !cli.no_video {
         let fb_clone    = Arc::clone(&vdp_fb);
         let quit_clone  = Arc::clone(&vdp_quit);
+        let video_shared = Arc::clone(&shared);
+        let video = cli.video;
         thread::Builder::new().name("vdp-window".into()).spawn(move || {
-            video_window_thread(fb_clone, quit_clone);
+            video_window_thread(fb_clone, video_shared, quit_clone, video);
         }).unwrap();
     }
 
@@ -162,6 +178,16 @@ fn main() {
 
 // ── CPU thread ────────────────────────────────────────────────────────────────
 
+fn run_instruction(cpu: &mut Cpu, st: &mut SharedState) -> u32 {
+    if cpu.halted { return 0; }
+    let (mut nmi, mut irq) = (st.nmi, st.irq);
+    let interrupt_cycles = execution::poll_interrupts(cpu, &mut st.bus, &mut nmi, &mut irq);
+    let cycles = execution::execute_instruction(cpu, &mut st.bus, &mut nmi, &mut irq);
+    st.nmi = nmi;
+    st.irq = irq;
+    interrupt_cycles + cycles
+}
+
 fn cpu_thread(
     shared: Arc<Mutex<SharedState>>,
     cmd_rx: mpsc::Receiver<Cmd>,
@@ -194,16 +220,13 @@ fn cpu_thread(
                     Cmd::Step  => {
                         // Single step even if paused
                         let mut st = shared.lock().unwrap();
-                        let (nmi, irq) = st.bus.tick(1);
-                        cpu.poll_interrupts(&mut st.bus, nmi, irq);
-                        cpu.step(&mut st.bus);
+                        run_instruction(&mut cpu, &mut st);
                         st.cpu = cpu.snapshot();
-                        st.nmi = nmi;
-                        st.irq = irq;
                         running = false;
                     }
                     Cmd::Reset => {
                         let mut st = shared.lock().unwrap();
+                        st.bus.picovga.reset();
                         cpu.reset(&mut st.bus);
                         st.cpu = cpu.snapshot();
                     }
@@ -226,6 +249,7 @@ fn cpu_thread(
                             }
                         }
                         if reset {
+                            st.bus.picovga.reset();
                             cpu.reset(&mut st.bus);
                         }
                         st.cpu = cpu.snapshot();
@@ -272,12 +296,8 @@ fn cpu_thread(
                 let mut executed = 0i64;
 
                 while executed < cycle_budget && !cpu.halted {
-                    let (nmi, irq) = st.bus.tick(1);
-                    cpu.poll_interrupts(&mut st.bus, nmi, irq);
-                    let c = cpu.step(&mut st.bus) as i64;
+                    let c = run_instruction(&mut cpu, &mut st) as i64;
                     executed += c;
-                    st.nmi = nmi;
-                    st.irq = irq;
                 }
 
                 cycle_budget -= executed;
@@ -366,12 +386,21 @@ fn handle_tcp_client(mut stream: TcpStream, io: Arc<Mutex<AciaIo>>) {
     eprintln!("[serial] Client disconnected.");
 }
 
-// ── TMS9918A video window ─────────────────────────────────────────────────────
+// ── Video window ──────────────────────────────────────────────────────────────
 
-fn video_window_thread(fb: Arc<Mutex<Vec<u32>>>, quit: Arc<AtomicBool>) {
+fn video_window_thread(
+    fb: Arc<Mutex<Vec<u32>>>,
+    shared: Arc<Mutex<SharedState>>,
+    quit: Arc<AtomicBool>,
+    device: VideoDevice,
+) {
+    let (title, width, height) = match device {
+        VideoDevice::Pico => ("Project65 — PicoVGA Display", picovga::WIDTH, picovga::HEIGHT),
+        VideoDevice::Tms => ("Project65 — TMS9918A Display", VDP_W, VDP_H),
+    };
     let mut window = match Window::new(
-        "Project65 — TMS9918A Display",
-        VDP_W, VDP_H,
+        title,
+        width, height,
         WindowOptions {
             scale: Scale::X2,
             resize: false,
@@ -379,24 +408,34 @@ fn video_window_thread(fb: Arc<Mutex<Vec<u32>>>, quit: Arc<AtomicBool>) {
         },
     ) {
         Ok(w)  => w,
-        Err(e) => { eprintln!("[vdp] Cannot open window: {}", e); return; }
+        Err(e) => { eprintln!("[video] Cannot open window: {}", e); return; }
     };
 
     // Limit to ~60 fps
-    window.limit_update_rate(Some(std::time::Duration::from_micros(16_667)));
+    window.set_target_fps(60);
 
-    let mut local_fb = vec![0xFF000000u32; VDP_W * VDP_H];
+    let mut local_fb = vec![0u32; width * height];
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
         // Zavři okno když TUI skončí (quit flag nastaven po app::run)
         if quit.load(Ordering::Relaxed) { break; }
 
-        // Copy latest framebuffer
-        if let Ok(src) = fb.try_lock() {
-            local_fb.copy_from_slice(&src);
+        match device {
+            VideoDevice::Pico => {
+                let snapshot = shared.lock().unwrap().bus.picovga.clone();
+                snapshot.render(&mut local_fb);
+            }
+            VideoDevice::Tms => {
+                if let Ok(src) = fb.try_lock() {
+                    local_fb.copy_from_slice(&src);
+                }
+            }
         }
 
-        window.update_with_buffer(&local_fb, VDP_W, VDP_H).unwrap_or(());
+        if let Err(e) = window.update_with_buffer(&local_fb, width, height) {
+            eprintln!("[video] Cannot update window: {e}");
+            break;
+        }
     }
 }
 

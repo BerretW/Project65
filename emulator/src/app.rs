@@ -617,6 +617,10 @@ fn draw_cpu_panel(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(" Cycles ", Style::default().fg(Color::DarkGray)),
             Span::raw(cpu.cycles.to_string()),
         ]),
+        Line::from(vec![
+            Span::styled(" Instructions ", Style::default().fg(Color::DarkGray)),
+            Span::raw(cpu.instructions.to_string()),
+        ]),
     ];
 
     f.render_widget(
@@ -647,7 +651,7 @@ fn draw_memory(f: &mut Frame, app: &mut App, area: Rect) {
     let offset        = app.mem_scroll * bytes_per_row;
     let show_bytes    = content_h * bytes_per_row;
 
-    let data: Vec<u8> = if let Ok(mut st) = app.shared.try_lock() {
+    let data: Vec<u8> = if let Ok(st) = app.shared.try_lock() {
         st.bus.dump(base.wrapping_add(offset as u16), show_bytes)
     } else {
         vec![0xFF; show_bytes]
@@ -1094,7 +1098,7 @@ fn draw_edit_mem(f: &mut Frame, app: &mut App, area: Rect) {
     // Peek current byte if address is complete (4 hex digits)
     let cur_val: Option<u8> = if addr_buf.len() == 4 {
         if let Ok(a) = u16::from_str_radix(&addr_buf, 16) {
-            if let Ok(mut st) = app.shared.try_lock() {
+            if let Ok(st) = app.shared.try_lock() {
                 Some(st.bus.dump(a, 1)[0])
             } else { None }
         } else { None }

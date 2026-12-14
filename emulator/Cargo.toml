@@ -8,9 +8,15 @@ description = "Project65 SBC 65C02 Emulator"
 name = "p65emu"
 path = "src/main.rs"
 
+[lib]
+name = "p65core"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
 [dependencies]
 ratatui   = "0.28"
 crossterm = "0.28"
 clap      = { version = "4", features = ["derive"] }
 minifb    = "0.27"
 rodio     = "0.17"
+font8x8   = "0.3"

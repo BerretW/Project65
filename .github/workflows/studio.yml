@@ -1,0 +1,34 @@
+name: Studio build
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+      - name: Install Qt for Windows
+        if: runner.os == 'Windows'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          modules: ''
+          cache: true
+      - name: Configure
+        run: cmake -S studio -B build-studio
+      - name: Build
+        run: cmake --build build-studio --config Debug
+      - name: Native tests
+        run: ctest --test-dir build-studio -C Debug --output-on-failure
+      - name: Rust regression tests
+        run: cargo test --manifest-path emulator/Cargo.toml

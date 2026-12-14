@@ -1,0 +1,228 @@
+# Project65 Emulator & Debug Studio — initial implementation
+
+The desktop shell is a work in progress, not the complete Debug Studio. It
+provides an 8 KiB ROM loader, RAM binary loader, instruction-level
+Run/Pause/Step/Reset, live W65C02 registers, a memory view, and a separate
+PicoVGA window. RAM bytes can be edited and the 48 KiB RAM saved as a binary.
+**File → Save RAM range** exports an inclusive range within `$0000–$BFFF`.
+**File → Save ROM** exports the currently loaded 8 KiB ROM image; EEPROM
+programming and persistence are not modeled.
+The CPU panel counts fetched instructions separately from cycles; WAI idle
+and stopped CPU steps do not add instructions. Both counters are cumulative
+across CPU resets. It also shows register values in decimal and binary and
+the previous distinct value in displayed snapshots (not every instruction).
+**Debug → Edit CPU register** pauses execution and edits A, X, Y, SP, P or
+PC. The reserved P bit 5 remains set; PC cannot be edited during WAI or STP
+without first resetting the CPU.
+**Debug → Set CPU flag** pauses execution and changes just one of N, V, D, I,
+Z or C, preserving the other current flags.
+The positions and visibility of debugger docks and the geometry of the main
+and video windows are saved in the current user's Qt settings on exit and
+restored on the next launch.
+The Memory breakpoints panel stops after the first instruction (or interrupt
+entry) containing a selected read or write to an address or inclusive range,
+and reports the first matching
+address, value and direction. Opcode fetches and I/O accesses count; debugger
+inspection and edits do not. This uses the accesses actually modeled by the
+instruction-level core, not unimplemented dummy bus cycles. Up to 64 ranges
+can overlap; removing one does not remove another.
+While running, the CPU panel also reports measured effective cycles per
+second over approximately half-second intervals.
+Execution runs on a worker thread. The existing Project65 bus and devices
+provide the state; the GUI does not invent register or video values.
+The Disassembly tab decodes the current W65C02 instruction and subsequent
+instructions, follows PC by default, and supports navigating to a hex address.
+Select a branch, direct JMP or JSR line and choose **Go to target** to follow
+its known destination; indirect targets are not guessed.
+**File → Save visible disassembly** exports the current 16 displayed rows.
+**Run to cursor** stops before fetching the selected instruction; **Debug →
+Run until address** accepts an explicit hexadecimal address. Both leave
+persistent breakpoints unchanged and stop early if another breakpoint fires.
+**Step over** runs a JSR until its return address and original stack pointer
+are reached, respecting other breakpoints. Other instructions, or code
+executing from I/O space, use a single step instead. As with the physical
+8-bit stack, arbitrary SP manipulation or stack wrap can make call depth ambiguous.
+It reads memory without device side effects and marks unavailable bytes as
+unknown. Reserved NOP lengths reflect the current emulator's behavior.
+The Stack tab shows the real `$0100–$01FF` bytes and current SP; it does not
+infer call frames or return addresses.
+The PicoVGA memory tab shows the 1000 character and attribute cells without
+changing the device's current memory address. **View → Edit PicoVGA cell**
+pauses execution and edits both bytes directly, without invoking bus writes
+or changing the PicoVGA address register.
+The **PicoVGA writes** panel optionally records the latest 2048 CPU writes
+to its mirrored register range and displays the newest 256. Each row shows
+the address, register, byte and CPU cycle at the start of the instruction.
+The panel also retains up to 256 decoded sprite commands, their parameters,
+bitmap bytes, model acceptance or rejection, and counts over retained
+commands. Command timestamps refer to the instruction writing the final byte.
+Recording and clearing are explicit; the logs survive CPU reset. Model
+acceptance is not proof of acceptance by physical hardware.
+The I/O registers tab displays non-invasive VIA1/IC18, VIA2/IC16, ACIA,
+PicoVGA and IRQ-latch values from the current emulated device models.
+**Watch bytes** tracks up to 64 hexadecimal addresses using the same
+non-invasive access; unmapped addresses display `--`. Expressions and
+stop-on-change watches are not yet supported.
+Enable **Trace** to record up to 4096 executed instructions; the panel shows
+the latest 256, with registers and total cycles after execution. Breakpoints
+and WAI idle do not create entries. Trace survives CPU reset until cleared;
+**File → Save instruction trace** exports all retained entries as CSV. Cycles
+are decimal; PC, opcode and registers are hexadecimal. This is not a
+bus-cycle trace or time-travel recording.
+The ACIA panel shows serial output and sends a Latin-1 line terminated by CR
+on Enter. **Send keys immediately** instead sends each typed Latin-1 key,
+Enter (CR), Backspace, Escape and Ctrl+A–Z directly. It uses the existing ACIA
+model and does not provide ANSI or physical COM. The host input queue is
+limited to 65536 bytes; writes that do not fit are rejected with an error.
+The Execution breakpoints tab supports adding/removing addresses. Run stops
+before fetching a matching instruction, including at an interrupt handler.
+Use Step to execute a stopped instruction before resuming.
+
+The Speed selector targets 0.1×–10× of a 1 MHz clock, a custom 1–100000000 Hz,
+or unlimited execution.
+Pacing uses emulated instruction cycles and monotonic wall time; the requested
+rate is a target, not a guarantee when the host cannot keep up. The custom
+setting controls pacing and does not reconfigure the individual models' clock
+assumptions. Long delays
+have bounded catch-up. The C++ CPU passes external functional suites, but
+instruction timing and device models have not been fully verified; it is not
+bus-cycle accurate. Other requested
+processors, hardware profiles, full memory inspector,
+full interactive/source debugging, conditional breakpoints and diagnostics are not implemented.
+The existing Rust TUI remains available independently.
+
+## Requirements
+
+- CMake 3.22+, a C++20 compiler, Rust stable and Cargo.
+- Qt 6.4+ Widgets for the desktop; no Qt is needed for headless builds.
+- On Linux the existing emulator's Cargo dependencies also require ALSA and
+  window-system development libraries.
+
+The Windows build, GUI ROM-load handler, stepping, serial output and video were
+tested locally. The native file-selection dialog and Linux build still need
+independent verification.
+To additionally exercise a locally built AppartusOS ROM through the desktop
+serial input, set `P65_TEST_APPARTUS_ROM` to its absolute path before running
+CTest. The optional test waits for the shell prompt and sends `VER`.
+It also runs a small RAM program calling the ROM's `OS_FOPEN`, `OS_FPUTC`
+and `PICO_PUTC` entries and checks the resulting PicoVGA text memory.
+Set both `P65_TEST_PICO_HEX` and `P65_TEST_PICO_BIN` to the generated
+`tools/vga_test/pico_stress.hex` and `.bin` absolute paths to additionally
+compare the real `$3100` HEX image against its binary byte-for-byte.
+With `P65_TEST_APPARTUS_ROM` and `P65_TEST_PICO_BIN` set, the CTest machine
+test also boots the ROM with the C++ CPU and executes the stress binary in
+both PicoVGA protocol modes, checking video memory and serial completion.
+With `P65_TEST_APPARTUS_ROM` and `P65_TEST_PICO_BIN` set, the optional Rust
+test `picovga_stress_program_runs_against_real_firmware` boots AppartusOS,
+runs that stress binary and checks its completion message and PicoVGA summary:
+
+```powershell
+cargo test --manifest-path emulator\Cargo.toml --release --offline --lib picovga_stress_program_runs_against_real_firmware -- --ignored
+```
+
+Example from a Visual Studio Developer PowerShell, with Qt in `CMAKE_PREFIX_PATH`:
+
+```powershell
+cmake -S studio -B build-studio -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
+cmake --build build-studio --config Debug
+ctest --test-dir build-studio -C Debug --output-on-failure
+.\build-studio\Debug\p65studio.exe
+```
+
+On the tested Czech-localized MSVC/Ninja setup, CMake detected an incorrectly
+encoded include-output prefix, so header changes did not trigger every
+dependent rebuild. Use a fresh build directory after changing headers if
+incremental dependency tracking is affected.
+
+For Ninja the executable is directly in `build-studio`. Qt runtime DLLs must be
+on `PATH`; for example, prepend `C:\Qt\6.8.3\msvc2022_64\bin`. The debugger
+accepts exactly 8192-byte ROMs. Choose **Open ROM**, then **Run** or **Step**. **Load RAM** loads a binary
+entirely within `$0000–$BFFF`, optionally setting PC to its load address.
+The Memory panel accepts a hexadecimal address and inspects device registers
+without read side effects; unmapped locations display `--` in hex and `?` in
+the ASCII preview. Non-printable bytes appear as `.`. **Edit RAM byte** pauses execution, and
+**Save RAM** writes `$0000–$BFFF` as a 49152-byte binary.
+Close the PicoVGA window without stopping the machine and reopen it using
+**PicoVGA**. Use **View** to toggle fullscreen or save the current native
+320×240 framebuffer as PNG; F11 and Escape work in the video window. **View →
+Integer PicoVGA scaling** uses an integer number of physical display pixels per
+framebuffer pixel, preserving aspect ratio and centering the image. When the
+window is too small for 1:1 physical pixels, it falls back to proportional
+downscaling. **Smooth PicoVGA scaling** optionally enables Qt's smooth filtering.
+The default remains proportional nearest-neighbor scaling.
+**PicoVGA always on top** requests a topmost video window; actual stacking
+depends on the operating system and window manager.
+**PicoVGA sprite protocol** switches between the default newer ESC-packet
+firmware and the documented text-only firmware. Switching pauses the CPU and
+clears sprite state and incomplete packets; the selection survives reset.
+Video scaling, filtering, always-on-top and protocol selections are restored
+when the desktop is reopened.
+**Import/Export PicoVGA memory** transfers a 2000-byte binary image: 1000
+character bytes followed by 1000 attribute bytes, each in row-major order.
+Import pauses execution and edits memory directly without issuing bus commands
+or changing the PicoVGA cursor, address or control registers.
+
+**File → Load Intel HEX** loads addressed data records into RAM without a
+restart. Checksums, record lengths, EOF, overlapping records and the
+`$0000–$BFFF` RAM boundary are validated before any data is written.
+Extended segment and linear addresses and start-address records are accepted
+only when they resolve to the 16-bit CPU address space; data must fit RAM.
+An optional PC change uses the start record, or the first data record when no
+start is supplied. Reset a CPU in WAI or STP before changing PC. Input files are
+limited to 1 MiB; blank lines and CRLF line endings are accepted.
+**File → Load PRG** accepts a nonempty binary prefixed with its 16-bit
+little-endian load address. Its payload must fit in RAM; the same optional
+PC and WAI/STP restrictions apply.
+**File → Load Motorola S-record** accepts S1/S2/S3 data, optional S0 and
+S5/S6 records, and an S7/S8/S9 start record. Checksums, record counts,
+overlaps and address ranges are validated before writing. Data must fit RAM;
+the start address must fit 16 bits. Input is limited to 1 MiB.
+Closing the main window stops the application. Reset currently
+resets the CPU and PicoVGA, not all other peripherals.
+
+For a Qt-free build use `-DP65_BUILD_GUI=OFF`. The headless executable runs
+an exact maximum number of instruction steps and prints actual register state:
+
+```powershell
+.\build-studio\Debug\p65studio-cli.exe Firmware\output\APPARTUS_OS.bin 1000
+```
+
+Memory peeks use non-invasive inspection rather than triggering device side
+effects. PicoVGA starts blank and follows the behavior and limitations
+documented in the root README. Studio executes the standalone C++ W65C02
+through a C ABI bridge to the existing Rust bus and devices. The Rust TUI
+continues to use its original CPU. `EmulatorCore` is independent of Qt but
+is not yet an all-C++ implementation. The C++ CPU models instruction-level
+accesses, not dummy bus cycles; reserved NOP behavior and instruction timing
+still need independent hardware-level verification.
+
+To build and test just the C++ CPU without Rust or Qt:
+
+```powershell
+cmake -S studio -B build-cpu -DP65_CPU_ONLY=ON
+cmake --build build-cpu --config Release
+ctest --test-dir build-cpu -C Release --output-on-failure
+```
+
+## Optional CPU functional tests
+
+The external [Klaus Dormann tests](https://github.com/Klaus2m5/6502_65C02_functional_tests)
+are GPL-3.0 and are not bundled. Obtain the upstream 64 KiB
+`6502_functional_test.bin` and `65C02_extended_opcodes_test.bin` separately.
+The images tested here have SHA-256 hashes, respectively:
+
+```
+FA12BFC761E6F9057E4CC01A665A7B800FF01AE91F598AF1E39A1201D01953FD
+10A2A07FA240666FA610C46ACCEBE8D42B1000FEEF3AAE619DA15A8D152869B2
+```
+
+```powershell
+$env:P65_KLAUS_6502_BIN = 'C:\tests\6502_functional_test.bin'
+$env:P65_KLAUS_65C02_BIN = 'C:\tests\65C02_extended_opcodes_test.bin'
+ctest --test-dir build-cpu -C Release -R '^cpp-cpu$' --output-on-failure
+cargo test --manifest-path emulator\Cargo.toml --test cpu_functional -- --ignored --nocapture
+```
+
+These execute the C++ and Rust CPUs separately with a flat 64 KiB test bus,
+not the Project65 device map. The provided extended test skips WAI and STP; interrupt
+timing and cycle-accurate bus behavior are not established by these tests.

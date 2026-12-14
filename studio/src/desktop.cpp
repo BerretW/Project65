@@ -1,0 +1,2349 @@
+#include "p65/machine.hpp"
+#include "p65/disassembler.hpp"
+#include "p65/intel_hex.hpp"
+#include "p65/pacing.hpp"
+#include "p65/prg.hpp"
+#include "p65/srecord.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QByteArray>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileDialog>
+#include <QHBoxLayout>
+#include <QFontDatabase>
+#include <QImage>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMainWindow>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QScrollBar>
+#include <QSettings>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QStatusBar>
+#include <QThread>
+#include <QTimer>
+#include <QTextCursor>
+#include <QTextBlock>
+#include <QTemporaryDir>
+#include <QToolBar>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <atomic>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+static bool readBoundedFile(QFile& file, qint64 limit, QByteArray& bytes, QString& error) {
+    if (!file.open(QIODevice::ReadOnly)) {
+        error = file.errorString();
+        return false;
+    }
+    bytes = file.read(limit + 1);
+    if (file.error() != QFileDevice::NoError) {
+        error = file.errorString();
+        return false;
+    }
+    if (bytes.size() > limit) {
+        error = QString("File exceeds the %1-byte limit.").arg(limit);
+        return false;
+    }
+    return true;
+}
+
+class SerialEntry : public QLineEdit {
+    Q_OBJECT
+public:
+    using QLineEdit::QLineEdit;
+    void setRaw(bool raw) {
+        raw_ = raw;
+        setReadOnly(raw);
+        setPlaceholderText(raw ? "Type keys directly to ACIA" : "Send a line to ACIA");
+    }
+signals:
+    void bytesReady(const QByteArray& bytes);
+    void invalidInput();
+protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        if (!raw_) {
+            QLineEdit::keyPressEvent(event);
+            return;
+        }
+        QByteArray bytes;
+        if (event->modifiers() == Qt::ControlModifier
+            && event->key() >= Qt::Key_A && event->key() <= Qt::Key_Z) {
+            bytes.append(static_cast<char>(event->key() - Qt::Key_A + 1));
+        } else if (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier) {
+            if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) bytes.append('\r');
+            else if (event->key() == Qt::Key_Backspace) bytes.append('\b');
+            else if (event->key() == Qt::Key_Escape) bytes.append('\x1b');
+            else {
+                if (event->text().size() > 4096) {
+                    emit invalidInput();
+                    return;
+                }
+                for (const auto character : event->text()) {
+                    if (character.unicode() < 0x20 || character.unicode() > 0xff) {
+                        emit invalidInput();
+                        return;
+                    }
+                    bytes.append(static_cast<char>(character.unicode()));
+                }
+            }
+        }
+        if (!bytes.isEmpty()) emit bytesReady(bytes);
+        event->accept();
+    }
+private:
+    bool raw_ = false;
+};
+
+class EmulatorWorker : public QObject {
+    Q_OBJECT
+public:
+    explicit EmulatorWorker(std::shared_ptr<std::atomic_bool> pending)
+        : pending_(std::move(pending)) {}
+public slots:
+    void start() {
+        timer_ = new QTimer(this);
+        connect(timer_, &QTimer::timeout, this, &EmulatorWorker::tick);
+        clock_.start();
+        visualClock_.start();
+        timer_->start(4);
+    }
+
+    void loadRom(const QByteArray& data) {
+        running_ = false;
+        try {
+            machine_.loadRom(std::span(
+                reinterpret_cast<const std::uint8_t*>(data.constData()),
+                static_cast<std::size_t>(data.size())));
+            machine_.reset();
+            loaded_ = true;
+            emit status("ROM loaded; paused");
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+        publish();
+    }
+
+    void run() {
+        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        if (machine_.registers().halted) { emit error("CPU is stopped; reset it first."); return; }
+        runUntil_.reset();
+        running_ = true;
+        pacer_.reset();
+        clock_.restart();
+        startRateMeasurement();
+        timer_->setInterval(pacer_.unlimited() ? 0 : 1);
+        emit status("Running (instruction-level timing)");
+    }
+
+    void runUntil(quint16 address) {
+        run();
+        if (running_) runUntil_ = RunTarget{address, std::nullopt};
+    }
+
+    void pause() {
+        running_ = false;
+        runUntil_.reset();
+        timer_->setInterval(4);
+        emit status("Paused");
+        publish();
+    }
+
+    void step() {
+        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        running_ = false;
+        machine_.step();
+        emit status(machine_.registers().halted ? "CPU stopped" : "Paused");
+        publish();
+    }
+
+    void stepOver() {
+        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        const auto cpu = machine_.registers();
+        if (cpu.waiting || cpu.halted || (cpu.pc >= 0xc000 && cpu.pc < 0xe000)
+            || machine_.peek(cpu.pc) != 0x20) {
+            step();
+            return;
+        }
+        run();
+        if (running_) runUntil_ = RunTarget{static_cast<quint16>(cpu.pc + 3), cpu.sp};
+    }
+
+    void reset() {
+        if (!loaded_) { emit error("Load an 8 KiB ROM first."); return; }
+        running_ = false;
+        machine_.reset();
+        emit status("Reset; paused");
+        publish();
+    }
+
+    void editRegister(const QString& name, quint16 value) {
+        running_ = false;
+        emit status("Paused");
+        if (name == "PC") {
+            if (!machine_.setPc(value)) {
+                emit error("Reset the CPU before setting PC while it is in STP or WAI.");
+                return;
+            }
+        } else {
+            if (value > 0xff) {
+                emit error("Register value must be between $00 and $FF.");
+                return;
+            }
+            p65::Register8 reg;
+            if (name == "A") reg = p65::Register8::A;
+            else if (name == "X") reg = p65::Register8::X;
+            else if (name == "Y") reg = p65::Register8::Y;
+            else if (name == "SP") reg = p65::Register8::SP;
+            else if (name == "P") reg = p65::Register8::P;
+            else {
+                emit error("Unknown CPU register.");
+                return;
+            }
+            if (!machine_.setRegister(reg, static_cast<std::uint8_t>(value))) {
+                emit error("Unable to edit CPU register.");
+                return;
+            }
+        }
+        emit status("CPU register updated; paused");
+        publish();
+    }
+
+    void setFlag(quint8 mask, bool enabled) {
+        if (mask != 0x80 && mask != 0x40 && mask != 0x08
+            && mask != 0x04 && mask != 0x02 && mask != 0x01) {
+            emit error("Invalid editable CPU flag.");
+            return;
+        }
+        running_ = false;
+        const auto current = machine_.registers().p;
+        const auto value = static_cast<std::uint8_t>(enabled ? current | mask : current & ~mask);
+        if (!machine_.setRegister(p65::Register8::P, value)) {
+            emit error("Unable to edit CPU flag.");
+            return;
+        }
+        emit status("CPU flag updated; paused");
+        publish();
+    }
+
+    void serialInput(const QByteArray& data) {
+        try {
+            machine_.sendSerial(std::span(
+                reinterpret_cast<const std::uint8_t*>(data.constData()),
+                static_cast<std::size_t>(data.size())));
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
+    void setBreakpoint(quint16 address, bool enabled) {
+        machine_.setBreakpoint(address, enabled);
+    }
+
+    void setWatchpoint(quint16 first, quint16 last, quint8 access) {
+        if (access > 3) {
+            emit error("Invalid memory watchpoint access type.");
+            return;
+        }
+        try {
+            machine_.setWatchpointRange(first, last, static_cast<p65::MemoryAccess>(access));
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
+    void setTraceEnabled(bool enabled) {
+        machine_.enableTrace(enabled);
+        emit status(enabled ? "Instruction trace recording" : "Instruction trace paused");
+        publish();
+    }
+
+    void clearTrace() {
+        machine_.clearTrace();
+        emit status("Instruction trace cleared");
+        publish();
+    }
+
+    void setVideoLogEnabled(bool enabled) {
+        machine_.enableVideoLog(enabled);
+        emit status(enabled ? "PicoVGA write recording enabled" : "PicoVGA write recording paused");
+        publish();
+    }
+
+    void clearVideoLog() {
+        machine_.clearVideoLog();
+        emit status("PicoVGA write log cleared");
+        publish();
+    }
+
+    void exportTrace(const QString& path) {
+        QByteArray data("cycles,pc,opcode,a,x,y,sp,p\n");
+        for (const auto& entry : machine_.trace(p65::Machine::traceCapacity)) {
+            const auto row = QString("%1,%2,%3,%4,%5,%6,%7,%8\n")
+                .arg(entry.cycles)
+                .arg(entry.pc, 4, 16, QLatin1Char('0'))
+                .arg(entry.opcode, 2, 16, QLatin1Char('0'))
+                .arg(entry.a, 2, 16, QLatin1Char('0'))
+                .arg(entry.x, 2, 16, QLatin1Char('0'))
+                .arg(entry.y, 2, 16, QLatin1Char('0'))
+                .arg(entry.sp, 2, 16, QLatin1Char('0'))
+                .arg(entry.p, 2, 16, QLatin1Char('0')).toUpper();
+            data += row.toLatin1();
+        }
+        emit traceDump(path, data);
+    }
+
+    void setSpeed(unsigned frequencyHz) {
+        pacer_.setFrequencyHz(frequencyHz);
+        clock_.restart();
+        if (running_) startRateMeasurement();
+        timer_->setInterval(running_ ? (pacer_.unlimited() ? 0 : 1) : 4);
+    }
+
+    void selectMemory(quint16 address) {
+        memoryBase_ = address;
+        publish();
+    }
+
+    void selectDisassembly(quint16 address, bool follow) {
+        disassemblyBase_ = address;
+        followPc_ = follow;
+        publish();
+    }
+
+    void freezeDisassembly() {
+        disassemblyBase_ = machine_.registers().pc;
+        followPc_ = false;
+        publish();
+    }
+
+    void setMemoryWatch(quint16 address, bool enabled) {
+        if (enabled && watches_.size() >= 64 && watches_.count(address) == 0) {
+            emit error("At most 64 memory watches are supported.");
+            return;
+        }
+        if (enabled) watches_.insert(address);
+        else watches_.erase(address);
+        publish();
+    }
+
+    void writeMemory(quint16 address, quint8 value) {
+        running_ = false;
+        if (!machine_.writeRam(address, value)) {
+            emit error("Only RAM at $0000–$BFFF can be edited.");
+        } else {
+            emit status("RAM updated; paused");
+        }
+        publish();
+    }
+
+    void editPicoCell(quint16 index, quint8 character, quint8 attribute) {
+        running_ = false;
+        if (!machine_.editVideoCell(index, character, attribute))
+            emit error("PicoVGA cell index must be between $000 and $3E7.");
+        else
+            emit status("PicoVGA cell updated; paused");
+        publish();
+    }
+
+    void setSpriteProtocol(bool enabled) {
+        running_ = false;
+        machine_.enableSpriteProtocol(enabled);
+        emit status(enabled ? "PicoVGA sprite protocol enabled; paused"
+                            : "PicoVGA text-only firmware selected; paused");
+        publish();
+    }
+
+    void loadPicoMemory(const QByteArray& data) {
+        if (data.size() != 2000) {
+            emit error("PicoVGA memory image must contain exactly 2000 bytes.");
+            return;
+        }
+        running_ = false;
+        for (std::size_t i = 0; i < 1000; ++i) {
+            if (!machine_.editVideoCell(i, static_cast<std::uint8_t>(data[static_cast<qsizetype>(i)]),
+                                        static_cast<std::uint8_t>(data[static_cast<qsizetype>(i + 1000)]))) {
+                emit error("Unable to update PicoVGA memory.");
+                return;
+            }
+        }
+        emit status("PicoVGA memory loaded; paused");
+        publish();
+    }
+
+    void dumpPicoMemory(const QString& path) {
+        const auto memory = machine_.videoMemory();
+        QByteArray data;
+        data.reserve(2000);
+        for (const auto byte : memory.characters) data.append(static_cast<char>(byte));
+        for (const auto byte : memory.attributes) data.append(static_cast<char>(byte));
+        emit picoMemoryDump(path, data);
+    }
+
+    void loadRam(const QByteArray& data, quint16 address, bool setPc) {
+        running_ = false;
+        if (data.isEmpty() || static_cast<std::uint32_t>(address) + data.size() > 0xc000) {
+            emit error("The binary must be nonempty and fit entirely in RAM ($0000–$BFFF).");
+            return;
+        }
+        const auto cpu = machine_.registers();
+        if (setPc && (cpu.halted || cpu.waiting)) {
+            emit error("Reset the CPU before setting PC while it is in STP or WAI.");
+            return;
+        }
+        for (qsizetype i = 0; i < data.size(); ++i) {
+            if (!machine_.writeRam(static_cast<quint16>(address + i),
+                                   static_cast<std::uint8_t>(data[i]))) {
+                emit error("Unable to write RAM.");
+                return;
+            }
+        }
+        if (setPc && !machine_.setPc(address)) {
+            emit error("Unable to set PC.");
+            return;
+        }
+        emit status("RAM binary loaded; paused");
+        publish();
+    }
+
+    void loadHex(const QByteArray& data, bool setPc) {
+        try {
+            const auto program = p65::parseIntelHex(std::string_view(data.constData(), static_cast<std::size_t>(data.size())));
+            loadProgram(program, setPc, "Intel HEX");
+        } catch (const std::invalid_argument& ex) {
+            emit error(QString::fromUtf8(ex.what()));
+        }
+    }
+
+    void loadSRecord(const QByteArray& data, bool setPc) {
+        try {
+            const auto program = p65::parseSRecord(std::string_view(data.constData(), static_cast<std::size_t>(data.size())));
+            loadProgram(program, setPc, "S-record");
+        } catch (const std::invalid_argument& ex) {
+            emit error(QString::fromUtf8(ex.what()));
+        }
+    }
+
+    void dumpRam(const QString& path) {
+        dumpRamRange(path, 0, 0xbfff);
+    }
+
+    void dumpRamRange(const QString& path, quint16 first, quint16 last) {
+        if (first > last || last > 0xbfff) {
+            emit error("RAM range must be ordered and lie within $0000–$BFFF.");
+            return;
+        }
+        QByteArray bytes(static_cast<qsizetype>(last - first + 1), '\0');
+        for (std::uint32_t address = first; address <= last; ++address)
+            bytes[static_cast<qsizetype>(address - first)] =
+                static_cast<char>(*machine_.peek(static_cast<std::uint16_t>(address)));
+        emit ramDump(path, bytes);
+    }
+
+    void dumpRom(const QString& path) {
+        if (!loaded_) {
+            emit error("Load an 8 KiB ROM first.");
+            return;
+        }
+        QByteArray bytes(8192, '\0');
+        for (std::uint32_t i = 0; i < 8192; ++i)
+            bytes[static_cast<qsizetype>(i)] =
+                static_cast<char>(*machine_.peek(static_cast<std::uint16_t>(0xe000 + i)));
+        emit romDump(path, bytes);
+    }
+
+signals:
+    void snapshot(const QString& registers, const QString& memory, const QString& disassembly,
+                  const QVector<int>& targets, const QString& stack, const QString& picoMemory,
+                  const QString& io, const QString& trace, const QString& watches,
+                  const QString& videoLog, const QImage& video);
+    void serialOutput(const QByteArray& data);
+    void ramDump(const QString& path, const QByteArray& data);
+    void romDump(const QString& path, const QByteArray& data);
+    void picoMemoryDump(const QString& path, const QByteArray& data);
+    void traceDump(const QString& path, const QByteArray& data);
+    void status(const QString& text);
+    void error(const QString& text);
+
+private:
+    void loadProgram(const p65::ProgramImage& program, bool setPc, const QString& format) {
+        const auto cpu = machine_.registers();
+        if (setPc && (cpu.halted || cpu.waiting)) {
+            emit error("Reset the CPU before setting PC while it is in STP or WAI.");
+            return;
+        }
+        running_ = false;
+        for (const auto& segment : program.segments) {
+            for (std::size_t i = 0; i < segment.bytes.size(); ++i) {
+                if (!machine_.writeRam(static_cast<std::uint16_t>(segment.address + i), segment.bytes[i])) {
+                    emit error("Unable to write RAM.");
+                    return;
+                }
+            }
+        }
+        if (setPc && !machine_.setPc(program.entry.value_or(program.segments.front().address))) {
+            emit error("Unable to set PC.");
+            return;
+        }
+        emit status(format + " loaded; paused");
+        publish();
+    }
+
+    struct RegisterHistory {
+        std::optional<std::uint16_t> last;
+        std::optional<std::uint16_t> previous;
+        void observe(std::uint16_t value) {
+            if (last && *last != value) previous = last;
+            last = value;
+        }
+    };
+
+    void startRateMeasurement() {
+        rateCycles_ = machine_.registers().cycles;
+        measuredHz_.reset();
+        rateClock_.start();
+    }
+
+    void tick() {
+        const auto elapsed = static_cast<std::uint64_t>(clock_.nsecsElapsed());
+        clock_.restart();
+        if (running_) {
+            pacer_.advance(elapsed);
+            QElapsedTimer slice;
+            slice.start();
+            for (int i = 0; i < 25000 && pacer_.canStep() && !machine_.registers().halted; ++i) {
+                const auto before = machine_.registers().cycles;
+                const bool hit = !runUntil_ ? machine_.runStep()
+                    : runUntil_->sp ? machine_.runStepUntilStack(runUntil_->address, *runUntil_->sp)
+                                    : machine_.runStepUntil(runUntil_->address);
+                pacer_.consume(machine_.registers().cycles - before);
+                if (hit) {
+                    running_ = false;
+                    const auto watch = machine_.watchHit();
+                    if (watch) {
+                        emit status(QString("%1 $%2 = $%3; stopped after access")
+                            .arg(watch->access == p65::MemoryAccess::Read ? "Read" : "Write")
+                            .arg(watch->address, 4, 16, QLatin1Char('0'))
+                            .arg(watch->value, 2, 16, QLatin1Char('0')).toUpper());
+                    } else {
+                        const auto cpu = machine_.registers();
+                        const bool reached = runUntil_ && cpu.pc == runUntil_->address
+                            && (!runUntil_->sp || *runUntil_->sp == cpu.sp);
+                        emit status(QString(reached ? "Reached $%1" : "Breakpoint at $%1")
+                                        .arg(cpu.pc, 4, 16, QLatin1Char('0')).toUpper());
+                    }
+                    runUntil_.reset();
+                    break;
+                }
+                if ((i & 255) == 255 && slice.elapsed() >= 5) break;
+            }
+            if (running_ && machine_.registers().halted) {
+                running_ = false;
+                emit status("CPU stopped");
+            }
+            if (running_ && rateClock_.elapsed() >= 500) {
+                const auto cycles = machine_.registers().cycles;
+                measuredHz_ = (cycles - rateCycles_) * 1000
+                    / static_cast<std::uint64_t>(rateClock_.elapsed());
+                rateCycles_ = cycles;
+                rateClock_.restart();
+            }
+        }
+        if (!running_ && timer_->interval() != 4) timer_->setInterval(4);
+        if (visualClock_.elapsed() < 16) return;
+        visualClock_.restart();
+        if (!pending_->load()) {
+            std::uint8_t buffer[4096];
+            const auto count = machine_.receiveSerial(buffer);
+            if (count != 0)
+                emit serialOutput(QByteArray(reinterpret_cast<const char*>(buffer), static_cast<qsizetype>(count)));
+        }
+        publish();
+    }
+
+    void publish() {
+        if (pending_->exchange(true)) return;
+        const auto r = machine_.registers();
+        QString registers =
+            QString("A   $%1       X   $%2       Y   $%3\n"
+                    "PC  $%4     SP  $%5       P   $%6\n\n"
+                    "N V - B D I Z C\n%7 %8 %9 %10 %11 %12 %13 %14\n\n"
+                    "Cycles  %15\nInstructions  %16\nEffective  %17\nState   %18")
+                .arg(r.a, 2, 16, QLatin1Char('0')).arg(r.x, 2, 16, QLatin1Char('0'))
+                .arg(r.y, 2, 16, QLatin1Char('0')).arg(r.pc, 4, 16, QLatin1Char('0'))
+                .arg(r.sp, 2, 16, QLatin1Char('0')).arg(r.p, 2, 16, QLatin1Char('0'))
+                .arg((r.p >> 7) & 1).arg((r.p >> 6) & 1).arg((r.p >> 5) & 1)
+                .arg((r.p >> 4) & 1).arg((r.p >> 3) & 1).arg((r.p >> 2) & 1)
+                .arg((r.p >> 1) & 1).arg(r.p & 1).arg(r.cycles).arg(r.instructions)
+                .arg(!running_ ? "paused" : measuredHz_ ? QString("%1 Hz").arg(*measuredHz_) : "measuring")
+                .arg(r.halted ? "STP" : r.waiting ? "WAI" : running_ ? "running" : "paused")
+                .toUpper();
+        const std::array<std::uint16_t, 6> registerValues{r.a, r.x, r.y, r.pc, r.sp, r.p};
+        const std::array<const char*, 6> registerNames{"A", "X", "Y", "PC", "SP", "P"};
+        registers += "\n\nRegister formats (previous displayed value)\n";
+        for (std::size_t i = 0; i < registerValues.size(); ++i) {
+            auto& history = registerHistory_[i];
+            const auto value = registerValues[i];
+            history.observe(value);
+            const int width = i == 3 ? 4 : 2;
+            registers += QString("%1  DEC %2  BIN %3  PREV %4\n")
+                .arg(QString::fromLatin1(registerNames[i]).leftJustified(2, ' '))
+                .arg(value, i == 3 ? 5 : 3)
+                .arg(value, width * 4, 2, QLatin1Char('0'))
+                .arg(history.previous
+                    ? QString("$%1").arg(*history.previous, width, 16, QLatin1Char('0')).toUpper()
+                    : "--");
+        }
+        QString memory = "Memory (non-invasive device inspection)\n\n      ";
+        for (int col = 0; col < 16; ++col)
+            memory += QString("%1 ").arg(col, 2, 16, QLatin1Char('0')).toUpper();
+        memory += "\n";
+        for (int row = 0; row < 16; ++row) {
+            const auto rowAddress = static_cast<std::uint32_t>(memoryBase_) + row * 16;
+            memory += rowAddress <= 0xffff
+                ? QString("%1  ").arg(rowAddress, 4, 16, QLatin1Char('0')).toUpper()
+                : "----  ";
+            QString ascii;
+            for (int col = 0; col < 16; ++col) {
+                const auto address = rowAddress + col;
+                const auto value = address <= 0xffff
+                    ? machine_.peek(static_cast<std::uint16_t>(address))
+                    : std::nullopt;
+                memory += value ? QString("%1 ").arg(*value, 2, 16, QLatin1Char('0')).toUpper() : "-- ";
+                ascii += !value ? QChar('?') : *value >= 0x20 && *value <= 0x7e
+                    ? QChar(*value) : QChar('.');
+            }
+            memory += " |" + ascii + "|\n";
+        }
+        QString disassembly = "    Address  Bytes     Instruction\n";
+        QVector<int> targets;
+        auto cursor = followPc_ ? r.pc : disassemblyBase_;
+        for (int row = 0; row < 16; ++row) {
+            const auto instruction = p65::disassemble(machine_, cursor);
+            targets.append(instruction.target ? *instruction.target : -1);
+            QString bytes;
+            for (unsigned i = 0; i < instruction.length; ++i)
+                bytes += instruction.bytes[i]
+                    ? QString("%1 ").arg(*instruction.bytes[i], 2, 16, QLatin1Char('0')).toUpper()
+                    : "?? ";
+            disassembly += QString("%1   %2     %3%4 %5\n")
+                .arg(cursor == r.pc ? ">" : " ")
+                .arg(cursor, 4, 16, QLatin1Char('0'))
+                .arg(bytes.leftJustified(10, ' '))
+                .arg(QString::fromStdString(instruction.mnemonic).leftJustified(4, ' '))
+                .arg(QString::fromStdString(instruction.operand)).toUpper();
+            cursor = static_cast<quint16>(cursor + instruction.length);
+        }
+        QString stack = QString("SP $%1 (brackets mark $01SP)\n\n")
+                            .arg(r.sp, 2, 16, QLatin1Char('0')).toUpper();
+        for (int row = 0; row < 16; ++row) {
+            stack += QString("%1  ").arg(0x100 + row * 16, 4, 16, QLatin1Char('0')).toUpper();
+            for (int col = 0; col < 16; ++col) {
+                const auto offset = row * 16 + col;
+                const auto value = machine_.peek(static_cast<std::uint16_t>(0x100 + offset));
+                const QString data = value ? QString("%1").arg(*value, 2, 16, QLatin1Char('0')).toUpper() : "??";
+                stack += offset == r.sp ? "[" + data + "]" : " " + data + " ";
+            }
+            stack += "\n";
+        }
+        const auto videoMemory = machine_.videoMemory();
+        QString picoMemory = "PicoVGA memory (1000 cells, row-major)\n";
+        for (std::size_t offset = 0; offset < videoMemory.characters.size(); offset += 16) {
+            QString characters;
+            QString attributes;
+            for (std::size_t col = 0; col < 16 && offset + col < videoMemory.characters.size(); ++col) {
+                characters += QString("%1 ").arg(videoMemory.characters[offset + col], 2, 16, QLatin1Char('0')).toUpper();
+                attributes += QString("%1 ").arg(videoMemory.attributes[offset + col], 2, 16, QLatin1Char('0')).toUpper();
+            }
+            const auto address = QString("%1").arg(offset, 4, 16, QLatin1Char('0')).toUpper();
+            picoMemory += address + " CHAR " + characters + "\n";
+            picoMemory += address + " ATTR " + attributes + "\n";
+        }
+        QString io = "Non-invasive register inspection\n\n";
+        const auto appendRegister = [this, &io](const char* name, std::uint16_t address) {
+            const auto value = machine_.peek(address);
+            io += QString("$%1  %2 %3\n")
+                .arg(address, 4, 16, QLatin1Char('0'))
+                .arg(QString::fromLatin1(name).leftJustified(16, ' '))
+                .arg(value ? QString("%1").arg(*value, 2, 16, QLatin1Char('0')) : "--").toUpper();
+        };
+        const std::array<const char*, 16> viaRegisters{
+            "ORB", "ORA", "DDRB", "DDRA", "T1 counter low", "T1 counter high",
+            "T1 latch low", "T1 latch high", "T2 counter low", "T2 counter high",
+            "Shift register", "ACR", "PCR", "IFR", "IER", "ORA no handshake"};
+        for (const auto& via : std::initializer_list<std::pair<const char*, std::uint16_t>>{
+                 {"VIA1 / IC18 (NMI)", 0xcc00}, {"VIA2 / IC16 (IRQ1)", 0xcc80}}) {
+            io += QString::fromLatin1(via.first) + "\n";
+            for (std::uint16_t i = 0; i < viaRegisters.size(); ++i)
+                appendRegister(viaRegisters[i], static_cast<std::uint16_t>(via.second + i));
+            io += "\n";
+        }
+        io += "ACIA / IC19\n";
+        appendRegister("RX data", 0xc800);
+        appendRegister("Status", 0xc801);
+        appendRegister("Command", 0xc802);
+        appendRegister("Control", 0xc803);
+        io += "\nPicoVGA / DEV2\n";
+        const std::array<const char*, 8> picoRegisters{
+            "Status", "Address low", "Address high", "Memory data",
+            "Cursor X", "Cursor Y", "Color", "Control"};
+        for (std::uint16_t i = 0; i < picoRegisters.size(); ++i)
+            appendRegister(picoRegisters[i], static_cast<std::uint16_t>(0xcf00 + i));
+        io += "\nIRQ latch\n";
+        appendRegister("Encoded IRQ", 0xc480);
+        QString trace = "Latest 256 instructions (registers after execution)\n"
+                        "Cycles       PC   Op A  X  Y  SP P\n";
+        for (const auto& entry : machine_.trace(256)) {
+            trace += QString("%1  %2 %3 %4 %5 %6 %7 %8\n")
+                .arg(entry.cycles, 11)
+                .arg(entry.pc, 4, 16, QLatin1Char('0'))
+                .arg(entry.opcode, 2, 16, QLatin1Char('0'))
+                .arg(entry.a, 2, 16, QLatin1Char('0'))
+                .arg(entry.x, 2, 16, QLatin1Char('0'))
+                .arg(entry.y, 2, 16, QLatin1Char('0'))
+                .arg(entry.sp, 2, 16, QLatin1Char('0'))
+                .arg(entry.p, 2, 16, QLatin1Char('0')).toUpper();
+        }
+        QString watches = "Address  Byte\n";
+        for (const auto address : watches_) {
+            const auto value = machine_.peek(address);
+            watches += QString("$%1    %2\n")
+                .arg(address, 4, 16, QLatin1Char('0'))
+                .arg(value ? QString("$%1").arg(*value, 2, 16, QLatin1Char('0')) : "--").toUpper();
+        }
+        QString videoLog = "Latest 256 CPU writes (cycle at instruction start)\n"
+                           "Cycle        Address  Register     Byte\n";
+        const std::array<const char*, 8> videoRegisters{
+            "DATA", "ADDR_LO", "ADDR_HI", "MEM_DATA", "CURSOR_X", "CURSOR_Y", "COLOR", "CONTROL"};
+        for (const auto& entry : machine_.videoLog(256)) {
+            videoLog += QString("%1  $%2    %3 $%4\n")
+                .arg(entry.cycles, 11)
+                .arg(entry.address, 4, 16, QLatin1Char('0'))
+                .arg(QString::fromLatin1(videoRegisters[entry.address & 7]).leftJustified(12, ' '))
+                .arg(entry.value, 2, 16, QLatin1Char('0')).toUpper();
+        }
+        const auto commands = machine_.spriteLog(p65::Machine::spriteLogCapacity);
+        std::array<unsigned, 4> commandCounts{};
+        unsigned invalidCommands = 0;
+        for (const auto& command : commands) {
+            if (command.status != p65::SpriteStatus::Applied) ++invalidCommands;
+            if (command.opcode >= 1 && command.opcode <= 3) ++commandCounts[command.opcode];
+        }
+        videoLog += QString("\nSprite commands retained: upload %1, move %2, multicolor %3, rejected %4\n"
+                            "Latest 64 completions (cycle at final byte's instruction start)\n")
+            .arg(commandCounts[1]).arg(commandCounts[2]).arg(commandCounts[3]).arg(invalidCommands);
+        const auto firstCommand = commands.size() > 64 ? commands.size() - 64 : 0;
+        for (std::size_t i = firstCommand; i < commands.size(); ++i) {
+            const auto& command = commands[i];
+            videoLog += QString("%1  opcode $%2 ").arg(command.cycles, 11)
+                .arg(command.opcode, 2, 16, QLatin1Char('0')).toUpper();
+            if (command.status == p65::SpriteStatus::UnknownOpcode) {
+                videoLog += "unknown opcode\n";
+                continue;
+            }
+            videoLog += QString("sprite %1 x %2 y %3 enable $%4")
+                .arg(command.sprite).arg(command.x).arg(command.y)
+                .arg(command.visible, 2, 16, QLatin1Char('0')).toUpper();
+            if (command.opcode == 1)
+                videoLog += QString(" color $%1").arg(command.color, 2, 16, QLatin1Char('0')).toUpper();
+            videoLog += command.status == p65::SpriteStatus::Applied ? " applied by model\n" : " invalid parameters\n";
+            if (command.bitmapLength != 0) {
+                videoLog += "  Bitmap:";
+                for (std::size_t n = 0; n < command.bitmapLength; ++n)
+                    videoLog += QString(" %1").arg(command.bitmap[n], 2, 16, QLatin1Char('0')).toUpper();
+                videoLog += "\n";
+            }
+        }
+        QImage image(320, 240, QImage::Format_RGB32);
+        auto* pixels = reinterpret_cast<std::uint32_t*>(image.bits());
+        machine_.renderVideo(std::span(pixels, 320 * 240));
+        for (int i = 0; i < 320 * 240; ++i) pixels[i] |= 0xff000000;
+        emit snapshot(registers, memory, disassembly, targets, stack, picoMemory, io, trace, watches, videoLog, image);
+    }
+
+    p65::Machine machine_;
+    std::shared_ptr<std::atomic_bool> pending_;
+    p65::CyclePacer pacer_;
+    QElapsedTimer clock_;
+    QElapsedTimer visualClock_;
+    QElapsedTimer rateClock_;
+    std::uint64_t rateCycles_ = 0;
+    std::optional<std::uint64_t> measuredHz_;
+    QTimer* timer_ = nullptr;
+    bool loaded_ = false;
+    bool running_ = false;
+    struct RunTarget { quint16 address; std::optional<quint8> sp; };
+    std::optional<RunTarget> runUntil_;
+    std::array<RegisterHistory, 6> registerHistory_;
+    quint16 memoryBase_ = 0;
+    quint16 disassemblyBase_ = 0;
+    bool followPc_ = true;
+    std::set<quint16> watches_;
+};
+
+class VideoWindow : public QWidget {
+public:
+    VideoWindow() {
+        setObjectName("picoVideo");
+        setWindowTitle("Project65 — PicoVGA");
+        resize(640, 480);
+        auto* fullscreen = new QShortcut(QKeySequence(Qt::Key_F11), this);
+        connect(fullscreen, &QShortcut::activated, this, [this] { toggleFullScreen(); });
+        auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+        connect(escape, &QShortcut::activated, this, [this] {
+            if (isFullScreen()) showNormal();
+        });
+    }
+    void setFrame(const QImage& frame) { frame_ = frame; update(); }
+    void setIntegerScaling(bool enabled) { integerScaling_ = enabled; update(); }
+    void setSmoothScaling(bool enabled) { smoothScaling_ = enabled; update(); }
+    void setAlwaysOnTop(bool enabled) {
+        const bool visible = isVisible();
+        const auto state = windowState();
+        const auto previousGeometry = geometry();
+        setWindowFlag(Qt::WindowStaysOnTopHint, enabled);
+        if (!(state & (Qt::WindowFullScreen | Qt::WindowMaximized | Qt::WindowMinimized)))
+            setGeometry(previousGeometry);
+        setWindowState(state);
+        if (visible) show();
+    }
+    static QRectF frameRect(const QSize& frame, const QSize& viewport, qreal deviceRatio, bool integerScaling) {
+        if (frame.isEmpty() || viewport.isEmpty() || deviceRatio <= 0) return {};
+        qreal scale = std::min(qreal(viewport.width()) / frame.width(),
+                               qreal(viewport.height()) / frame.height());
+        if (integerScaling) {
+            const qreal physicalScale = std::floor(scale * deviceRatio);
+            if (physicalScale >= 1) {
+                const QSizeF size(frame.width() * physicalScale / deviceRatio,
+                                  frame.height() * physicalScale / deviceRatio);
+                return QRectF(std::floor((viewport.width() * deviceRatio - frame.width() * physicalScale) / 2) / deviceRatio,
+                              std::floor((viewport.height() * deviceRatio - frame.height() * physicalScale) / 2) / deviceRatio,
+                              size.width(), size.height());
+            }
+        }
+        const QSizeF size(frame.width() * scale, frame.height() * scale);
+        return QRectF((viewport.width() - size.width()) / 2,
+                      (viewport.height() - size.height()) / 2, size.width(), size.height());
+    }
+    void toggleFullScreen() {
+        if (isFullScreen()) showNormal();
+        else showFullScreen();
+    }
+    bool saveFrame(const QString& path, QString& error) const {
+        if (frame_.isNull()) {
+            error = "No video frame is available yet.";
+            return false;
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            error = file.errorString();
+            return false;
+        }
+        if (!frame_.save(&file, "PNG")) {
+            error = "Unable to encode the video frame as PNG.";
+            return false;
+        }
+        if (!file.commit()) {
+            error = file.errorString();
+            return false;
+        }
+        return true;
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.fillRect(rect(), Qt::black);
+        if (frame_.isNull()) return;
+        const auto target = frameRect(frame_.size(), size(), devicePixelRatioF(), integerScaling_);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, smoothScaling_);
+        painter.drawImage(target, frame_);
+    }
+private:
+    QImage frame_;
+    bool integerScaling_ = false;
+    bool smoothScaling_ = false;
+};
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(QSettings::Format settingsFormat = QSettings::NativeFormat)
+        : settings_(settingsFormat, QSettings::UserScope, "Project65", "EmulatorDebugStudio") {
+        setWindowTitle("Project65 — Emulator & Debug Studio");
+        resize(1100, 680);
+        setDockNestingEnabled(true);
+        auto* central = new QLabel("Project65\nW65C02 · BigBoard\n\nLoad an 8 KiB ROM to begin.");
+        central->setAlignment(Qt::AlignCenter);
+        setCentralWidget(central);
+
+        registers_ = panel("CPU registers", Qt::RightDockWidgetArea);
+        registers_->setObjectName("registers");
+        auto* memoryDock = new QDockWidget("Memory", this);
+        memoryDock->setObjectName("Memory");
+        auto* memoryWidget = new QWidget;
+        auto* memoryLayout = new QVBoxLayout(memoryWidget);
+        auto* memoryControls = new QWidget;
+        auto* controlsLayout = new QHBoxLayout(memoryControls);
+        controlsLayout->setContentsMargins(0, 0, 0, 0);
+        auto* address = new QLineEdit("0000");
+        address->setPlaceholderText("Hex address");
+        address->setMaximumWidth(110);
+        auto* go = new QPushButton("Go");
+        auto* edit = new QPushButton("Edit RAM byte");
+        auto* dump = new QPushButton("Save RAM");
+        controlsLayout->addWidget(new QLabel("Address"));
+        controlsLayout->addWidget(address);
+        controlsLayout->addWidget(go);
+        controlsLayout->addWidget(edit);
+        controlsLayout->addWidget(dump);
+        controlsLayout->addStretch();
+        memory_ = new QPlainTextEdit;
+        memory_->setReadOnly(true);
+        memory_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        memory_->setObjectName("memory");
+        memoryLayout->setContentsMargins(0, 0, 0, 0);
+        memoryLayout->addWidget(memoryControls);
+        memoryLayout->addWidget(memory_);
+        memoryDock->setWidget(memoryWidget);
+        addDockWidget(Qt::BottomDockWidgetArea, memoryDock);
+        auto* disassemblyDock = new QDockWidget("Disassembly", this);
+        disassemblyDock->setObjectName("Disassembly");
+        auto* disassemblyWidget = new QWidget;
+        auto* disassemblyLayout = new QVBoxLayout(disassemblyWidget);
+        auto* disassemblyControls = new QHBoxLayout;
+        auto* disassemblyAddress = new QLineEdit("E000");
+        disassemblyAddress->setMaximumWidth(110);
+        disassemblyAddress->setObjectName("disassemblyAddress");
+        auto* disassemblyGo = new QPushButton("Go");
+        disassemblyGo->setObjectName("disassemblyGo");
+        auto* disassemblyTarget = new QPushButton("Go to target");
+        disassemblyTarget->setObjectName("disassemblyTarget");
+        auto* runToCursor = new QPushButton("Run to cursor");
+        runToCursor->setObjectName("runToCursor");
+        auto* followPc = new QCheckBox("Follow PC");
+        followPc->setObjectName("followPc");
+        followPc->setChecked(true);
+        disassemblyControls->addWidget(new QLabel("Address"));
+        disassemblyControls->addWidget(disassemblyAddress);
+        disassemblyControls->addWidget(disassemblyGo);
+        disassemblyControls->addWidget(disassemblyTarget);
+        disassemblyControls->addWidget(runToCursor);
+        disassemblyControls->addWidget(followPc);
+        disassemblyControls->addStretch();
+        disassembly_ = new QPlainTextEdit;
+        disassembly_->setObjectName("disassembly");
+        disassembly_->setReadOnly(true);
+        disassembly_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        disassemblyLayout->addLayout(disassemblyControls);
+        disassemblyLayout->addWidget(disassembly_);
+        disassemblyDock->setWidget(disassemblyWidget);
+        addDockWidget(Qt::BottomDockWidgetArea, disassemblyDock);
+        tabifyDockWidget(memoryDock, disassemblyDock);
+        stack_ = panel("Stack", Qt::BottomDockWidgetArea);
+        stack_->setObjectName("stack");
+        tabifyDockWidget(disassemblyDock, findChild<QDockWidget*>("Stack"));
+        picoMemory_ = panel("PicoVGA memory", Qt::BottomDockWidgetArea);
+        picoMemory_->setObjectName("picoMemory");
+        tabifyDockWidget(disassemblyDock, findChild<QDockWidget*>("PicoVGA memory"));
+        auto* videoLogDock = new QDockWidget("PicoVGA writes", this);
+        videoLogDock->setObjectName("PicoVGA writes");
+        auto* videoLogWidget = new QWidget;
+        auto* videoLogLayout = new QVBoxLayout(videoLogWidget);
+        auto* videoLogEnabled = new QCheckBox("Record PicoVGA writes");
+        videoLogEnabled->setObjectName("videoLogEnabled");
+        auto* videoLogClear = new QPushButton("Clear");
+        videoLogClear->setObjectName("videoLogClear");
+        videoLog_ = new QPlainTextEdit;
+        videoLog_->setObjectName("videoLog");
+        videoLog_->setReadOnly(true);
+        videoLog_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        videoLogLayout->addWidget(videoLogEnabled);
+        videoLogLayout->addWidget(videoLogClear);
+        videoLogLayout->addWidget(videoLog_);
+        videoLogDock->setWidget(videoLogWidget);
+        addDockWidget(Qt::BottomDockWidgetArea, videoLogDock);
+        tabifyDockWidget(disassemblyDock, videoLogDock);
+        io_ = panel("I/O registers", Qt::BottomDockWidgetArea);
+        io_->setObjectName("ioRegisters");
+        tabifyDockWidget(disassemblyDock, findChild<QDockWidget*>("I/O registers"));
+        disassemblyDock->raise();
+        auto* serialDock = new QDockWidget("ACIA serial", this);
+        serialDock->setObjectName("ACIA serial");
+        auto* serialWidget = new QWidget;
+        auto* serialLayout = new QVBoxLayout(serialWidget);
+        serialLayout->setContentsMargins(0, 0, 0, 0);
+        auto* serialLog = new QPlainTextEdit;
+        serialLog->setObjectName("serialLog");
+        serialLog->setReadOnly(true);
+        serialLog->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        serialLog->document()->setMaximumBlockCount(2000);
+        auto* serialEntry = new SerialEntry;
+        serialEntry->setObjectName("serialEntry");
+        serialEntry->setMaxLength(4096);
+        serialEntry->setPlaceholderText("Send a line to ACIA");
+        auto* rawSerial = new QCheckBox("Send keys immediately");
+        rawSerial->setObjectName("rawSerial");
+        serialLayout->addWidget(serialLog);
+        serialLayout->addWidget(rawSerial);
+        serialLayout->addWidget(serialEntry);
+        serialDock->setWidget(serialWidget);
+        addDockWidget(Qt::LeftDockWidgetArea, serialDock);
+        auto* breakpointDock = new QDockWidget("Execution breakpoints", this);
+        breakpointDock->setObjectName("Execution breakpoints");
+        auto* breakpointWidget = new QWidget;
+        auto* breakpointLayout = new QVBoxLayout(breakpointWidget);
+        auto* breakpointAddress = new QLineEdit;
+        breakpointAddress->setPlaceholderText("Hex address");
+        auto* breakpointList = new QListWidget;
+        auto* breakpointAdd = new QPushButton("Add");
+        auto* breakpointRemove = new QPushButton("Remove selected");
+        breakpointLayout->addWidget(breakpointAddress);
+        breakpointLayout->addWidget(breakpointList);
+        breakpointLayout->addWidget(breakpointAdd);
+        breakpointLayout->addWidget(breakpointRemove);
+        breakpointDock->setWidget(breakpointWidget);
+        addDockWidget(Qt::RightDockWidgetArea, breakpointDock);
+        auto* cpuDock = findChild<QDockWidget*>("CPU registers");
+        tabifyDockWidget(cpuDock, breakpointDock);
+        auto* accessDock = new QDockWidget("Memory breakpoints", this);
+        accessDock->setObjectName("Memory breakpoints");
+        auto* accessWidget = new QWidget;
+        auto* accessLayout = new QVBoxLayout(accessWidget);
+        auto* accessAddress = new QLineEdit;
+        accessAddress->setObjectName("accessAddress");
+        accessAddress->setPlaceholderText("First hex address");
+        auto* accessEnd = new QLineEdit;
+        accessEnd->setObjectName("accessEnd");
+        accessEnd->setPlaceholderText("Last hex address (optional)");
+        auto* accessType = new QComboBox;
+        accessType->setObjectName("accessType");
+        accessType->addItem("Read", 1);
+        accessType->addItem("Write", 2);
+        accessType->addItem("Read or write", 3);
+        auto* accessList = new QListWidget;
+        accessList->setObjectName("accessList");
+        auto* accessAdd = new QPushButton("Add or update");
+        accessAdd->setObjectName("accessAdd");
+        auto* accessRemove = new QPushButton("Remove selected");
+        accessRemove->setObjectName("accessRemove");
+        accessLayout->addWidget(accessAddress);
+        accessLayout->addWidget(accessEnd);
+        accessLayout->addWidget(accessType);
+        accessLayout->addWidget(accessList);
+        accessLayout->addWidget(accessAdd);
+        accessLayout->addWidget(accessRemove);
+        accessDock->setWidget(accessWidget);
+        addDockWidget(Qt::RightDockWidgetArea, accessDock);
+        tabifyDockWidget(cpuDock, accessDock);
+        auto* watchDock = new QDockWidget("Watch bytes", this);
+        watchDock->setObjectName("Watch bytes");
+        auto* watchWidget = new QWidget;
+        auto* watchLayout = new QVBoxLayout(watchWidget);
+        auto* watchAddress = new QLineEdit;
+        watchAddress->setObjectName("watchAddress");
+        watchAddress->setPlaceholderText("Hex address");
+        auto* watchAdd = new QPushButton("Add");
+        watchAdd->setObjectName("watchAdd");
+        auto* watchRemove = new QPushButton("Remove");
+        watchRemove->setObjectName("watchRemove");
+        watches_ = new QPlainTextEdit;
+        watches_->setObjectName("watches");
+        watches_->setReadOnly(true);
+        watches_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        watchLayout->addWidget(watchAddress);
+        watchLayout->addWidget(watchAdd);
+        watchLayout->addWidget(watchRemove);
+        watchLayout->addWidget(watches_);
+        watchDock->setWidget(watchWidget);
+        addDockWidget(Qt::RightDockWidgetArea, watchDock);
+        tabifyDockWidget(cpuDock, watchDock);
+        trace_ = panel("Instruction trace", Qt::RightDockWidgetArea);
+        trace_->setObjectName("trace");
+        tabifyDockWidget(cpuDock, findChild<QDockWidget*>("Instruction trace"));
+        cpuDock->raise();
+        auto* toolbar = addToolBar("Emulation");
+        toolbar->setMovable(false);
+        auto* open = toolbar->addAction("Open ROM");
+        auto* loadRam = toolbar->addAction("Load RAM");
+        auto* run = toolbar->addAction("Run");
+        auto* pause = toolbar->addAction("Pause");
+        auto* step = toolbar->addAction("Step");
+        auto* stepOver = toolbar->addAction("Step over");
+        stepOver->setObjectName("stepOver");
+        auto* reset = toolbar->addAction("Reset");
+        auto* video = toolbar->addAction("PicoVGA");
+        toolbar->addSeparator();
+        toolbar->addWidget(new QLabel("Speed "));
+        auto* speed = new QComboBox;
+        speed->setObjectName("speed");
+        for (const auto& option : std::initializer_list<std::pair<const char*, int>>{
+                 {"0.1×", 100000}, {"0.25×", 250000}, {"0.5×", 500000}, {"1×", 1000000},
+                 {"2×", 2000000}, {"4×", 4000000}, {"10×", 10000000}, {"Unlimited", 0},
+                 {"Custom clock...", -1}})
+            speed->addItem(QString::fromUtf8(option.first), option.second);
+        speed->setCurrentIndex(3);
+        toolbar->addWidget(speed);
+        auto* traceEnabled = new QCheckBox("Trace");
+        traceEnabled->setObjectName("traceEnabled");
+        toolbar->addWidget(traceEnabled);
+        auto* clearTrace = toolbar->addAction("Clear trace");
+        clearTrace->setObjectName("clearTrace");
+        run->setObjectName("run");
+        pause->setObjectName("pause");
+        step->setObjectName("step");
+        reset->setObjectName("reset");
+        video->setObjectName("video");
+        auto* fileMenu = menuBar()->addMenu("File");
+        fileMenu->addAction(open);
+        fileMenu->addAction(loadRam);
+        auto* loadHex = fileMenu->addAction("Load Intel HEX...");
+        loadHex->setObjectName("loadHex");
+        auto* loadPrg = fileMenu->addAction("Load PRG...");
+        auto* loadSRecord = fileMenu->addAction("Load Motorola S-record...");
+        auto* exportTrace = fileMenu->addAction("Save instruction trace...");
+        auto* exportDisassembly = fileMenu->addAction("Save visible disassembly...");
+        auto* exportRamRange = fileMenu->addAction("Save RAM range...");
+        auto* exportRom = fileMenu->addAction("Save ROM...");
+        auto* quit = fileMenu->addAction("Quit");
+        connect(quit, &QAction::triggered, this, &QWidget::close);
+        connect(exportTrace, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "Save instruction trace", {}, "CSV files (*.csv)");
+            if (!path.isEmpty()) emit exportTraceRequested(path);
+        });
+        connect(exportDisassembly, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "Save visible disassembly", {}, "Text files (*.txt)");
+            if (!path.isEmpty()) emit saveDisassemblyRequested(path);
+        });
+        connect(exportRamRange, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const auto firstInput = QInputDialog::getText(this, "Save RAM range", "First address (hex):",
+                                                        QLineEdit::Normal, "0000", &ok);
+            if (!ok) return;
+            bool valid = false;
+            const auto first = firstInput.trimmed().toUInt(&valid, 16);
+            if (!valid || first > 0xbfff) {
+                QMessageBox::warning(this, "Save RAM range", "First address must be between 0000 and BFFF.");
+                return;
+            }
+            const auto lastInput = QInputDialog::getText(this, "Save RAM range", "Last address (hex, inclusive):",
+                                                       QLineEdit::Normal, "BFFF", &ok);
+            if (!ok) return;
+            const auto last = lastInput.trimmed().toUInt(&valid, 16);
+            if (!valid || last > 0xbfff || last < first) {
+                QMessageBox::warning(this, "Save RAM range", "Last address must be between the first address and BFFF.");
+                return;
+            }
+            const auto path = QFileDialog::getSaveFileName(this, "Save RAM range", {}, "Binary files (*.bin);;All files (*)");
+            if (!path.isEmpty()) emit dumpRamRangeRequested(path, static_cast<quint16>(first), static_cast<quint16>(last));
+        });
+        connect(exportRom, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "Save ROM", {}, "Binary files (*.bin);;All files (*)");
+            if (!path.isEmpty()) emit dumpRomRequested(path);
+        });
+        connect(this, &MainWindow::saveDisassemblyRequested, this, [this](const QString& path) {
+            saveBytes(path, disassembly_->toPlainText().toUtf8(), "Disassembly");
+        });
+        auto* viewMenu = menuBar()->addMenu("View");
+        viewMenu->addAction(video);
+        auto* fullscreenVideo = viewMenu->addAction("Toggle PicoVGA fullscreen");
+        fullscreenVideo->setObjectName("fullscreenVideo");
+        auto* integerVideo = viewMenu->addAction("Integer PicoVGA scaling");
+        integerVideo->setObjectName("integerVideo");
+        integerVideo->setCheckable(true);
+        auto* smoothVideo = viewMenu->addAction("Smooth PicoVGA scaling");
+        smoothVideo->setObjectName("smoothVideo");
+        smoothVideo->setCheckable(true);
+        auto* onTopVideo = viewMenu->addAction("PicoVGA always on top");
+        onTopVideo->setObjectName("onTopVideo");
+        onTopVideo->setCheckable(true);
+        auto* spriteProtocol = viewMenu->addAction("PicoVGA sprite protocol");
+        spriteProtocol->setObjectName("spriteProtocol");
+        spriteProtocol->setCheckable(true);
+        spriteProtocol->setChecked(true);
+        spriteProtocol->setToolTip("Enable ESC sprite packets for newer firmware; changing this clears sprites and partial packets.");
+        auto* saveFrame = viewMenu->addAction("Save PicoVGA frame...");
+        auto* editPicoCell = viewMenu->addAction("Edit PicoVGA cell...");
+        auto* importPicoMemory = viewMenu->addAction("Import PicoVGA memory...");
+        auto* exportPicoMemory = viewMenu->addAction("Export PicoVGA memory...");
+        auto* debugMenu = menuBar()->addMenu("Debug");
+        auto* editRegister = debugMenu->addAction("Edit CPU register...");
+        auto* editFlag = debugMenu->addAction("Set CPU flag...");
+        auto* runUntilAddress = debugMenu->addAction("Run until address...");
+        connect(video, &QAction::triggered, this, [this] { video_.show(); video_.raise(); });
+        connect(fullscreenVideo, &QAction::triggered, this, [this] { video_.toggleFullScreen(); });
+        connect(integerVideo, &QAction::toggled, this, [this](bool enabled) { video_.setIntegerScaling(enabled); });
+        connect(smoothVideo, &QAction::toggled, this, [this](bool enabled) { video_.setSmoothScaling(enabled); });
+        connect(onTopVideo, &QAction::toggled, this, [this](bool enabled) { video_.setAlwaysOnTop(enabled); });
+        connect(integerVideo, &QAction::toggled, this, [this](bool enabled) { settings_.setValue("video/integerScaling", enabled); });
+        connect(smoothVideo, &QAction::toggled, this, [this](bool enabled) { settings_.setValue("video/smoothScaling", enabled); });
+        connect(onTopVideo, &QAction::toggled, this, [this](bool enabled) { settings_.setValue("video/alwaysOnTop", enabled); });
+        connect(spriteProtocol, &QAction::toggled, this, [this](bool enabled) { settings_.setValue("video/spriteProtocol", enabled); });
+        connect(saveFrame, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "Save PicoVGA frame", {}, "PNG images (*.png)");
+            if (path.isEmpty()) return;
+            QString error;
+            if (!video_.saveFrame(path, error)) QMessageBox::critical(this, "Save PicoVGA frame", error);
+        });
+        connect(editPicoCell, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const auto cell = QInputDialog::getText(this, "Edit PicoVGA cell",
+                "Hex cell index ($000–$3E7):", QLineEdit::Normal, "000", &ok);
+            if (!ok) return;
+            bool valid = false;
+            const auto index = cell.trimmed().toUInt(&valid, 16);
+            if (!valid || index >= 1000) {
+                QMessageBox::warning(this, "Edit PicoVGA cell", "Cell index must be hexadecimal 000–3E7.");
+                return;
+            }
+            const auto characterText = QInputDialog::getText(this, "Edit PicoVGA cell",
+                "Hex character byte:", QLineEdit::Normal, "20", &ok);
+            if (!ok) return;
+            const auto character = characterText.trimmed().toUInt(&valid, 16);
+            if (!valid || character > 0xff) {
+                QMessageBox::warning(this, "Edit PicoVGA cell", "Character must be hexadecimal 00–FF.");
+                return;
+            }
+            const auto attributeText = QInputDialog::getText(this, "Edit PicoVGA cell",
+                "Hex attribute byte:", QLineEdit::Normal, "02", &ok);
+            if (!ok) return;
+            const auto attribute = attributeText.trimmed().toUInt(&valid, 16);
+            if (!valid || attribute > 0xff) {
+                QMessageBox::warning(this, "Edit PicoVGA cell", "Attribute must be hexadecimal 00–FF.");
+                return;
+            }
+            emit editPicoCellRequested(static_cast<quint16>(index),
+                static_cast<quint8>(character), static_cast<quint8>(attribute));
+        });
+        connect(importPicoMemory, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Import PicoVGA memory", {}, "Binary files (*.bin);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray bytes;
+            QString error;
+            if (!readBoundedFile(file, 2000, bytes, error)) {
+                QMessageBox::critical(this, "Import PicoVGA memory", error);
+                return;
+            }
+            if (bytes.size() != 2000) {
+                QMessageBox::warning(this, "Import PicoVGA memory", "The image must contain exactly 2000 bytes.");
+                return;
+            }
+            emit loadPicoMemoryRequested(bytes);
+        });
+        connect(exportPicoMemory, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "Export PicoVGA memory", {}, "Binary files (*.bin);;All files (*)");
+            if (!path.isEmpty()) emit dumpPicoMemoryRequested(path);
+        });
+        connect(editRegister, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const auto name = QInputDialog::getItem(this, "Edit CPU register", "Register:",
+                {"A", "X", "Y", "SP", "P", "PC"}, 0, false, &ok);
+            if (!ok) return;
+            const auto input = QInputDialog::getText(this, "Edit CPU register",
+                name == "PC" ? "Hex value (0000–FFFF):" : "Hex value (00–FF):",
+                QLineEdit::Normal, {}, &ok);
+            if (!ok) return;
+            bool valid = false;
+            const auto value = input.trimmed().toUInt(&valid, 16);
+            if (!valid || value > (name == "PC" ? 0xffffu : 0xffu)) {
+                QMessageBox::warning(this, "Edit CPU register", "Invalid hexadecimal register value.");
+                return;
+            }
+            emit editRegisterRequested(name, static_cast<quint16>(value));
+        });
+        connect(editFlag, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const auto flag = QInputDialog::getItem(this, "Set CPU flag", "Flag:",
+                {"N", "V", "D", "I", "Z", "C"}, 0, false, &ok);
+            if (!ok) return;
+            const auto state = QInputDialog::getItem(this, "Set CPU flag", "Value:",
+                {"Clear", "Set"}, 0, false, &ok);
+            if (!ok) return;
+            quint8 mask = 0;
+            if (flag == "N") mask = 0x80;
+            else if (flag == "V") mask = 0x40;
+            else if (flag == "D") mask = 0x08;
+            else if (flag == "I") mask = 0x04;
+            else if (flag == "Z") mask = 0x02;
+            else if (flag == "C") mask = 0x01;
+            emit setFlagRequested(mask, state == "Set");
+        });
+        connect(runUntilAddress, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const auto input = QInputDialog::getText(this, "Run until address", "Hex address:",
+                                                    QLineEdit::Normal, {}, &ok);
+            if (!ok) return;
+            bool valid = false;
+            const auto address = input.trimmed().toUInt(&valid, 16);
+            if (!valid || address > 0xffff) {
+                QMessageBox::warning(this, "Run until address", "Enter a hexadecimal address between 0000 and FFFF.");
+                return;
+            }
+            emit runUntilRequested(static_cast<quint16>(address));
+        });
+        connect(open, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Open ROM", {}, "ROM images (*.bin *.rom);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray bytes;
+            QString error;
+            if (!readBoundedFile(file, 8192, bytes, error)) {
+                QMessageBox::critical(this, "ROM", error);
+                return;
+            }
+            if (bytes.size() != 8192) {
+                QMessageBox::warning(this, "ROM", "ROM must contain exactly 8192 bytes.");
+                return;
+            }
+            emit loadRequested(bytes);
+        });
+        connect(loadRam, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Load RAM", {}, "Binary files (*.bin);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray bytes;
+            QString error;
+            if (!readBoundedFile(file, 0xc000, bytes, error)) {
+                QMessageBox::critical(this, "Load RAM", error);
+                return;
+            }
+            if (bytes.isEmpty()) {
+                QMessageBox::warning(this, "Load RAM", "The binary must not be empty.");
+                return;
+            }
+            bool ok = false;
+            const auto input = QInputDialog::getText(this, "Load RAM", "Hex load address ($0000–$BFFF):",
+                                                     QLineEdit::Normal, "0200", &ok);
+            if (!ok) return;
+            bool valid = false;
+            const auto address = input.trimmed().toUInt(&valid, 16);
+            if (!valid || address > 0xbfff) {
+                QMessageBox::warning(this, "Load RAM", "Address must be hexadecimal RAM address 0000–BFFF.");
+                return;
+            }
+            const bool setPc = QMessageBox::question(this, "Load RAM", "Set PC to the load address?")
+                               == QMessageBox::Yes;
+            emit loadRamRequested(bytes, static_cast<quint16>(address), setPc);
+        });
+        connect(loadHex, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Load Intel HEX", {}, "Intel HEX files (*.hex *.ihex);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray bytes;
+            QString error;
+            if (!readBoundedFile(file, 1024 * 1024, bytes, error)) {
+                QMessageBox::critical(this, "Load Intel HEX", error);
+                return;
+            }
+            const bool setPc = QMessageBox::question(this, "Load Intel HEX",
+                "Set PC to the start address, or the first data address if none is specified?") == QMessageBox::Yes;
+            emit loadHexRequested(bytes, setPc);
+        });
+        connect(loadPrg, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Load PRG", {}, "PRG files (*.prg);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray bytes;
+            QString error;
+            if (!readBoundedFile(file, 0xc002, bytes, error)) {
+                QMessageBox::critical(this, "Load PRG", error);
+                return;
+            }
+            try {
+                const auto input = std::span(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                                             static_cast<std::size_t>(bytes.size()));
+                const auto program = p65::parsePrg(input);
+                const bool setPc = QMessageBox::question(this, "Load PRG", "Set PC to the load address?")
+                                   == QMessageBox::Yes;
+                emit loadRamRequested(QByteArray(reinterpret_cast<const char*>(program.bytes.data()),
+                                                static_cast<qsizetype>(program.bytes.size())),
+                                      program.address, setPc);
+            } catch (const std::invalid_argument& ex) {
+                QMessageBox::warning(this, "Load PRG", QString::fromUtf8(ex.what()));
+            }
+        });
+        connect(loadSRecord, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, "Load S-record", {}, "S-record files (*.s19 *.s28 *.s37 *.srec *.mot);;All files (*)");
+            if (path.isEmpty()) return;
+            QFile file(path);
+            QByteArray bytes;
+            QString error;
+            if (!readBoundedFile(file, 1024 * 1024, bytes, error)) {
+                QMessageBox::critical(this, "Load S-record", error);
+                return;
+            }
+            const bool setPc = QMessageBox::question(this, "Load S-record", "Set PC to the start address?")
+                               == QMessageBox::Yes;
+            emit loadSRecordRequested(bytes, setPc);
+        });
+
+        auto pending = std::make_shared<std::atomic_bool>(false);
+        auto* worker = new EmulatorWorker(pending);
+        worker->moveToThread(&thread_);
+        connect(&thread_, &QThread::started, worker, &EmulatorWorker::start);
+        connect(&thread_, &QThread::finished, worker, &QObject::deleteLater);
+        connect(this, &MainWindow::loadRequested, worker, &EmulatorWorker::loadRom);
+        connect(this, &MainWindow::serialRequested, worker, &EmulatorWorker::serialInput);
+        connect(this, &MainWindow::selectMemoryRequested, worker, &EmulatorWorker::selectMemory);
+        connect(this, &MainWindow::selectDisassemblyRequested, worker, &EmulatorWorker::selectDisassembly);
+        connect(this, &MainWindow::freezeDisassemblyRequested, worker, &EmulatorWorker::freezeDisassembly);
+        connect(this, &MainWindow::watchRequested, worker, &EmulatorWorker::setMemoryWatch);
+        const auto updateWatch = [this, watchAddress](bool enabled) {
+            bool valid = false;
+            const auto address = watchAddress->text().trimmed().toUInt(&valid, 16);
+            if (!valid || address > 0xffff) {
+                QMessageBox::warning(this, "Watch bytes", "Enter a hexadecimal address between 0000 and FFFF.");
+                return;
+            }
+            emit watchRequested(static_cast<quint16>(address), enabled);
+        };
+        connect(watchAdd, &QPushButton::clicked, this, [updateWatch] { updateWatch(true); });
+        connect(watchRemove, &QPushButton::clicked, this, [updateWatch] { updateWatch(false); });
+        connect(this, &MainWindow::writeMemoryRequested, worker, &EmulatorWorker::writeMemory);
+        connect(this, &MainWindow::editPicoCellRequested, worker, &EmulatorWorker::editPicoCell);
+        connect(this, &MainWindow::loadPicoMemoryRequested, worker, &EmulatorWorker::loadPicoMemory);
+        connect(this, &MainWindow::dumpPicoMemoryRequested, worker, &EmulatorWorker::dumpPicoMemory);
+        connect(this, &MainWindow::editRegisterRequested, worker, &EmulatorWorker::editRegister);
+        connect(this, &MainWindow::setFlagRequested, worker, &EmulatorWorker::setFlag);
+        connect(this, &MainWindow::dumpRamRequested, worker, &EmulatorWorker::dumpRam);
+        connect(this, &MainWindow::dumpRamRangeRequested, worker, &EmulatorWorker::dumpRamRange);
+        connect(this, &MainWindow::dumpRomRequested, worker, &EmulatorWorker::dumpRom);
+        connect(this, &MainWindow::loadRamRequested, worker, &EmulatorWorker::loadRam);
+        connect(this, &MainWindow::loadHexRequested, worker, &EmulatorWorker::loadHex);
+        connect(this, &MainWindow::loadSRecordRequested, worker, &EmulatorWorker::loadSRecord);
+        connect(this, &MainWindow::breakpointRequested, worker, &EmulatorWorker::setBreakpoint);
+        connect(this, &MainWindow::watchpointRequested, worker, &EmulatorWorker::setWatchpoint);
+        connect(this, &MainWindow::runUntilRequested, worker, &EmulatorWorker::runUntil);
+        connect(this, &MainWindow::speedRequested, worker, &EmulatorWorker::setSpeed);
+        connect(traceEnabled, &QCheckBox::toggled, worker, &EmulatorWorker::setTraceEnabled);
+        connect(videoLogEnabled, &QCheckBox::toggled, worker, &EmulatorWorker::setVideoLogEnabled);
+        connect(spriteProtocol, &QAction::toggled, worker, &EmulatorWorker::setSpriteProtocol);
+        connect(videoLogClear, &QPushButton::clicked, worker, &EmulatorWorker::clearVideoLog);
+        connect(clearTrace, &QAction::triggered, worker, &EmulatorWorker::clearTrace);
+        connect(this, &MainWindow::exportTraceRequested, worker, &EmulatorWorker::exportTrace);
+        connect(speed, &QComboBox::currentIndexChanged, this, [this, speed, lastIndex = 3](int index) mutable {
+            const int selected = speed->itemData(index).toInt();
+            if (selected < 0) {
+                bool ok = false;
+                const int hz = QInputDialog::getInt(this, "Custom clock",
+                    "Target CPU frequency in Hz (1–100000000):", 1000000, 1, 100000000, 1, &ok);
+                if (!ok) {
+                    const QSignalBlocker blocker(speed);
+                    speed->setCurrentIndex(lastIndex);
+                    return;
+                }
+                speed->setItemText(index, QString("Custom: %1 Hz").arg(hz));
+                lastIndex = index;
+                emit speedRequested(static_cast<unsigned>(hz));
+                return;
+            }
+            lastIndex = index;
+            emit speedRequested(static_cast<unsigned>(selected));
+        });
+        connect(breakpointAdd, &QPushButton::clicked, this, [this, breakpointAddress, breakpointList] {
+            bool valid = false;
+            const auto address = breakpointAddress->text().trimmed().toUInt(&valid, 16);
+            if (!valid || address > 0xffff) {
+                QMessageBox::warning(this, "Breakpoint", "Enter a hexadecimal address between 0000 and FFFF.");
+                return;
+            }
+            const auto label = QString("%1").arg(address, 4, 16, QLatin1Char('0')).toUpper();
+            if (breakpointList->findItems(label, Qt::MatchExactly).isEmpty()) {
+                breakpointList->addItem(label);
+                emit breakpointRequested(static_cast<quint16>(address), true);
+            }
+        });
+        connect(breakpointRemove, &QPushButton::clicked, this, [this, breakpointList] {
+            auto* item = breakpointList->currentItem();
+            if (!item) return;
+            const auto address = item->text().toUShort(nullptr, 16);
+            emit breakpointRequested(address, false);
+            delete breakpointList->takeItem(breakpointList->row(item));
+        });
+        connect(accessAdd, &QPushButton::clicked, this, [this, accessAddress, accessEnd, accessType, accessList] {
+            bool valid = false;
+            const auto address = accessAddress->text().trimmed().toUInt(&valid, 16);
+            if (!valid || address > 0xffff) {
+                QMessageBox::warning(this, "Memory breakpoint", "Enter a hexadecimal address between 0000 and FFFF.");
+                return;
+            }
+            auto end = address;
+            if (!accessEnd->text().trimmed().isEmpty()) {
+                end = accessEnd->text().trimmed().toUInt(&valid, 16);
+                if (!valid || end > 0xffff || end < address) {
+                    QMessageBox::warning(this, "Memory breakpoint", "Last address must be hexadecimal and not less than the first.");
+                    return;
+                }
+            }
+            QListWidgetItem* item = nullptr;
+            for (int i = 0; i < accessList->count(); ++i)
+                if (accessList->item(i)->data(Qt::UserRole).toUInt() == address
+                    && accessList->item(i)->data(Qt::UserRole + 1).toUInt() == end) item = accessList->item(i);
+            if (!item) {
+                if (accessList->count() >= static_cast<int>(p65::Machine::watchpointLimit)) {
+                    QMessageBox::warning(this, "Memory breakpoint", "At most 64 memory breakpoints are supported.");
+                    return;
+                }
+                item = new QListWidgetItem(accessList);
+                item->setData(Qt::UserRole, address);
+                item->setData(Qt::UserRole + 1, end);
+            }
+            const auto first = QString("$%1").arg(address, 4, 16, QLatin1Char('0')).toUpper();
+            const auto last = QString("$%1").arg(end, 4, 16, QLatin1Char('0')).toUpper();
+            item->setText(first + (address == end ? "" : "–" + last) + "  " + accessType->currentText().toLower());
+            emit watchpointRequested(static_cast<quint16>(address), static_cast<quint16>(end),
+                                     static_cast<quint8>(accessType->currentData().toUInt()));
+        });
+        connect(accessRemove, &QPushButton::clicked, this, [this, accessList] {
+            auto* item = accessList->currentItem();
+            if (!item) return;
+            emit watchpointRequested(static_cast<quint16>(item->data(Qt::UserRole).toUInt()),
+                                     static_cast<quint16>(item->data(Qt::UserRole + 1).toUInt()), 0);
+            delete accessList->takeItem(accessList->row(item));
+        });
+        connect(go, &QPushButton::clicked, this, [this, address] {
+            bool ok = false;
+            const auto value = address->text().trimmed().toUInt(&ok, 16);
+            if (!ok || value > 0xffff) {
+                QMessageBox::warning(this, "Memory", "Enter a hexadecimal address between 0000 and FFFF.");
+                return;
+            }
+            emit selectMemoryRequested(static_cast<quint16>(value));
+        });
+        connect(disassemblyGo, &QPushButton::clicked, this, [this, disassemblyAddress, followPc] {
+            bool ok = false;
+            const auto value = disassemblyAddress->text().trimmed().toUInt(&ok, 16);
+            if (!ok || value > 0xffff) {
+                QMessageBox::warning(this, "Disassembly", "Enter a hexadecimal address between 0000 and FFFF.");
+                return;
+            }
+            followPc->setChecked(false);
+            emit selectDisassemblyRequested(static_cast<quint16>(value), false);
+        });
+        connect(followPc, &QCheckBox::toggled, this, [this](bool checked) {
+            if (checked) emit selectDisassemblyRequested(0, true);
+            else emit freezeDisassemblyRequested();
+        });
+        connect(disassemblyTarget, &QPushButton::clicked, this, [this, disassemblyAddress, followPc] {
+            const auto row = disassembly_->textCursor().blockNumber() - 1;
+            if (row < 0 || row >= disassemblyTargets_.size() || disassemblyTargets_[row] < 0) {
+                statusBar()->showMessage("Select a branch, direct JMP or JSR with a known target.");
+                return;
+            }
+            const auto target = static_cast<quint16>(disassemblyTargets_[row]);
+            disassemblyAddress->setText(QString("%1").arg(target, 4, 16, QLatin1Char('0')).toUpper());
+            followPc->setChecked(false);
+            emit selectDisassemblyRequested(target, false);
+        });
+        connect(runToCursor, &QPushButton::clicked, this, [this] {
+            const auto cursor = disassembly_->textCursor();
+            bool valid = false;
+            const auto address = cursor.block().text().mid(4, 4).toUInt(&valid, 16);
+            if (cursor.blockNumber() == 0 || !valid || address > 0xffff) {
+                statusBar()->showMessage("Select an instruction in the disassembly.");
+                return;
+            }
+            emit runUntilRequested(static_cast<quint16>(address));
+        });
+        connect(edit, &QPushButton::clicked, this, [this] {
+            bool ok = false;
+            const auto address = QInputDialog::getText(this, "Edit RAM", "Hex address ($0000–$BFFF):", QLineEdit::Normal, {}, &ok);
+            if (!ok) return;
+            bool valid = false;
+            const auto location = address.trimmed().toUInt(&valid, 16);
+            if (!valid || location > 0xbfff) {
+                QMessageBox::warning(this, "Memory", "Address must be hexadecimal RAM address 0000–BFFF.");
+                return;
+            }
+            const auto byte = QInputDialog::getText(this, "Edit RAM", "Hex byte:", QLineEdit::Normal, {}, &ok);
+            if (!ok) return;
+            const auto value = byte.trimmed().toUInt(&valid, 16);
+            if (!valid || value > 0xff) {
+                QMessageBox::warning(this, "Memory", "Value must be a hexadecimal byte 00–FF.");
+                return;
+            }
+            emit writeMemoryRequested(static_cast<quint16>(location), static_cast<quint8>(value));
+        });
+        connect(dump, &QPushButton::clicked, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "Save RAM", {}, "Binary files (*.bin);;All files (*)");
+            if (!path.isEmpty()) emit dumpRamRequested(path);
+        });
+        connect(serialEntry, &QLineEdit::returnPressed, this, [this, serialEntry] {
+            for (const auto character : serialEntry->text()) {
+                if (character.unicode() > 0xff) {
+                    statusBar()->showMessage("Serial input accepts Latin-1 characters only.");
+                    return;
+                }
+            }
+            QByteArray data = serialEntry->text().toLatin1();
+            data.append('\r');
+            emit serialRequested(data);
+            serialEntry->clear();
+        });
+        connect(rawSerial, &QCheckBox::toggled, serialEntry, &SerialEntry::setRaw);
+        connect(serialEntry, &SerialEntry::bytesReady, this, &MainWindow::serialRequested);
+        connect(serialEntry, &SerialEntry::invalidInput, this, [this] {
+            statusBar()->showMessage("Serial input accepts at most 4096 Latin-1 characters at once.");
+        });
+        connect(run, &QAction::triggered, worker, &EmulatorWorker::run);
+        connect(pause, &QAction::triggered, worker, &EmulatorWorker::pause);
+        connect(step, &QAction::triggered, worker, &EmulatorWorker::step);
+        connect(stepOver, &QAction::triggered, worker, &EmulatorWorker::stepOver);
+        connect(reset, &QAction::triggered, worker, &EmulatorWorker::reset);
+        connect(worker, &EmulatorWorker::status, this, [this](const QString& text) {
+            statusBar()->showMessage(text);
+        });
+        connect(worker, &EmulatorWorker::error, this, [this](const QString& e) {
+            QMessageBox::warning(this, "Emulator", e);
+        });
+        connect(worker, &EmulatorWorker::serialOutput, this, [serialLog](const QByteArray& bytes) {
+            serialLog->moveCursor(QTextCursor::End);
+            serialLog->insertPlainText(QString::fromLatin1(bytes));
+        });
+        connect(worker, &EmulatorWorker::ramDump, this, [this](const QString& path, const QByteArray& bytes) {
+            saveBytes(path, bytes, "RAM");
+        });
+        connect(worker, &EmulatorWorker::romDump, this, [this](const QString& path, const QByteArray& bytes) {
+            saveBytes(path, bytes, "ROM");
+        });
+        connect(worker, &EmulatorWorker::picoMemoryDump, this, [this](const QString& path, const QByteArray& bytes) {
+            saveBytes(path, bytes, "PicoVGA memory");
+        });
+        connect(worker, &EmulatorWorker::traceDump, this, [this](const QString& path, const QByteArray& bytes) {
+            saveBytes(path, bytes, "Trace");
+        });
+        connect(worker, &EmulatorWorker::snapshot, this, [this, pending](const QString& r, const QString& m, const QString& d, const QVector<int>& targets, const QString& stack, const QString& picoMemory, const QString& io, const QString& trace, const QString& watches, const QString& videoLog, const QImage& frame) {
+            const auto updateText = [](QPlainTextEdit* view, const QString& text) {
+                if (view->toPlainText() == text) return;
+                const int vertical = view->verticalScrollBar()->value();
+                const int horizontal = view->horizontalScrollBar()->value();
+                const int position = view->textCursor().position();
+                view->setPlainText(text);
+                auto cursor = view->textCursor();
+                cursor.setPosition(std::min(position, static_cast<int>(text.size())));
+                view->setTextCursor(cursor);
+                view->verticalScrollBar()->setValue(vertical);
+                view->horizontalScrollBar()->setValue(horizontal);
+            };
+            updateText(registers_, r);
+            updateText(memory_, m);
+            updateText(disassembly_, d);
+            disassemblyTargets_ = targets;
+            updateText(stack_, stack);
+            updateText(picoMemory_, picoMemory);
+            updateText(io_, io);
+            updateText(trace_, trace);
+            updateText(watches_, watches);
+            updateText(videoLog_, videoLog);
+            video_.setFrame(frame);
+            pending->store(false);
+        });
+        settings_.setFallbacksEnabled(false);
+        integerVideo->setChecked(settings_.value("video/integerScaling", false).toBool());
+        smoothVideo->setChecked(settings_.value("video/smoothScaling", false).toBool());
+        onTopVideo->setChecked(settings_.value("video/alwaysOnTop", false).toBool());
+        spriteProtocol->setChecked(settings_.value("video/spriteProtocol", true).toBool());
+        const auto geometry = settings_.value("window/geometry").toByteArray();
+        const auto layout = settings_.value("window/layout").toByteArray();
+        const auto videoGeometry = settings_.value("video/geometry").toByteArray();
+        bool validLayout = true;
+        if (!geometry.isEmpty()) validLayout = restoreGeometry(geometry) && validLayout;
+        if (!layout.isEmpty()) validLayout = restoreState(layout, 1) && validLayout;
+        if (!videoGeometry.isEmpty()) validLayout = video_.restoreGeometry(videoGeometry) && validLayout;
+        statusBar()->showMessage(validLayout ? "Load a ROM to begin"
+                                            : "Saved window layout is invalid; check window positions.");
+        thread_.start();
+        video_.show();
+    }
+    ~MainWindow() override {
+        thread_.quit();
+        thread_.wait();
+    }
+signals:
+    void loadRequested(const QByteArray& bytes);
+    void serialRequested(const QByteArray& bytes);
+    void selectMemoryRequested(quint16 address);
+    void selectDisassemblyRequested(quint16 address, bool follow);
+    void freezeDisassemblyRequested();
+    void watchRequested(quint16 address, bool enabled);
+    void writeMemoryRequested(quint16 address, quint8 value);
+    void editPicoCellRequested(quint16 index, quint8 character, quint8 attribute);
+    void loadPicoMemoryRequested(const QByteArray& data);
+    void dumpPicoMemoryRequested(const QString& path);
+    void editRegisterRequested(const QString& name, quint16 value);
+    void setFlagRequested(quint8 mask, bool enabled);
+    void dumpRamRequested(const QString& path);
+    void dumpRamRangeRequested(const QString& path, quint16 first, quint16 last);
+    void dumpRomRequested(const QString& path);
+    void loadRamRequested(const QByteArray& bytes, quint16 address, bool setPc);
+    void loadHexRequested(const QByteArray& bytes, bool setPc);
+    void loadSRecordRequested(const QByteArray& bytes, bool setPc);
+    void breakpointRequested(quint16 address, bool enabled);
+    void watchpointRequested(quint16 first, quint16 last, quint8 access);
+    void runUntilRequested(quint16 address);
+    void speedRequested(unsigned frequencyHz);
+    void exportTraceRequested(const QString& path);
+    void saveDisassemblyRequested(const QString& path);
+protected:
+    void closeEvent(QCloseEvent* event) override {
+        settings_.setValue("window/geometry", saveGeometry());
+        settings_.setValue("window/layout", saveState(1));
+        settings_.setValue("video/geometry", video_.saveGeometry());
+        settings_.sync();
+        if (settings_.status() != QSettings::NoError)
+            QMessageBox::warning(this, "Save layout", "Unable to save the window layout.");
+        video_.close();
+        QMainWindow::closeEvent(event);
+    }
+private:
+    void saveBytes(const QString& path, const QByteArray& bytes, const QString& kind) {
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+            QMessageBox::critical(this, "Save " + kind, file.errorString());
+            return;
+        }
+        statusBar()->showMessage(kind + " saved to " + path);
+    }
+
+    QPlainTextEdit* panel(const QString& title, Qt::DockWidgetArea area) {
+        auto* dock = new QDockWidget(title, this);
+        dock->setObjectName(title);
+        auto* text = new QPlainTextEdit;
+        text->setReadOnly(true);
+        text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        dock->setWidget(text);
+        addDockWidget(area, dock);
+        return text;
+    }
+    QThread thread_;
+    QSettings settings_;
+    VideoWindow video_;
+    QPlainTextEdit* registers_ = nullptr;
+    QPlainTextEdit* memory_ = nullptr;
+    QPlainTextEdit* disassembly_ = nullptr;
+    QPlainTextEdit* stack_ = nullptr;
+    QPlainTextEdit* picoMemory_ = nullptr;
+    QPlainTextEdit* io_ = nullptr;
+    QPlainTextEdit* trace_ = nullptr;
+    QPlainTextEdit* watches_ = nullptr;
+    QPlainTextEdit* videoLog_ = nullptr;
+    QVector<int> disassemblyTargets_;
+};
+
+#ifndef P65_STUDIO_TEST
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    app.setStyleSheet(
+        "QMainWindow,QWidget { background:#151b29; color:#e4e9f4; }"
+        "QToolBar,QMenuBar,QStatusBar { background:#20293b; padding:4px; }"
+        "QToolButton,QMenu::item { padding:6px 12px; }"
+        "QToolButton:hover,QMenu::item:selected { background:#514283; }"
+        "QDockWidget::title { background:#2c3650; padding:6px; }"
+        "QPlainTextEdit { background:#0e1420; border:1px solid #35415a; padding:8px; }");
+    MainWindow window;
+    window.show();
+    return app.exec();
+}
+#else
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    QTemporaryDir settingsTemp;
+    if (!settingsTemp.isValid()) return 53;
+    {
+        QFile file(settingsTemp.filePath("bounded.bin"));
+        if (!file.open(QIODevice::WriteOnly) || file.write("123456", 6) != 6) return 75;
+        file.close();
+        QByteArray bytes;
+        QString error;
+        if (readBoundedFile(file, 5, bytes, error) || !error.contains("limit")) return 76;
+        file.close();
+        if (!readBoundedFile(file, 6, bytes, error) || bytes != QByteArray("123456")) return 77;
+    }
+    {
+        EmulatorWorker worker(std::make_shared<std::atomic_bool>(false));
+        QString error;
+        QByteArray memory;
+        QByteArray videoMemory;
+        QObject::connect(&worker, &EmulatorWorker::error, &app, [&](const QString& text) { error = text; });
+        QObject::connect(&worker, &EmulatorWorker::ramDump, &app,
+                         [&](const QString&, const QByteArray& bytes) { memory = bytes; });
+        QObject::connect(&worker, &EmulatorWorker::picoMemoryDump, &app,
+                         [&](const QString&, const QByteArray& bytes) { videoMemory = bytes; });
+        worker.dumpRom({});
+        if (!error.contains("ROM")) return 116;
+        error.clear();
+        worker.loadHex(":0102000011EC\n:00000001FF\n", false);
+        if (!error.isEmpty()) return 90;
+        worker.loadHex(":0102000022DB\n:0102010000FD\n:00000001FF\n", false);
+        if (!error.contains("checksum", Qt::CaseInsensitive)) return 91;
+        worker.dumpRam({});
+        if (memory.size() != 0xc000 || static_cast<unsigned char>(memory[0x0200]) != 0x11) return 92;
+        error.clear();
+        worker.loadSRecord("S104020022D7\nS104020100F9\nS9030200FA\n", false);
+        if (!error.contains("checksum", Qt::CaseInsensitive)) return 113;
+        worker.dumpRam({});
+        if (static_cast<unsigned char>(memory[0x0200]) != 0x11) return 114;
+        QByteArray originalVideo(2000, '\x5a');
+        originalVideo[1999] = '\x17';
+        worker.loadPicoMemory(originalVideo);
+        error.clear();
+        worker.loadPicoMemory(QByteArray(1999, '\0'));
+        if (!error.contains("2000")) return 95;
+        worker.dumpPicoMemory({});
+        if (videoMemory != originalVideo) return 96;
+        worker.writeMemory(0xbffe, 0x34);
+        worker.writeMemory(0xbfff, 0x56);
+        worker.dumpRamRange({}, 0xbffe, 0xbfff);
+        if (memory != QByteArray("\x34\x56", 2)) return 102;
+        error.clear();
+        worker.dumpRamRange({}, 0xbfff, 0xc000);
+        if (error.isEmpty() || memory != QByteArray("\x34\x56", 2)) return 103;
+        error.clear();
+        worker.dumpRamRange({}, 2, 1);
+        if (error.isEmpty() || memory != QByteArray("\x34\x56", 2)) return 104;
+    }
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsTemp.path());
+    MainWindow window(QSettings::IniFormat);
+    window.show();
+
+    auto waitFor = [](auto predicate) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 5000) {
+            QCoreApplication::processEvents();
+            if (predicate()) return true;
+            QThread::msleep(5);
+        }
+        return false;
+    };
+    auto* registers = window.findChild<QPlainTextEdit*>("registers");
+    auto* serial = window.findChild<QPlainTextEdit*>("serialLog");
+    auto* serialEntry = window.findChild<SerialEntry*>("serialEntry");
+    auto* rawSerial = window.findChild<QCheckBox*>("rawSerial");
+    auto* memory = window.findChild<QPlainTextEdit*>("memory");
+    auto* disassembly = window.findChild<QPlainTextEdit*>("disassembly");
+    auto* stack = window.findChild<QPlainTextEdit*>("stack");
+    auto* picoMemory = window.findChild<QPlainTextEdit*>("picoMemory");
+    auto* io = window.findChild<QPlainTextEdit*>("ioRegisters");
+    auto* trace = window.findChild<QPlainTextEdit*>("trace");
+    auto* watches = window.findChild<QPlainTextEdit*>("watches");
+    auto* watchAddress = window.findChild<QLineEdit*>("watchAddress");
+    auto* watchAdd = window.findChild<QPushButton*>("watchAdd");
+    auto* watchRemove = window.findChild<QPushButton*>("watchRemove");
+    auto* traceEnabled = window.findChild<QCheckBox*>("traceEnabled");
+    auto* clearTrace = window.findChild<QAction*>("clearTrace");
+    auto* disassemblyAddress = window.findChild<QLineEdit*>("disassemblyAddress");
+    auto* disassemblyGo = window.findChild<QPushButton*>("disassemblyGo");
+    auto* disassemblyTarget = window.findChild<QPushButton*>("disassemblyTarget");
+    auto* runToCursor = window.findChild<QPushButton*>("runToCursor");
+    auto* followPc = window.findChild<QCheckBox*>("followPc");
+    auto* step = window.findChild<QAction*>("step");
+    auto* stepOver = window.findChild<QAction*>("stepOver");
+    auto* run = window.findChild<QAction*>("run");
+    auto* pause = window.findChild<QAction*>("pause");
+    auto* speed = window.findChild<QComboBox*>("speed");
+    auto* accessAddress = window.findChild<QLineEdit*>("accessAddress");
+    auto* accessEnd = window.findChild<QLineEdit*>("accessEnd");
+    auto* accessType = window.findChild<QComboBox*>("accessType");
+    auto* accessList = window.findChild<QListWidget*>("accessList");
+    auto* accessAdd = window.findChild<QPushButton*>("accessAdd");
+    auto* accessRemove = window.findChild<QPushButton*>("accessRemove");
+    auto* videoLogEnabled = window.findChild<QCheckBox*>("videoLogEnabled");
+    auto* videoLogClear = window.findChild<QPushButton*>("videoLogClear");
+    auto* videoLog = window.findChild<QPlainTextEdit*>("videoLog");
+    auto* videoAction = window.findChild<QAction*>("video");
+    auto* fullscreenVideo = window.findChild<QAction*>("fullscreenVideo");
+    auto* integerVideo = window.findChild<QAction*>("integerVideo");
+    auto* smoothVideo = window.findChild<QAction*>("smoothVideo");
+    auto* onTopVideo = window.findChild<QAction*>("onTopVideo");
+    auto* spriteProtocol = window.findChild<QAction*>("spriteProtocol");
+    auto* reset = window.findChild<QAction*>("reset");
+    VideoWindow* video = nullptr;
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        if (widget->objectName() == "picoVideo") video = dynamic_cast<VideoWindow*>(widget);
+    }
+    if (!registers || !serial || !serialEntry || !rawSerial || !memory || !stack || !picoMemory || !io || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+    if (!spriteProtocol->isChecked()) return 107;
+    spriteProtocol->trigger();
+    if (!waitFor([&] { return window.statusBar()->currentMessage().contains("text-only"); })) return 108;
+    spriteProtocol->trigger();
+    if (!waitFor([&] { return window.statusBar()->currentMessage().contains("sprite protocol enabled"); })) return 109;
+    if (VideoWindow::frameRect({320, 240}, {1000, 800}, 1, true) != QRectF(20, 40, 960, 720)
+        || VideoWindow::frameRect({320, 240}, {1001, 801}, 1, true) != QRectF(20, 40, 960, 720)
+        || VideoWindow::frameRect({320, 240}, {160, 120}, 1, true) != QRectF(0, 0, 160, 120)
+        || VideoWindow::frameRect({320, 240}, {800, 600}, 1.25, true) != QRectF(16, 12, 768, 576)
+        || VideoWindow::frameRect({320, 240}, {1000, 800}, 1, false) != QRectF(0, 25, 1000, 750)) return 78;
+    integerVideo->trigger();
+    if (!integerVideo->isChecked()) return 79;
+    integerVideo->trigger();
+    if (integerVideo->isChecked()) return 80;
+    smoothVideo->trigger();
+    if (!smoothVideo->isChecked()) return 83;
+    smoothVideo->trigger();
+    if (smoothVideo->isChecked()) return 84;
+    {
+        VideoWindow scalingVideo;
+        scalingVideo.resize(1000, 800);
+        QImage whiteFrame(320, 240, QImage::Format_RGB32);
+        whiteFrame.fill(Qt::white);
+        scalingVideo.setFrame(whiteFrame);
+        const auto bounds = VideoWindow::frameRect(whiteFrame.size(), scalingVideo.size(),
+                                                    scalingVideo.devicePixelRatioF(), true);
+        if (bounds.left() > 2) {
+            const QPoint sample(static_cast<int>(bounds.left() / 2), 400);
+            QImage painted(scalingVideo.size(), QImage::Format_RGB32);
+            scalingVideo.setIntegerScaling(true);
+            scalingVideo.render(&painted);
+            if (painted.pixelColor(sample) != QColor(Qt::black)) return 81;
+            scalingVideo.setIntegerScaling(false);
+            scalingVideo.render(&painted);
+            if (painted.pixelColor(sample) != QColor(Qt::white)) return 82;
+        }
+        QImage edge(2, 1, QImage::Format_RGB32);
+        edge.setPixelColor(0, 0, Qt::black);
+        edge.setPixelColor(1, 0, Qt::white);
+        scalingVideo.resize(200, 100);
+        scalingVideo.setFrame(edge);
+        QImage painted(scalingVideo.size(), QImage::Format_RGB32);
+        scalingVideo.setSmoothScaling(false);
+        scalingVideo.render(&painted);
+        const auto nearest = painted.pixelColor(99, 50).red();
+        scalingVideo.setSmoothScaling(true);
+        scalingVideo.render(&painted);
+        const auto smooth = painted.pixelColor(99, 50).red();
+        if ((nearest != 0 && nearest != 255) || smooth == 0 || smooth == 255) return 85;
+    }
+    QByteArray rom(8192, static_cast<char>(0xff));
+    const unsigned char program[] = {0xa9, 0x41, 0x8d, 0x00, 0xcf,
+                                     0xa9, 0x42, 0x8d, 0x00, 0xc8, 0xdb};
+    for (std::size_t i = 0; i < sizeof(program); ++i) rom[static_cast<qsizetype>(i)] = static_cast<char>(program[i]);
+    rom[0x1ffc] = 0;
+    rom[0x1ffd] = static_cast<char>(0xe0);
+    traceEnabled->setChecked(true);
+    videoLogEnabled->setChecked(true);
+    emit window.loadRequested(rom);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $E000"); })) return 2;
+    emit window.loadHexRequested(":03090000A955DB1B\n:0400000500000900EE\n:00000001FF\n", true);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0900"); })) return 86;
+    emit window.selectMemoryRequested(0x0900);
+    if (!waitFor([&] { return memory->toPlainText().contains("0900  A9 55 DB"); })) return 87;
+    step->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("A   $55"); })) return 88;
+    reset->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $E000"); })) return 89;
+    emit window.loadSRecordRequested("S1060900A99CDBD0\nS9030900F3\n", true);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0900"); })) return 110;
+    step->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("A   $9C")
+                           && registers->toPlainText().contains("PC  $0902"); })) return 111;
+    reset->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $E000"); })) return 112;
+    const unsigned char recursive[] = {0x20, 0x04, 0x02, 0x60, 0xca, 0xd0, 0xf9, 0x60};
+    emit window.loadRamRequested(QByteArray(reinterpret_cast<const char*>(recursive), sizeof recursive), 0x0200, true);
+    emit window.editRegisterRequested("X", 2);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0200")
+                           && registers->toPlainText().contains("X   $02"); })) return 119;
+    stepOver->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0203")
+                           && registers->toPlainText().contains("X   $00")
+                           && registers->toPlainText().contains("SP  $FD"); })) return 120;
+    emit window.writeMemoryRequested(0x0203, 0xea);
+    stepOver->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0204"); })) return 121;
+    emit window.writeMemoryRequested(0x01fc, 0);
+    emit window.loadRamRequested(QByteArray(sizeof recursive, '\0'), 0x0200, false);
+    reset->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $E000"); })) return 122;
+    emit window.editRegisterRequested("X", 0x5a);
+    if (!waitFor([&] { return registers->toPlainText().contains("X   $5A")
+                           && registers->toPlainText().contains("X   DEC  90  BIN 01011010  PREV $00"); })) return 52;
+    emit window.setFlagRequested(0x01, true);
+    if (!waitFor([&] { return registers->toPlainText().contains("P   $25"); })) return 78;
+    emit window.setFlagRequested(0x01, false);
+    if (!waitFor([&] { return registers->toPlainText().contains("P   $24"); })) return 79;
+    if (!waitFor([&] { return io->toPlainText().contains("VIA1 / IC18 (NMI)")
+                           && io->toPlainText().contains("VIA2 / IC16 (IRQ1)")
+                           && io->toPlainText().contains("$CF03  MEMORY DATA"); })) return 38;
+    if (!waitFor([&] { return disassembly->toPlainText().contains("LDA  #$41"); })) return 26;
+    {
+        QTemporaryDir output;
+        if (!output.isValid()) return 80;
+        const auto path = output.filePath("disassembly.txt");
+        emit window.saveDisassemblyRequested(path);
+        QFile saved(path);
+        if (!saved.open(QIODevice::ReadOnly) || !saved.readAll().contains("LDA  #$41")) return 81;
+    }
+    const unsigned char ramCode[] = {0xa9, 0x39, 0x48, 0xdb};
+    emit window.loadRamRequested(QByteArray(reinterpret_cast<const char*>(ramCode), 4), 0x0300, true);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0300"); })) return 13;
+    if (!waitFor([&] { return disassembly->toPlainText().contains("LDA  #$39"); })) return 27;
+    disassemblyAddress->setText("E000");
+    disassemblyGo->click();
+    if (!waitFor([&] { return !followPc->isChecked() && disassembly->toPlainText().contains("LDA  #$41"); })) return 28;
+    followPc->setChecked(true);
+    if (!waitFor([&] { return disassembly->toPlainText().contains("LDA  #$39"); })) return 29;
+    const unsigned char branchCode[] = {0x80, 0x02, 0xea, 0xea, 0xa9, 0x77};
+    emit window.loadRamRequested(QByteArray(reinterpret_cast<const char*>(branchCode), 6), 0x0400, false);
+    disassemblyAddress->setText("0400");
+    disassemblyGo->click();
+    if (!waitFor([&] { return disassembly->toPlainText().contains("BRA  $0404"); })) return 30;
+    auto cursor = disassembly->textCursor();
+    cursor.movePosition(QTextCursor::Start);
+    cursor.movePosition(QTextCursor::NextBlock);
+    disassembly->setTextCursor(cursor);
+    disassemblyTarget->click();
+    if (!waitFor([&] { return disassembly->toPlainText().contains("LDA  #$77")
+                          && disassemblyAddress->text() == "0404"; })) return 31;
+    followPc->setChecked(true);
+    step->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("A   $39"); })) return 14;
+    if (!waitFor([&] { return trace->toPlainText().contains("0300 A9 39"); })) return 42;
+    step->trigger();
+    if (!waitFor([&] {
+        return stack->toPlainText().contains("SP $FC")
+            && stack->toPlainText().contains("[00] 39");
+    })) return 32;
+    traceEnabled->setChecked(false);
+    QTemporaryDir traceTemp;
+    if (!traceTemp.isValid()) return 44;
+    const auto tracePath = traceTemp.filePath("trace.csv");
+    emit window.exportTraceRequested(tracePath);
+    if (!waitFor([&] { return QFile::exists(tracePath); })) return 45;
+    QFile traceFile(tracePath);
+    if (!traceFile.open(QIODevice::ReadOnly)) return 46;
+    const auto traceBytes = traceFile.readAll();
+    if (!traceBytes.startsWith("cycles,pc,opcode,a,x,y,sp,p\n")
+        || !traceBytes.contains(",0300,A9,39,")) return 47;
+    clearTrace->trigger();
+    if (!waitFor([&] { return !trace->toPlainText().contains("0300 A9 39"); })) return 43;
+    emit window.loadRamRequested(QByteArray(reinterpret_cast<const char*>(branchCode), 6), 0x0400, true);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0400")
+                           && disassembly->toPlainText().contains("BRA  $0404"); })) return 59;
+    cursor = disassembly->textCursor();
+    cursor.movePosition(QTextCursor::Start);
+    for (int i = 0; i < 4; ++i) cursor.movePosition(QTextCursor::NextBlock);
+    if (!cursor.block().text().contains("0404")) return 60;
+    disassembly->setTextCursor(cursor);
+    runToCursor->click();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0404")
+                           && window.statusBar()->currentMessage().contains("REACHED $0404"); })) return 61;
+    reset->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $E000"); })) return 15;
+    step->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $E002"); })) return 3;
+    accessAddress->setText("CF00");
+    accessEnd->setText("CF07");
+    accessType->setCurrentIndex(accessType->findData(2));
+    accessAdd->click();
+    if (accessList->count() != 1) return 56;
+    speed->setCurrentIndex(0);
+    run->trigger();
+    if (!waitFor([&] {
+        return registers->toPlainText().contains("PC  $E005")
+            && registers->toPlainText().contains("STATE   PAUSED")
+            && window.statusBar()->currentMessage().contains("WRITE $CF00 = $41");
+    })) return 16;
+    if (!waitFor([&] { return videoLog->toPlainText().contains("$CF00    DATA         $41"); })) return 62;
+    videoLogEnabled->setChecked(false);
+    videoLogClear->click();
+    if (!waitFor([&] { return !videoLog->toPlainText().contains("$CF00    DATA"); })) return 63;
+    accessList->setCurrentRow(0);
+    accessRemove->click();
+    if (accessList->count() != 0) return 57;
+    emit window.breakpointRequested(0xe005, true);
+    run->trigger();
+    if (!waitFor([&] {
+        return window.statusBar()->currentMessage().contains("BREAKPOINT AT $E005");
+    })) return 58;
+    emit window.breakpointRequested(0xe005, false);
+    speed->setCurrentIndex(speed->findData(0));
+    run->trigger();
+    if (!waitFor([&] {
+        return registers->toPlainText().contains("STATE   STP") && serial->toPlainText().contains('B');
+    })) return 4;
+    if (!waitFor([&] { return picoMemory->toPlainText().contains("0000 CHAR 41 ")
+                           && picoMemory->toPlainText().contains("0000 ATTR 02 "); })) return 36;
+    emit window.editPicoCellRequested(999, 0xa5, 0x17);
+    if (!waitFor([&] { return picoMemory->toPlainText().contains("03E0 CHAR 20 20 20 20 20 20 20 A5")
+                           && picoMemory->toPlainText().contains("03E0 ATTR 02 02 02 02 02 02 02 17"); })) return 37;
+    emit window.writeMemoryRequested(0x0200, 0x5a);
+    emit window.selectMemoryRequested(0x0200);
+    if (!waitFor([&] { return memory->toPlainText().contains("0200  5A ")
+                           && memory->toPlainText().contains("|Z...............|"); })) return 8;
+    watchAddress->setText("0200");
+    watchAdd->click();
+    if (!waitFor([&] { return watches->toPlainText().contains("$0200    $5A"); })) return 48;
+    emit window.writeMemoryRequested(0x0200, 0x7b);
+    if (!waitFor([&] { return watches->toPlainText().contains("$0200    $7B"); })) return 49;
+    watchRemove->click();
+    if (!waitFor([&] { return !watches->toPlainText().contains("$0200"); })) return 50;
+    watchAddress->setText("CE00");
+    watchAdd->click();
+    if (!waitFor([&] { return watches->toPlainText().contains("$CE00    --"); })) return 51;
+    watchRemove->click();
+    emit window.writeMemoryRequested(0x0200, 0x5a);
+    QTemporaryDir temp;
+    if (!temp.isValid()) return 9;
+    const auto romDump = temp.filePath("rom.bin");
+    emit window.dumpRomRequested(romDump);
+    if (!waitFor([&] { return QFile::exists(romDump); })) return 117;
+    QFile romDumpFile(romDump);
+    if (!romDumpFile.open(QIODevice::ReadOnly) || romDumpFile.readAll() != rom) return 118;
+    const auto videoDump = temp.filePath("picomemory.bin");
+    emit window.dumpPicoMemoryRequested(videoDump);
+    if (!waitFor([&] { return QFile::exists(videoDump); })) return 97;
+    QFile videoDumpFile(videoDump);
+    if (!videoDumpFile.open(QIODevice::ReadOnly)) return 98;
+    const auto savedVideo = videoDumpFile.readAll();
+    if (savedVideo.size() != 2000 || savedVideo[0] != 'A'
+        || static_cast<unsigned char>(savedVideo[999]) != 0xa5
+        || static_cast<unsigned char>(savedVideo[1999]) != 0x17) return 99;
+    auto editedVideo = savedVideo;
+    editedVideo[0] = 'Q';
+    editedVideo[1000] = '\x44';
+    emit window.loadPicoMemoryRequested(editedVideo);
+    if (!waitFor([&] { return picoMemory->toPlainText().contains("0000 CHAR 51 ")
+                           && picoMemory->toPlainText().contains("0000 ATTR 44 "); })) return 100;
+    emit window.loadPicoMemoryRequested(savedVideo);
+    if (!waitFor([&] { return picoMemory->toPlainText().contains("0000 CHAR 41 ")
+                           && picoMemory->toPlainText().contains("0000 ATTR 02 "); })) return 101;
+    const auto dump = temp.filePath("ram.bin");
+    emit window.dumpRamRequested(dump);
+    if (!waitFor([&] { return QFile::exists(dump); })) return 10;
+    QFile dumpFile(dump);
+    if (!dumpFile.open(QIODevice::ReadOnly) || !dumpFile.seek(0x0200)
+        || dumpFile.read(1) != QByteArray(1, char(0x5a)) || dumpFile.size() != 0xc000) return 11;
+    const auto rangeDump = temp.filePath("range.bin");
+    emit window.dumpRamRangeRequested(rangeDump, 0x0200, 0x0200);
+    if (!waitFor([&] { return QFile::exists(rangeDump); })) return 105;
+    QFile rangeDumpFile(rangeDump);
+    if (!rangeDumpFile.open(QIODevice::ReadOnly) || rangeDumpFile.readAll() != QByteArray(1, char(0x5a))) return 106;
+    emit window.selectMemoryRequested(0xce00);
+    if (!waitFor([&] { return memory->toPlainText().contains("CE00  -- --")
+                           && memory->toPlainText().contains("|????????????????|"); })) return 12;
+    if (!waitFor([&] {
+        const auto image = video->grab().toImage();
+        for (int y = 40; y < 56; ++y)
+            for (int x = 0; x < 16; ++x)
+                if (qGreen(image.pixel(x, y)) > 0) return true;
+        return false;
+    })) return 5;
+    video->close();
+    if (video->isVisible()) return 6;
+    onTopVideo->trigger();
+    if (video->isVisible() || !(video->windowFlags() & Qt::WindowStaysOnTopHint)) return 93;
+    videoAction->trigger();
+    if (!video->isVisible()) return 7;
+    fullscreenVideo->trigger();
+    if (!video->isFullScreen()) return 21;
+    onTopVideo->trigger();
+    if (!video->isVisible() || !video->isFullScreen()
+        || (video->windowFlags() & Qt::WindowStaysOnTopHint)) return 94;
+    fullscreenVideo->trigger();
+    if (video->isFullScreen()) return 22;
+    QString frameError;
+    const auto framePath = temp.filePath("pico.png");
+    if (!video->saveFrame(framePath, frameError)) return 23;
+    const QImage savedFrame(framePath);
+    if (savedFrame.size() != QSize(320, 240)) return 24;
+    bool coloredPixel = false;
+    for (int y = 20; y < 28; ++y)
+        for (int x = 0; x < 8; ++x)
+            coloredPixel |= qGreen(savedFrame.pixel(x, y)) > 0;
+    if (!coloredPixel) return 25;
+
+    rom[0] = static_cast<char>(0x80);
+    rom[1] = static_cast<char>(0xfe);
+    emit window.loadRequested(rom);
+    if (!waitFor([&] {
+        return registers->toPlainText().contains("PC  $E000")
+            && registers->toPlainText().contains("STATE   PAUSED");
+    })) return 17;
+    auto cycles = [&]() {
+        const auto match = QRegularExpression("CYCLES\\s+(\\d+)").match(registers->toPlainText());
+        return match.hasMatch() ? match.captured(1).toULongLong() : 0ULL;
+    };
+    const auto initialCycles = cycles();
+    speed->setCurrentIndex(0);
+    QElapsedTimer measured;
+    measured.start();
+    run->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("STATE   RUNNING"); })) return 18;
+    while (measured.elapsed() < 650) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    const auto rate = QRegularExpression("EFFECTIVE\\s+(\\d+) HZ").match(registers->toPlainText());
+    if (!rate.hasMatch() || rate.captured(1).toULongLong() == 0
+        || rate.captured(1).toULongLong() > 220000) return 41;
+    pause->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("STATE   PAUSED"); })) return 19;
+    const auto elapsed = static_cast<quint64>(measured.elapsed());
+    const auto executed = cycles() - initialCycles;
+    if (executed == 0 || executed > elapsed * 200 + 10000) return 20;
+    QByteArray sent;
+    QObject::connect(&window, &MainWindow::serialRequested, &window,
+                     [&sent](const QByteArray& data) { sent += data; });
+    rawSerial->setChecked(true);
+    QKeyEvent a(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
+    QKeyEvent controlR(QEvent::KeyPress, Qt::Key_R, Qt::ControlModifier);
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(serialEntry, &a);
+    QCoreApplication::sendEvent(serialEntry, &controlR);
+    QCoreApplication::sendEvent(serialEntry, &enter);
+    if (sent != QByteArray("a\x12\r", 3)) return 33;
+    QKeyEvent invalid(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QString::fromUtf8("€"));
+    QCoreApplication::sendEvent(serialEntry, &invalid);
+    if (sent.size() != 3 || !window.statusBar()->currentMessage().contains("Latin-1")) return 34;
+    rawSerial->setChecked(false);
+    serialEntry->setText("OK");
+    QCoreApplication::sendEvent(serialEntry, &enter);
+    if (sent != QByteArray("a\x12\rOK\r", 6)) return 35;
+    unsigned requestedHz = 0;
+    QObject::connect(&window, &MainWindow::speedRequested, &window,
+                     [&requestedHz](unsigned value) { requestedHz = value; });
+    speed->setCurrentIndex(0);
+    QTimer::singleShot(0, &window, [] {
+        if (auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+            dialog->setIntValue(2500000);
+            dialog->accept();
+        }
+    });
+    QTimer::singleShot(2000, &window, [] {
+        if (auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    speed->setCurrentIndex(speed->findData(-1));
+    if (requestedHz != 2500000 || !speed->currentText().contains("2500000")) return 39;
+    speed->setCurrentIndex(3);
+    QTimer::singleShot(0, &window, [] {
+        if (auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    speed->setCurrentIndex(speed->findData(-1));
+    if (speed->currentIndex() != 3 || requestedHz != 1000000) return 40;
+    QByteArray spriteProgram;
+    for (const auto byte : std::initializer_list<unsigned char>{0x1b, 2, 3, 0x2c, 1, 11, 1, 0x1b, 0x7f}) {
+        spriteProgram.append(char(0xa9));
+        spriteProgram.append(char(byte));
+        spriteProgram.append(char(0x8d));
+        spriteProgram.append(char(0x00));
+        spriteProgram.append(char(0xcf));
+    }
+    const auto appendSpriteWrite = [&spriteProgram](unsigned char byte) {
+        spriteProgram.append(char(0xa9)); spriteProgram.append(char(byte));
+        spriteProgram.append(char(0x8d)); spriteProgram.append(char(0)); spriteProgram.append(char(0xcf));
+    };
+    for (const auto byte : std::initializer_list<unsigned char>{0x1b, 1, 0, 10, 0, 20, 5})
+        appendSpriteWrite(byte);
+    for (unsigned char byte = 0; byte < 32; ++byte) appendSpriteWrite(byte);
+    appendSpriteWrite(1);
+    spriteProgram.append(char(0xdb));
+    emit window.loadRamRequested(spriteProgram, 0x0500, true);
+    if (!waitFor([&] { return registers->toPlainText().contains("PC  $0500"); })) return 69;
+    videoLogEnabled->setChecked(true);
+    run->trigger();
+    if (!waitFor([&] { return registers->toPlainText().contains("STATE   STP")
+                           && videoLog->toPlainText().contains("SPRITE 3 X 300 Y 11 ENABLE $01 applied by model")
+                           && videoLog->toPlainText().contains("OPCODE $7F unknown opcode")
+                           && videoLog->toPlainText().contains("Bitmap: 00 01 02 03"); })) return 70;
+    auto* watchDock = window.findChild<QDockWidget*>("Watch bytes");
+    if (!watchDock) return 54;
+    watchDock->hide();
+    integerVideo->setChecked(true);
+    smoothVideo->setChecked(true);
+    onTopVideo->setChecked(true);
+    spriteProtocol->setChecked(false);
+    window.close();
+    MainWindow restored(QSettings::IniFormat);
+    restored.show();
+    auto* restoredWatchDock = restored.findChild<QDockWidget*>("Watch bytes");
+    if (!restoredWatchDock || !restoredWatchDock->isHidden()) return 55;
+    const auto restoredAction = [&restored](const char* name) { return restored.findChild<QAction*>(name); };
+    if (!restoredAction("integerVideo") || !restoredAction("integerVideo")->isChecked()
+        || !restoredAction("smoothVideo") || !restoredAction("smoothVideo")->isChecked()
+        || !restoredAction("onTopVideo") || !restoredAction("onTopVideo")->isChecked()
+        || !restoredAction("spriteProtocol") || restoredAction("spriteProtocol")->isChecked()) return 115;
+    const auto appartusPath = qEnvironmentVariable("P65_TEST_APPARTUS_ROM");
+    if (!appartusPath.isEmpty()) {
+        QFile appartus(appartusPath);
+        if (!appartus.open(QIODevice::ReadOnly) || appartus.size() != 8192) return 64;
+        const auto firmware = appartus.readAll();
+        if (appartus.error() != QFileDevice::NoError || firmware.size() != 8192) return 65;
+        auto* output = restored.findChild<QPlainTextEdit*>("serialLog");
+        auto* input = restored.findChild<SerialEntry*>("serialEntry");
+        auto* restoredRun = restored.findChild<QAction*>("run");
+        auto* restoredSpeed = restored.findChild<QComboBox*>("speed");
+        if (!output || !input || !restoredRun || !restoredSpeed) return 66;
+        restoredSpeed->setCurrentIndex(restoredSpeed->findData(0));
+        emit restored.loadRequested(firmware);
+        restoredRun->trigger();
+        if (!waitFor([&] { return output->toPlainText().contains("AppartusOS")
+                               && output->toPlainText().contains("> "); })) return 67;
+        const auto previousLength = output->toPlainText().size();
+        input->setText("VER");
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r");
+        QApplication::sendEvent(input, &enter);
+        if (!waitFor([&] {
+            const auto response = output->toPlainText().mid(previousLength);
+            return response.contains("AppartusOS") && response.contains("> ");
+        })) return 68;
+        auto* restoredPause = restored.findChild<QAction*>("pause");
+        auto* restoredRegisters = restored.findChild<QPlainTextEdit*>("registers");
+        auto* restoredPicoMemory = restored.findChild<QPlainTextEdit*>("picoMemory");
+        if (!restoredPause || !restoredRegisters || !restoredPicoMemory) return 71;
+        restoredPause->trigger();
+        if (!waitFor([&] { return restoredRegisters->toPlainText().contains("STATE   PAUSED"); })) return 72;
+        QByteArray picoProgram(0x25, char(0));
+        const unsigned char apiCode[] = {
+            0x20, 0x51, 0xff,       // JSR OS_FIO_INIT
+            0xa9, 0x20, 0xa2, 0x10, // name at $1020
+            0x20, 0x54, 0xff,       // JSR OS_FOPEN
+            0xb0, 0x0e,             // BCS failure
+            0xaa, 0xa9, 0x50,       // TAX; LDA #'P'
+            0x20, 0x5d, 0xff,       // JSR OS_FPUTC
+            0xb0, 0x06,             // BCS failure
+            0xa9, 0x56,             // LDA #'V'
+            0x20, 0x60, 0xff,       // JSR PICO_PUTC
+            0xdb, 0xdb              // STP; failure: STP
+        };
+        for (std::size_t i = 0; i < sizeof(apiCode); ++i) picoProgram[static_cast<qsizetype>(i)] = char(apiCode[i]);
+        picoProgram.replace(0x20, 5, QByteArray("PICO\0", 5));
+        emit restored.loadRamRequested(picoProgram, 0x1000, true);
+        if (!waitFor([&] { return restoredRegisters->toPlainText().contains("PC  $1000"); })) return 73;
+        restoredRun->trigger();
+        if (!waitFor([&] { return restoredRegisters->toPlainText().contains("STATE   STP")
+                               && restoredPicoMemory->toPlainText().contains("0000 CHAR 50 56 "); })) return 74;
+    }
+    restored.close();
+    return 0;
+}
+#endif
+
+#include "desktop.moc"

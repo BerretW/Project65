@@ -82,6 +82,17 @@ impl Acia {
         if baud == 0 { 52 } else { clock_hz / baud }
     }
 
+    /// Inspect registers without consuming received data.
+    pub fn peek(&self, addr: u16) -> u8 {
+        match addr & 3 {
+            0 => self.rx_data,
+            1 => self.status,
+            2 => self.command,
+            3 => self.control,
+            _ => unreachable!(),
+        }
+    }
+
     pub fn read(&mut self, addr: u16) -> u8 {
         match addr & 0x03 {
             0 => {

@@ -8,6 +8,8 @@ mod bus;
 mod cpu;
 #[path = "../src/irq_latch.rs"]
 mod irq_latch;
+#[path = "../src/picovga.rs"]
+mod picovga;
 #[path = "../src/ram.rs"]
 mod ram;
 #[path = "../src/rom.rs"]

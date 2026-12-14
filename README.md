@@ -14,7 +14,7 @@ A fully custom **W65C02-based single-board computer** featuring an 8-priority-le
 - **Interrupt system:** 74HC148 priority encoder + 74HC574 latch — 8 prioritized IRQ lines + NMI
 - **Expansion:** 3× ISA-8 slots (TMS9918A video card, GameDuino graphics card)
 - **Firmware:** Two build targets — minimal bootloader and full AppartusOS
-- **Emulator:** Rust TUI emulator (`p65emu`) with cycle-accurate peripherals
+- **Emulator:** Rust TUI emulator (`p65emu`) with modeled peripherals
 
 ---
 
@@ -134,7 +134,7 @@ AppartusOS offers the optional write-only `PICO` VFS device and the
 `PICO_PUTC`, `PICO_CLEAR`, `PICO_COLOR` and `PICO_CURSOR` jump-table calls.
 Their calling conventions and register constants are in
 [`kernel_api.inc`](Firmware/src/kernel_api.inc); the card's register and
-control-code reference is in [`picovga.md`](picovga.md).
+control-code reference is in [PicoVGA-dokumentace.md](PicoVGA-dokumentace.md).
 
 Opening `PICO` does not initialise or clear the card; each `OS_FPUTC` sends
 one raw byte to `$CF00`, and `OS_FGETC` returns EOF. The serial console and
@@ -190,7 +190,11 @@ VECTORS: $FFFA         (NMI / RESET / IRQ vectors)
 
 ## Emulator — p65emu
 
-A cycle-accurate Rust emulator with a ratatui terminal UI.
+An instruction-level Rust emulator with a ratatui terminal UI.
+
+An early native Qt debugger is also available in [studio/README.md](studio/README.md).
+It is a work in progress and uses the existing instruction-level emulator core;
+neither implementation should be assumed to provide bus-cycle-accurate emulation.
 
 ### Build Requirements
 
@@ -208,6 +212,37 @@ cargo run --manifest-path emulator/Cargo.toml -- [ROM.bin] [-s SPEED_HZ] [-p TCP
 | `-s SPEED_HZ` | `1000000` | Emulation speed in Hz |
 | `-p TCP_PORT` | `6551` | TCP serial port (0 = disabled) |
 | `--family` | `HCT` | Logic family timing model (`LS`, `ALS`, `HCT`, `HC`, `AC`, `ACT`) |
+| `--video` | `pico` | Display window: native PicoVGA (`pico`) or expansion TMS9918A (`tms`) |
+| `--no-video` | off | Disable the video window; both devices remain accessible |
+| `--pico-text-only` | off | Use the documented text-only PicoVGA firmware without ESC sprite packets |
+| `--no-audio` | off | Disable audio output |
+
+PicoVGA occupies `$CF00–$CFFF`, with its eight registers mirrored throughout
+DEV2. The default 640×480 window displays its 40×25 character screen, colors,
+cursor, borders and direct VRAM/CRAM writes. It also supports the newer
+PicoVGA firmware's ESC sprite packets (monochrome, multicolor and move/hide).
+Use `--pico-text-only` for the text-only firmware documented in
+`PicoVGA-dokumentace.md`, where ESC is ignored rather than starting a packet.
+This firmware selection survives CPU reset; the default remains sprite-capable.
+The serial console and BASIC `PRINT` still use ACIA, not the PicoVGA window;
+use `PICO`, the PicoVGA API or `POKE` to write to it. F4 resets PicoVGA as
+well as the CPU. `--video tms` selects the existing TMS9918A window.
+
+Sprite packets are written byte by byte to `$CF00`: `ESC,1,id,xlo,xhi,y,color`,
+32 monochrome bitmap bytes, `visible`; `ESC,3,id,xlo,xhi,y`, 128 packed
+multicolor bytes, `visible`; or `ESC,2,id,xlo,xhi,y,visible` to move/hide.
+There are four 16×16 sprites in 320×240 coordinates. In multicolor bitmaps
+each nibble is a pixel: 0 is transparent, 1–8 select colors 0–7, and 9–15 are
+transparent. Higher sprite IDs appear in front.
+
+The emulator uses a compatible 8×8 ASCII font rather than the hardware's exact
+font; PicoVGA graphic characters use the documented bitmaps. VBLANK and cursor
+blink are approximated from host time, and VRAM reads increment reliably:
+real hardware timing, write loss, and experimental read races are not modeled.
+The emulated screen starts blank instead of showing the PicoVGA boot banner.
+CPU instructions and interrupt entry advance the emulated peripherals by their
+reported cycle counts; this remains an instruction-level approximation, not
+a bus-cycle-accurate model.
 
 ### Emulated Components
 
@@ -219,6 +254,7 @@ cargo run --manifest-path emulator/Cargo.toml -- [ROM.bin] [-s SPEED_HZ] [-p TCP
 | `acia.rs` | R6551 — TX/RX queues shared with TUI and TCP |
 | `via.rs` | VIA1 (`$CC00`) + VIA2 (`$CC80`) — T1/T2 timers |
 | `irq_latch.rs` | 74HC574 latch + 74HC148 encoder |
+| `picovga.rs` | PicoVGA text terminal and sprite display (`$CF00`) |
 | `tms9918a.rs` | TMS9918A video (minifb window) |
 | `saa1099.rs` | SAA1099 audio (rodio) |
 

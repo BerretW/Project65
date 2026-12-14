@@ -32,6 +32,7 @@ pub struct CpuState {
     pub pc: u16,
     pub p: u8,
     pub cycles: u64,
+    pub instructions: u64,
     pub halted: bool, // STP instruction
     pub waiting: bool, // WAI instruction
 }
@@ -39,7 +40,7 @@ pub struct CpuState {
 impl Default for CpuState {
     fn default() -> Self {
         Self { a: 0, x: 0, y: 0, sp: 0xFD, pc: 0xFFFC, p: FLAG_U | FLAG_I,
-               cycles: 0, halted: false, waiting: false }
+               cycles: 0, instructions: 0, halted: false, waiting: false }
     }
 }
 
@@ -51,6 +52,8 @@ pub struct Cpu {
     pub pc: u16,
     pub p: u8,
     pub cycles: u64,
+    pub instructions: u64,
+    pub last_opcode: u8,
     pub halted: bool,
     pub waiting: bool,
     pub nmi_pending: bool,
@@ -62,7 +65,7 @@ impl Cpu {
         Self {
             a: 0, x: 0, y: 0, sp: 0xFD,
             pc: 0xFFFC, p: FLAG_U | FLAG_I,
-            cycles: 0, halted: false, waiting: false,
+            cycles: 0, instructions: 0, last_opcode: 0, halted: false, waiting: false,
             nmi_pending: false, nmi_prev: false,
         }
     }
@@ -82,7 +85,7 @@ impl Cpu {
 
     pub fn snapshot(&self) -> CpuState {
         CpuState { a: self.a, x: self.x, y: self.y, sp: self.sp,
-                   pc: self.pc, p: self.p, cycles: self.cycles,
+                   pc: self.pc, p: self.p, cycles: self.cycles, instructions: self.instructions,
                    halted: self.halted, waiting: self.waiting }
     }
 
@@ -186,16 +189,13 @@ impl Cpu {
 
     fn op_adc(&mut self, val: u8) {
         if self.flag(FLAG_D) {
-            // BCD
-            let lo = (self.a & 0x0F) + (val & 0x0F) + self.flag(FLAG_C) as u8;
-            let lo_carry = if lo > 9 { 1u8 } else { 0 };
-            let lo_bcd   = if lo > 9 { lo + 6 } else { lo };
-            let hi = (self.a >> 4) + (val >> 4) + lo_carry;
-            let hi_carry = if hi > 9 { 1u8 } else { 0 };
-            let hi_bcd   = if hi > 9 { hi + 6 } else { hi };
-            let result = (hi_bcd << 4) | (lo_bcd & 0x0F);
-            self.set_flag(FLAG_C, hi_carry != 0);
-            self.set_flag(FLAG_V, false); // V undefined in BCD on NMOS, W65C02 handles it
+            let mut lo = (self.a & 0x0f) as u16 + (val & 0x0f) as u16 + self.flag(FLAG_C) as u16;
+            if lo >= 10 { lo = ((lo + 6) & 0x0f) + 0x10; }
+            let mut sum = (self.a & 0xf0) as u16 + (val & 0xf0) as u16 + lo;
+            self.set_flag(FLAG_V, (!(self.a ^ val) & (self.a ^ sum as u8) & 0x80) != 0);
+            if sum >= 0xa0 { sum += 0x60; }
+            let result = sum as u8;
+            self.set_flag(FLAG_C, sum >= 0x100);
             self.set_nz(result);
             self.a = result;
         } else {
@@ -210,16 +210,15 @@ impl Cpu {
 
     fn op_sbc(&mut self, val: u8) {
         if self.flag(FLAG_D) {
-            let val_bcd = val;
-            let borrow = 1 - self.flag(FLAG_C) as u8;
-            let mut lo = (self.a & 0x0F) as i16 - (val_bcd & 0x0F) as i16 - borrow as i16;
-            let lo_borrow = if lo < 0 { 1i16 } else { 0 };
-            if lo < 0 { lo += 10; }
-            let mut hi = (self.a >> 4) as i16 - (val_bcd >> 4) as i16 - lo_borrow;
-            let hi_borrow = if hi < 0 { 1i16 } else { 0 };
-            if hi < 0 { hi += 10; }
-            let result = ((hi as u8) << 4) | (lo as u8 & 0x0F);
-            self.set_flag(FLAG_C, hi_borrow == 0);
+            let borrow = 1 - self.flag(FLAG_C) as i16;
+            let lo = (self.a & 0x0f) as i16 - (val & 0x0f) as i16 - borrow;
+            let binary = self.a as i16 - val as i16 - borrow;
+            self.set_flag(FLAG_C, binary >= 0);
+            self.set_flag(FLAG_V, ((self.a ^ val) & (self.a ^ binary as u8) & 0x80) != 0);
+            let mut adjusted = binary;
+            if binary < 0 { adjusted -= 0x60; }
+            if lo < 0 { adjusted -= 0x06; }
+            let result = adjusted as u8;
             self.set_nz(result);
             self.a = result;
         } else {
@@ -365,6 +364,8 @@ impl Cpu {
         if self.waiting { return 1; }
 
         let opcode = self.fetch(bus);
+        self.last_opcode = opcode;
+        self.instructions += 1;
         let cycles: u32 = match opcode {
 
             // ── BRK ──────────────────────────────────────────────────────
@@ -708,6 +709,9 @@ impl Cpu {
             _ => 1, // All other undefined = 1-cycle NOP
         };
 
+        let cycles = cycles + u32::from(self.flag(FLAG_D) && matches!(opcode,
+            0x61 | 0x65 | 0x69 | 0x6d | 0x71 | 0x72 | 0x75 | 0x79 | 0x7d |
+            0xe1 | 0xe5 | 0xe9 | 0xed | 0xf1 | 0xf2 | 0xf5 | 0xf9 | 0xfd));
         self.cycles += cycles as u64;
         cycles
     }
