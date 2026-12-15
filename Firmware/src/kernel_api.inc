@@ -16,17 +16,17 @@
 ;   STA OS_ZP_OSPTR
 ;   LDA #>filename
 ;   STA OS_ZP_OSPTR+1
-;   LDA #<6090           ; rd_src = source address
+;   LDA #<$4000          ; rd_src = source address
 ;   STA OS_ZP_RDSRC
-;   LDA #>6090
+;   LDA #>$4000
 ;   STA OS_ZP_RDSRC+1
 ;   LDA #<$0100          ; rd_size_lo/hi = 256 bytes
 ;   STA OS_ZP_SIZELO
 ;   LDA #>$0100
 ;   STA OS_ZP_SIZEHI
-;   LDA #<$6090          ; load address (where program runs)
+;   LDA #<$4000          ; load address (where program runs)
 ;   STA OS_ZP_ARG0
-;   LDA #>$6090
+;   LDA #>$4000
 ;   STA OS_ZP_ARG1
 ;   LDA #$03             ; RDF_VALID|RDF_RUN
 ;   STA OS_ZP_RDTMP
@@ -49,12 +49,12 @@ ROM_PRINTNL   = $FF18   ; Print string + CR+LF (A=lo, X=hi)
 ROM_PRINTLN   = $FF18   ; Alias for println
 ROM_PRTBYTE   = $FF1B   ; Print A as 2 hex digits
 ROM_PRINTHEX  = $FF1E   ; Print A as '$' + 2 hex digits
-ROM_INSCAN    = $FF21   ; Scan kbd or serial (non-blocking) → A
-ROM_GETINP    = $FF24   ; Wait for kbd or serial input → A
+ROM_INSCAN    = $FF21   ; Scan ACIA input (non-blocking) → A
+ROM_GETINP    = $FF24   ; Wait for ACIA input → A
 ROM_DELAY     = $FF27   ; Software delay (A = count)
 ROM_ACIA_INIT = $FF2A   ; Init ACIA (19200 8N1)
-ROM_IRQ_INIT  = $FF2D   ; Init IRQ timer
-ROM_NMI_INIT  = $FF30   ; Init NMI timer
+ROM_IRQ_INIT  = $FF2D   ; Disable VIA IRQ sources
+ROM_NMI_INIT  = $FF30   ; Compatibility no-op (V11 has no VIA NMI source)
 ROM_INIT_VEC  = $FF33   ; Set IRQ/NMI vectors to default ISR
 
 ; ============================================================
@@ -74,7 +74,7 @@ OS_RD_CPY     = $FF4E   ; memcpy rd_src→rd_dst, rd_size_hi:lo bytes
 ; ============================================================
 ; Part 2b – VFS / file-descriptor API ($FF51+)
 ; ============================================================
-; Devices: CON  NULL  VIA1  VIA2  PICO (write-only PicoVGA)
+; Devices: CON  NULL  VIA  PICO (write-only PicoVGA)
 ; Pre-opened: FD 0 = stdin (CON), FD 1 = stdout (CON), FD 2 = stderr (CON)
 ; User FDs:   FD 3..5  (opened by OS_FOPEN, closed by OS_FCLOSE)
 ;
@@ -118,7 +118,7 @@ OS_ZP_ARG0    = $40     ; Byte arg 0 (e.g. load_addr lo for SAVE)
 OS_ZP_ARG1    = $41     ; Byte arg 1 (e.g. load_addr hi for SAVE)
 OS_ZP_OSPTR   = $42     ; 2-byte pointer: filename for FIND/SAVE ($42 lo, $43 hi)
 OS_ZP_RDPTR   = $44     ; 2-byte RAMDisk entry pointer ($44 lo, $45 hi)
-OS_ZP_RDIDX   = $46     ; Dir entry index (0-7) for DEL/RUN
+OS_ZP_RDIDX   = $46     ; Dir entry index (0-15) for DEL/RUN
 OS_ZP_RDTMP   = $47     ; Flags byte for SAVE (RDF_VALID|RDF_RUN etc.)
 OS_ZP_RDSRC   = $49     ; 2-byte copy source ($49 lo, $4A hi)
 OS_ZP_RDDST   = $4B     ; 2-byte copy dest ($4B lo, $4C hi)
@@ -133,12 +133,12 @@ OS_ZP_IOBUF   = $52     ; 2-byte computed read address  ($52 lo, $53 hi)
 ; Part 4 – RAMDisk layout constants
 ; ============================================================
 
-; RAMDisk spans IC6 upper ($6000-$7FFF) + full IC7 ($8000-$BFFF) = 24 KB
+; RAMDisk uses V11 internal RAM only ($6000-$7FFF) = 8 KB
 RD_START      = $6000   ; RAMDisk start
 RD_HDR        = $6000   ; Header (16 bytes)
 RD_DIR        = $6010   ; Directory (16 × 16 bytes = 256 bytes)
-RD_DATA       = $6110   ; File data area start (~24 KB usable)
-RD_END        = $BFFF   ; RAMDisk end
+RD_DATA       = $6110   ; File data area start (7920 bytes)
+RD_END        = $7FFF   ; RAMDisk end
 
 RD_MAX_FILES  = 16      ; Maximum number of files
 RD_NAME_LEN   = 8       ; Maximum filename length
@@ -161,26 +161,24 @@ RDF_RUN       = $02     ; Entry is an executable program
 ; Part 5 – Hardware I/O addresses (for direct access)
 ; ============================================================
 
-ACIA_BASE     = $C800
-ACIA_DATA     = $C800
-ACIA_STATUS   = $C801
-ACIA_COMMAND  = $C802
-ACIA_CONTROL  = $C803
+ACIA_BASE     = $C000
+ACIA_DATA     = $C000
+ACIA_STATUS   = $C001
+ACIA_COMMAND  = $C002
+ACIA_CONTROL  = $C003
 
-VIA1_BASE     = $CC00   ; IC18 – ATtiny26 / NMI source
-VIA2_BASE     = $CC80   ; IC16 – JP8 parallel port / IRQ1
+VIA_BASE      = $C010   ; IC16 – JP8 parallel port / IRQ1
+IRQ_STATUS    = $C020   ; IRQ encoder/latch status
+PICO_BASE     = $C0F0   ; PicoVGA on ISA CS15
 
-IRQ_LATCH_R   = $C480   ; Read IRQ status (74HC574 latch)
-IRQ_LATCH_W   = $C400   ; Write/ACK IRQ
-
-PICO_DATA     = $CF00
-PICO_ADDR_LO  = $CF01
-PICO_ADDR_HI  = $CF02
-PICO_MEMORY   = $CF03
-PICO_X        = $CF04
-PICO_Y        = $CF05
-PICO_REG_COLOR = $CF06
-PICO_CONTROL  = $CF07
+PICO_DATA     = PICO_BASE
+PICO_ADDR_LO  = PICO_BASE + 1
+PICO_ADDR_HI  = PICO_BASE + 2
+PICO_MEMORY   = PICO_BASE + 3
+PICO_X        = PICO_BASE + 4
+PICO_Y        = PICO_BASE + 5
+PICO_REG_COLOR = PICO_BASE + 6
+PICO_CONTROL  = PICO_BASE + 7
 
 ; ============================================================
 ; Part 6 – Convenience macros

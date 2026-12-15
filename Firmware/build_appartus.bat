@@ -1,9 +1,9 @@
 @echo on
 REM ============================================================
-REM  AppartusOS - build script
+REM  AppartusOS V11 - build script
 REM
 REM  Obsah: ACIA + EWOZ + ihex + AppartusOS shell + RAMDisk
-REM  Vystup: output/APPARTUS_OS.bin  (8 KB, zapisuje se do EEPROM)
+REM  Vystup: output/APPARTUS_OS.bin (16 KiB 39SF010 bank image, firmware at $C100)
 REM
 REM  Pozadavky: cc65 (cc65, ca65, ld65) na PATH
 REM ============================================================
@@ -38,9 +38,6 @@ if errorlevel 1 ( echo CHYBA: ca65 crt0_p65.asm & cd .. & exit /b 1 )
 ca65 --cpu 65c02 main_appartus.s    -o ..\output\main_appartus.o   -l ..\lst\main_appartus.lst
 if errorlevel 1 ( echo CHYBA: ca65 main_appartus.s & cd .. & exit /b 1 )
 
-ca65 --cpu 65c02 stubs_min.asm      -o ..\output\stubs_min.o       -l ..\lst\stubs_min.lst
-if errorlevel 1 ( echo CHYBA: ca65 stubs_min.asm & cd .. & exit /b 1 )
-
 ca65 --cpu 65c02 acia.asm           -o ..\output\acia.o            -l ..\lst\acia.lst
 if errorlevel 1 ( echo CHYBA: ca65 acia.asm & cd .. & exit /b 1 )
 
@@ -49,6 +46,9 @@ if errorlevel 1 ( echo CHYBA: ca65 ihex.asm & cd .. & exit /b 1 )
 
 ca65 --cpu 65c02 utils.asm          -o ..\output\utils.o           -l ..\lst\utils.lst
 if errorlevel 1 ( echo CHYBA: ca65 utils.asm & cd .. & exit /b 1 )
+
+ca65 --cpu 65c02 picovga.asm        -o ..\output\picovga.o
+if errorlevel 1 ( echo CHYBA: ca65 picovga.asm & cd .. & exit /b 1 )
 
 ca65 --cpu 65c02 routines.asm       -o ..\output\routines.o        -l ..\lst\routines.lst
 if errorlevel 1 ( echo CHYBA: ca65 routines.asm & cd .. & exit /b 1 )
@@ -106,8 +106,8 @@ ld65 -C ..\config\appartus_os.cfg ^
      -m appartus_os.map ^
      crt0_p65.o ^
      main_appartus.o ^
-     stubs_min.o ^
      acia.o ^
+     picovga.o ^
      ihex.o ^
      utils.o ^
      routines.o ^
@@ -124,6 +124,11 @@ ld65 -C ..\config\appartus_os.cfg ^
      %CC65_LIB% ^
      -o APPARTUS_OS.bin
 if errorlevel 1 ( echo CHYBA: ld65 linker & cd .. & exit /b 1 )
+for %%F in (APPARTUS_OS.bin) do if not "%%~zF"=="16384" (
+    echo CHYBA: APPARTUS_OS.bin musi mit presne 16384 bajtu ^(16 KiB banka^)
+    cd ..
+    exit /b 1
+)
 
 cd ..
 

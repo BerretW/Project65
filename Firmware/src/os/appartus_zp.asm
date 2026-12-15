@@ -1,6 +1,6 @@
 ; appartus_zp.asm - AppartusOS zero page allocations
 ;
-; Range $40-$50: clear of cc65 ($00-$1F), EWOZ ($24-$30), ihex ($38-$3E), utils ($xx)
+; Range $40-$53: clear of cc65 ($00-$1F), EWOZ ($24-$30), ihex ($36-$3F), utils ($xx)
 ; These are used exclusively by OS kernel routines.
 ;
 ; Naming convention: exported as .exportzp so other modules can .importzp them.

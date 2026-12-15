@@ -50,7 +50,7 @@ Každý řádek programu začíná číslem řádku:
 Více běžných příkazů lze oddělit dvojtečkou na jednom řádku:
 
 ```basic
-10 POKE $CF06,1:POKE $CF07,2
+10 POKE $C0F6,1:POKE $C0F7,2
 ```
 
 ### 2.4 Oddělování příkazů
@@ -260,9 +260,9 @@ Zapíše hodnotu do paměti na zadanou adresu.
 PicoVGA lze z BASICu ovládat přímo přes registry, například:
 
 ```basic
-10 POKE $CF06,7
-20 POKE $CF07,128
-30 POKE $CF00,65
+10 POKE $C0F6,7
+20 POKE $C0F7,128
+30 POKE $C0F0,65
 40 END
 ```
 

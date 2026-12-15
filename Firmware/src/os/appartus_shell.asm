@@ -17,13 +17,13 @@
 ;
 ; Command-line syntax notes:
 ;   <name>  up to 8 alphanumeric chars, no spaces
-;   <a>     4-digit hex address, e.g. 6090
+;   <a>     4-digit hex address in internal RAM, e.g. 4000
 ;   <s>     4-digit hex size, e.g. 0100
 ;
 ; Example session:
 ;   > LOAD
 ;   (send intel hex file over serial)
-;   > SAVE HELLO 6090 0100
+;   > SAVE HELLO 4000 0100
 ;   > DIR
 ;   > RUN HELLO
 
@@ -724,11 +724,11 @@ str_fmt_confirm:
 str_cancelled:
     .byte "Cancel.",0
 str_load_wait:
-    .byte "Send iHEX (ESC=abort)...",0
+    .byte "Send iHEX for internal RAM $0000-$7FFF (ESC=abort)...",0
 str_load_ok:
     .byte "iHEX OK.",0
 str_load_warn:
-    .byte "?iHEX chksum.",0
+    .byte "?iHEX record or address.",0
 str_save_ok:
     .byte "Saved.",0
 str_save_err:

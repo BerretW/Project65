@@ -15,8 +15,6 @@ _NMI_ISR:         PHA
                   PHX
                   PHY
                   JSR _NMI_Event
-                  LDA #$4D
-                  STA VIA1_T1C_H    ; Bug #2 fix: NMI generuje VIA1 (IC18), ne VIA2
 @end:             PLY
                   PLX
                   PLA
@@ -26,8 +24,6 @@ _NMI_ISR:         PHA
 _IRQ_ISR:         PHA
                   PHX
                   PHY
-                  ;LDA #$FF
-                  ;STA VIA1_T1C_H
                   JSR _IRQ_Event
                   PLY
                   PLX

@@ -1,4 +1,8 @@
-# Project65 — SBC 65C02 IRQ BigBoard
+# Project65 — Historical V10.2.1 Reference
+
+> This file preserves V10.2.1 hardware and firmware notes. The active firmware
+> targets BigBoard 11-1-1; use [Firmware/README.md](Firmware/README.md) and the
+> root [README.md](README.md) for its current address map, builds and limits.
 
 Tento soubor obsahuje kompletní přehled hardwaru desky, adresní mapu a seznam bugů.
 Netlist a BOM **není potřeba znovu zpracovávat** — vše relevantní je zde.

@@ -15,3 +15,7 @@ _irq_vec  = $302
 
 __OUTPUT  = $304
 __INPUT   = $305
+
+; A full 16 KiB 39SF010 bank image; $C000-$C0FF is overlaid by I/O.
+.segment "ROM_PAD"
+.res $0100, $FF

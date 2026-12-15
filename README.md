@@ -1,19 +1,19 @@
 # Project65 — SBC 65C02 IRQ BigBoard
 
-A fully custom **W65C02-based single-board computer** featuring an 8-priority-level IRQ subsystem, three ISA-8 expansion slots, a PS/2 keyboard interface, RS-232 serial port, and a complete firmware stack — including an interactive OS with a RAM-disk filesystem. The Qt/C++ Studio is the single emulator, debugger, uploader and serial terminal for BigBoard 10-2-1 and 11-1-1.
+A fully custom **W65C02-based single-board computer** with an 8-priority-level IRQ subsystem, three ISA-8 expansion slots, RS-232 serial, and an interactive firmware stack with a RAM-disk filesystem. Current firmware targets BigBoard 11-1-1; the Qt/C++ Studio also supports legacy BigBoard 10-2-1 emulation.
 
 ---
 
 ## Features
 
 - **CPU:** W65C02S @ up to 8 MHz (jumper-selectable from 32 MHz main oscillator)
-- **Memory:** 64 KB total — 32 KB lower RAM + 32 KB upper RAM + 8 KB EEPROM ROM
+- **Memory:** 32 KB internal RAM, MMU expansion windows and banked ROM
 - **Serial:** R6551 ACIA with a 1.8432 MHz crystal for accurate baud rates
-- **Parallel I/O:** 2× W65C22S VIA controllers (keyboard polling + parallel port)
-- **PS/2 Keyboard:** ATtiny26 co-processor bridge
-- **Interrupt system:** 74HC148 priority encoder + 74HC574 latch — 8 prioritized IRQ lines + NMI
-- **Expansion:** 3× ISA-8 slots (TMS9918A video card, GameDuino graphics card)
-- **Firmware:** Two build targets — minimal bootloader and full AppartusOS
+- **Parallel I/O:** Single W65C22S VIA at `$C010`
+- **Interrupt system:** 74HC148 priority encoder + 74HC574 latch — 8 prioritized IRQ lines
+- **Video:** PicoVGA text adapter on ISA slot CS15 (`$C0F0`)
+- **Expansion:** 3× ISA-8 slots with CS3–CS15 decode
+- **Firmware:** Minimal bootloader and full AppartusOS builds for V11
 - **Studio:** Qt/C++ emulator, debugger, serial terminal, program uploader and JSON-line CLI
 
 ---
@@ -23,10 +23,10 @@ A fully custom **W65C02-based single-board computer** featuring an 8-priority-le
 ```text
 Project65/
 ├── Eagle/              # PCB schematics and board layouts (Eagle CAD)
-│   ├── SBC_65C02_IRQ_BigBoard_v10-2-1.*
+│   ├── SBC_65C02_IRQ_BigBoard_v11-1-1.*
 │   ├── EXP_TMS9918A_V1.*
 │   └── EXP_GameDuino_V1.*
-├── Firmware/           # 65C02 firmware (cc65 / ca65 toolchain)
+├── Firmware/           # Current V11 firmware (cc65 / ca65 toolchain)
 │   ├── src/            # Assembly + C sources (drivers, OS, shell, EWOZ)
 │   │   └── os/         # AppartusOS modules
 │   ├── config/         # ld65 linker configurations
@@ -36,7 +36,9 @@ Project65/
 ├── studio/             # C++20 emulator, Qt debugger, uploader and automation CLI
 ├── tools/
 │   └── uploader.py     # Python/tkinter firmware uploader (COM or TCP)
-└── CLAUDE.md           # Full hardware reference (address map, ICs, bugs)
+├── archive/
+│   └── Firmware_v10_2_1/ # Archived legacy firmware and V10 tools
+└── CLAUDE.md           # Historical V10.2.1 hardware/firmware reference
 ```
 
 ---
@@ -46,18 +48,19 @@ Project65/
 | Reference | Part | Description |
 | --------- | ---- | ----------- |
 | IC4 | W65C02SP | Main CPU (CMOS 65C02, DIP-40) |
-| IC5 | AT28C64B | 8 KB EEPROM — ROM (`$E000–$FFFF`) |
-| IC6 | 62256 | 32 KB SRAM — lower RAM (`$0000–$7FFF`) |
-| IC7 | 62256 | 32 KB SRAM — upper RAM (`$8000–$BFFF`) |
+| IC5 | 74AC244 | Data bus buffer |
+| IC6 | 62256 | 32 KB internal SRAM (`$0000–$7FFF`) |
+| IC7 | AS6C1008 | SRAM for the V11 MMU/memory subsystem |
 | IC8 | DS1233 | Power-on reset supervisor |
-| IC16 | W65C22S6TP | VIA #2 (`$CC80`) — parallel port JP8, generates **IRQ1** |
-| IC18 | W65C22S6TP | VIA #1 (`$CC00`) — ATtiny26 keyboard bridge, generates **NMI** |
-| IC19 | R6551 | ACIA serial (`$C800–$CBFF`) |
-| IC14 | ATtiny26 | PS/2 keyboard co-processor (PB3=CLK, PB4=DATA) |
+| IC10 | 39SF010 | 128 KB flash; JP10 selects one 16 KB bank |
+| IC11 | 28C256 | 32 KB EEPROM; not used by active V11 builds |
+| IC15 | GAL22V10 | Main address decoder |
+| IC16 | W65C22S6TP | Single VIA (`$C010`) — parallel port JP8, **IRQ1** |
+| IC19 | R6551 | ACIA serial (`$C000`) |
 | U$1 | MCP2221A | USB-C ↔ UART/I²C bridge |
-| IC9/IC11 | 74HCT139N | Two-stage address decoder |
+| IC18/IC20 | 74HC138 | ISA expansion chip-select decoders |
 | IC17 | 74HC148N | 8→3 priority IRQ encoder |
-| IC27 | 74HC574N | IRQ status latch (readable at `$C480`) |
+| IC27 | 74HC574N | IRQ status latch (readable at `$C020`) |
 | QG1 | 32 MHz | Main system oscillator |
 | Q1 | 1.8432 MHz | ACIA baud-rate crystal |
 | X1–X3 | ISA-8 slots | Three 8-bit ISA expansion slots |
@@ -66,24 +69,21 @@ Project65/
 
 | Card | Description |
 | ---- | ----------- |
-| `EXP_TMS9918A_V1` | TMS9918A video card |
-| `EXP_GameDuino_V1` | GameDuino graphics card |
+| PicoVGA | Functional text video adapter; current firmware uses CS15 |
+| `EXP_TMS9918A_V1`, `EXP_GameDuino_V1` | Legacy expansion projects; not current V11 video drivers |
 
 ---
 
 ## Address Map
 
 ```text
-$0000–$7FFF   IC6 SRAM — lower 32 KB       (!CS = A15 low)
-$8000–$BFFF   IC7 SRAM — upper 32 KB       (!CS = !HRAM_CS)
-$C000–$C3FF   VERA / ISA video             (!VERA_CS)
-$C400–$C7FF   IRQ latch                    read $C480–$C4FF / ack $C400–$C47F
-$C800–$CBFF   ACIA R6551
-$CC00–$CC7F   VIA1 (IC18) — keyboard/NMI
-$CC80–$CCFF   VIA2 (IC16) — parallel/IRQ1
-$CD00–$CFFF   ISA DEV0 / DEV1 / DEV2
-$D000–$DFFF   ISA extended
-$E000–$FFFF   EEPROM ROM (8 KB)
+$0000–$7FFF   32 KB internal RAM
+$8000–$BFFF   MMU windows (not modeled as RAM by Studio)
+$C000–$C00F   ACIA R6551
+$C010–$C01F   VIA (IC16), IRQ1 and parallel port
+$C020–$C02F   IRQ status latch
+$C030–$C0FF   ISA expansion CS3–CS15 (CS15 = PicoVGA at $C0F0)
+$C100–$FFFF   Banked ROM
 ```
 
 ### IRQ Priority Table
@@ -91,10 +91,10 @@ $E000–$FFFF   EEPROM ROM (8 KB)
 | Level | Signal | Source |
 | ----- | ------ | ------ |
 | 0 (highest) | IRQ0 | R6551 ACIA |
-| 1 | IRQ1 | VIA2 (IC16, `$CC80`) |
+| 1 | IRQ1 | VIA (IC16, `$C010`) |
 | 2–6 | IRQ2–6 | ISA slots |
 | 7 (lowest) | IRQ7 | Button S1 |
-| — | **NMI** | **VIA1 (IC18, `$CC00`)** |
+| — | **NMI** | External NMI input; no VIA timer source |
 
 ---
 
@@ -106,15 +106,15 @@ $E000–$FFFF   EEPROM ROM (8 KB)
 
 ### Minimal Build
 
-ACIA serial + EWOZ (WozMon) monitor + serial bootloader (loads to `$6000`).  
-No keyboard, VDP, SPI, SD, GameDuino, or SAA1099 dependencies.
+ACIA serial + EWOZ (WozMon) monitor + raw/Intel HEX loaders. EWOZ output is
+mirrored to the PicoVGA adapter on CS15 (`$C0F0`).
 
 ```bat
 cd Firmware
 build_minimal.bat
 ```
 
-Output: `Firmware/output/MIN_ROM.bin` (8 KB, write to EEPROM IC5)
+Output: `Firmware/output/MIN_ROM.bin` (16 KB 39SF010 bank image; firmware at `$C100`)
 
 ### AppartusOS Build
 
@@ -125,20 +125,21 @@ cd Firmware
 build_appartus.bat
 ```
 
-Output: `Firmware/output/APPARTUS_OS.bin` (8 KB, write to EEPROM IC5)
+Output: `Firmware/output/APPARTUS_OS.bin` (16 KB 39SF010 bank image; firmware at `$C100`)
 
 ### PicoVGA output
 
-AppartusOS offers the optional write-only `PICO` VFS device and the
+Both builds initialize the PicoVGA text adapter at boot and mirror EWOZ
+characters to it. AppartusOS also offers the write-only `PICO` VFS device and the
 `PICO_PUTC`, `PICO_CLEAR`, `PICO_COLOR` and `PICO_CURSOR` jump-table calls.
 Their calling conventions and register constants are in
 [`kernel_api.inc`](Firmware/src/kernel_api.inc); the card's register and
 control-code reference is in [PicoVGA-dokumentace.md](PicoVGA-dokumentace.md).
 
-Opening `PICO` does not initialise or clear the card; each `OS_FPUTC` sends
-one raw byte to `$CF00`, and `OS_FGETC` returns EOF. The serial console and
-BASIC `PRINT` remain on ACIA. BASIC can access the card with `POKE`, as shown
-in the [BASIC manual](basid.md#412-poke).
+PicoVGA is assigned to ISA CS15, so its register base is `$C0F0`. Each
+`OS_FPUTC` sends one byte there and `OS_FGETC` returns EOF. The serial console
+and BASIC `PRINT` remain on ACIA. BASIC can access the card with `POKE`, as
+shown in the [BASIC manual](basid.md#412-poke).
 
 The driver cannot detect whether the card is present, and a successful write
 means only that the CPU issued the bus write. It does not poll READY or add
@@ -166,21 +167,23 @@ BASIC                      — start the BASIC interpreter
 RESET                      — soft reset ($FF00)
 ```
 
-### RAM Disk Layout (`$6000–$BFFF`, 24 KB)
+### RAM Disk Layout (`$6000–$7FFF`, 8 KB)
 
 ```text
 $6000–$600F   Header: "APOS" + num_files + free_ptr
 $6010–$610F   Directory: 16 entries × 16 bytes
               +0 name[8]  +8 load_addr  +10 size  +12 flags  +13 stor_addr
-$6110–$BFFF   File data (~24 KB usable)
+$6110–$7FFF   File data (7920 bytes)
 ```
 
-### Firmware Memory Map (ROM, `$E000–$FFFF`)
+### Firmware Memory Map (ROM bank, `$C000–$FFFF`)
 
 ```text
-ZP:      $0000–$00FF   (zero page; cc65 $00–$1F, EWOZ $24–$30, ihex $38–$3E, OS $40–$4E)
+ZP:      $0000–$00FF   (zero page; cc65 $00–$1F, EWOZ $24–$30, ihex $36–$3F, OS/VFS $40–$53, BASIC $54–$66)
 RAM:     $0200–$5FFF   (working RAM; stack at $5FFF growing down)
-ROM:     $E000–$FFFF   (EEPROM, fill $FF)
+ROM:     $C000–$FFFF   (16 KiB 39SF010 bank image)
+         $C000–$C0FF   (FF prefix; hardware I/O overlays this range)
+         $C100–$FFFF   (firmware load region, including jump table and vectors)
 JMPTBL:  $FF00         (BIOS-style jump table)
 VECTORS: $FFFA         (NMI / RESET / IRQ vectors)
 ```
@@ -203,19 +206,19 @@ Widgets, Network and SerialPort. Build and launch:
 ```
 
 In the Studio toolbar, select BigBoard 10-2-1 or 11-1-1. For 11-1-1, assign
-PicoVGA explicitly to CS3–CS15; the Studio does not emulate TMS9918A or SAA1099,
-and their unassigned chip-selects remain open bus. The v11 profile models
-32 KiB internal RAM, open-bus MMU
-windows at `$8000–$BFFF`, ACIA at `$C000`, VIA at `$C010`, IRQ latch at `$C020`,
-expansion registers at `$C030–$C0FF`, and ROM at `$C100–$FFFF`. It accepts a
-16 KiB ROM bank or an 8 KiB legacy ROM mapped at `$E000–$FFFF`. The v10 profile
-remains the default.
+PicoVGA explicitly to CS15 to match the current firmware; the Studio does not
+emulate TMS9918A or SAA1099, and their unassigned chip-selects remain open bus.
+The v11 profile models 32 KiB internal RAM, open-bus MMU windows at
+`$8000–$BFFF`, ACIA at `$C000`, VIA at `$C010`, IRQ latch at `$C020`,
+expansion registers at `$C030–$C0FF`, and ROM at `$C100–$FFFF`. Current firmware
+builds emit a padded 16 KiB bank image for the 39SF010; the Studio also accepts
+legacy 8 KiB ROMs mapped at `$E000–$FFFF`. The v10 profile remains the default.
 
 `p65studio-cli --interactive ROM.bin` provides a persistent JSON-lines
-automation session. Select v11 and PicoVGA on CS3 with:
+automation session. Select v11 and PicoVGA on CS15 with:
 
 ```powershell
-.\studio\output\p65studio-cli.exe --board v11 --pico-slot 3 --interactive ROM.bin
+.\studio\output\p65studio-cli.exe --board v11 --pico-slot 15 --interactive ROM.bin
 ```
 
 See [studio/README.md](studio/README.md) for CLI commands, build and test
@@ -276,7 +279,7 @@ Intel HEX upload button):
 | Command | Action |
 | ------- | ------ |
 | `w` | Raw binary upload — exactly 8192 bytes → `$6000–$7FFF` |
-| `h` | Intel HEX upload (any address) |
+| `h` | Intel HEX upload (internal RAM `$0000–$7FFF`) |
 | `s` | Jump to `$6000` (run program) |
 | `m` | Enter EWOZ / WozMon monitor |
 | `^R` (`$12`) | Soft-restart bootloader |
@@ -304,12 +307,10 @@ studio\output\p65studio.exe
 
 | # | Status | Description |
 | - | ------ | ----------- |
-| 1 | ✅ Fixed | `_nmi_init` in `utils.asm` — NMI Timer1 initialization correctly configures VIA1 (IC18) at $CC00 |
-| 2 | ✅ Fixed | NMI ISR correctly reloads VIA1 (IC18) T1 counter — verified in `interrupts.asm:19` |
-| 3 | ✅ Fixed | PS/2 keyboard driver in `pckybd.asm:25–28` — now correctly reads from VIA1 (IC18, ATtiny26) |
-| 4 | ✅ Fixed | `VDP_MODE0 = $C000` — correctly placed in ISA I/O space, no longer conflicts with IC6 RAM |
-
-All critical hardware bugs have been resolved.
+V11 MMU windows (`$8000–$BFFF`) are not used by the firmware or modeled as RAM
+in Studio. RAMDisk and Intel HEX writes are restricted to the internal
+`$0000–$7FFF` region. The firmware does not configure a VIA-driven NMI; the
+NMI vector remains available for external sources.
 
 ---
 
@@ -317,10 +318,10 @@ All critical hardware bugs have been resolved.
 
 | File | Description |
 | ---- | ----------- |
-| `Eagle/SBC_65C02_IRQ_BigBoard_v10-2-1.csv` | Current BOM / netlist |
-| `Eagle/SBC_65C02_IRQ_BigBoard_v9-1-3.sch` | Main schematic (Eagle) |
-| `Eagle/SBC_65C02_IRQ_BigBoard_v9-1-3.brd` | Main PCB layout (Eagle) |
-| `Eagle/EXP_TMS9918A_V1.sch/.brd` | TMS9918A ISA video card |
+| `Eagle/SBC_65C02_IRQ_BigBoard_v11-1-1.sch/.brd` | Current V11 schematic and layout |
+| `GAL/gal.pld` | V11 GAL decoder |
+| `archive/Firmware_v10_2_1/` | Archived V10 firmware and tools |
+| `Eagle/EXP_TMS9918A_V1.sch/.brd` | Legacy TMS9918A ISA video card |
 | `Eagle/EXP_GameDuino_V1.sch/.brd` | GameDuino ISA graphics card |
 
 Full hardware documentation (address decoding logic, IC cross-reference, IRQ system) is in [`CLAUDE.md`](CLAUDE.md).

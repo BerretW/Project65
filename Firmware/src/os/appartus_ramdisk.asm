@@ -1,7 +1,6 @@
 ; appartus_ramdisk.asm - AppartusOS RAMDisk filesystem
 ;
-; Physical layout ($6000-$BFFF = 24 KB):
-;   IC6 upper half ($6000-$7FFF) + full IC7 ($8000-$BFFF)
+; Physical layout ($6000-$7FFF = 8 KB of V11 internal RAM).
 ;
 ;   $6000-$600F   Header (16 bytes)
 ;     +0  "APOS"  signature (4 bytes)
@@ -22,7 +21,7 @@
 ;     +14 stor_hi     storage address inside RAMDisk hi
 ;     +15 reserved
 ;
-;   $6110-$BFFF   File data area (~24 KB, $5EF0 bytes)
+;   $6110-$7FFF   File data area (7920 bytes)
 ;
 ; Exported routines:
 ;   _rd_init    - Format/initialise RAMDisk
@@ -49,16 +48,19 @@
 .export _rd_list, _rd_save, _rd_del, _rd_run, _rd_free
 .export _rd_memcpy
 
+.segment "BSS"
+range_end_lo: .res 1
+
 ; ---------------------------------------------------------------------------
 ; RAMDisk constants
 ; ---------------------------------------------------------------------------
 
-RD_MAX_FILES = 16                   ; 16 souborů — rozšíření díky IC7
+RD_MAX_FILES = 16
 RD_DIR_ENT   = 16                   ; bytes per dir entry
 RD_NAME_LEN  = 8
 
-; RAMDisk end: překrývá IC6 horní ($6000-$7FFF) + celý IC7 ($8000-$BFFF)
-RD_END_ADDR  = $BFFF
+RD_END_ADDR  = $7FFF
+RD_END_EXCL  = RD_END_ADDR + 1
 
 ; Header field absolute addresses
 RD_HDR       = RAMDISK_START        ; $6000
@@ -83,6 +85,34 @@ RDF_VALID    = $01
 RDF_RUN      = $02
 
 .segment "CODE"
+
+; Validate the exclusive end of rd_src + rd_size against V11 internal RAM.
+; A range ending exactly at $8000 is valid.
+_rd_validate_ram_range:
+    LDA rd_size_lo
+    ORA rd_size_hi
+    BEQ @invalid
+    LDA rd_src+1
+    CMP #$80
+    BCS @invalid
+    CLC
+    LDA rd_src
+    ADC rd_size_lo
+    STA range_end_lo
+    LDA rd_src+1
+    ADC rd_size_hi
+    BCS @invalid
+    CMP #$80
+    BCC @valid
+    BNE @invalid
+    LDA range_end_lo
+    BNE @invalid
+@valid:
+    CLC
+    RTS
+@invalid:
+    SEC
+    RTS
 
 ; ---------------------------------------------------------------------------
 ; _rd_ptr_from_idx - helper: set rd_ptr = &RD_DIR[rd_idx]
@@ -334,6 +364,10 @@ _rd_save:
     BNE @chk_ok3
     JMP @err_size
 @chk_ok3:
+    JSR _rd_validate_ram_range
+    BCC @source_valid
+    JMP @err_range
+@source_valid:
 
     ; Find first free (invalid) slot
     LDA #0
@@ -348,19 +382,44 @@ _rd_save:
     LDA rd_idx
     CMP #RD_MAX_FILES
     BNE @find_free
-    BRA @err_full           ; no free slot (shouldn't happen if num_files < MAX)
+    JMP @err_full           ; no free slot (shouldn't happen if num_files < MAX)
 
 @got_slot:
     ; rd_ptr → free dir entry
     ; Check that data fits in remaining RAMDisk space
-    ; available = RD_END_ADDR+1 - free_ptr
+    ; free_ptr must stay inside the data area and free_ptr + size <= $8000.
     LDA RD_FREE_HI
-    CMP #>RD_END_ADDR
-    BCC @size_ok            ; free_ptr high < RD_END_ADDR high → definitely fits
-    BNE @err_full           ; free_ptr high > RD_END_ADDR high → no space
+    CMP #>RD_DATA
+    BCS @free_ptr_min_ok
+    JMP @bad_free_ptr
+@free_ptr_min_ok:
+    BNE @free_ptr_lower_ok
     LDA RD_FREE_LO
-    CMP #<(RD_END_ADDR+1)
-    BCS @err_full           ; free_ptr lo >= RD_END_ADDR+1 lo → no space
+    CMP #<RD_DATA
+    BCS @free_ptr_lower_ok
+    JMP @bad_free_ptr
+@free_ptr_lower_ok:
+    LDA RD_FREE_HI
+    CMP #>RD_END_EXCL
+    BCC @free_ptr_valid
+    JMP @err_full
+@free_ptr_valid:
+    CLC
+    LDA RD_FREE_LO
+    ADC rd_size_lo
+    STA rd_dst
+    LDA RD_FREE_HI
+    ADC rd_size_hi
+    BCS @no_space
+    CMP #>RD_END_EXCL
+    BCC @size_ok
+    BNE @no_space
+    LDA rd_dst
+    BEQ @size_ok            ; an end address of exactly $8000 is valid
+@no_space:
+    JMP @err_full
+@bad_free_ptr:
+    JMP @err_fmt
 @size_ok:
 
     ; Copy name into dir entry (8 bytes, null-pad remaining)
@@ -436,6 +495,7 @@ _rd_save:
 @err_fmt:
 @err_size:
 @err_full:
+@err_range:
     SEC
     RTS
 
@@ -483,14 +543,6 @@ _rd_run:
     AND #RDF_VALID
     BEQ @err
 
-    ; Get storage address → rd_src
-    LDY #RDE_STOR_LO
-    LDA (rd_ptr),Y
-    STA rd_src
-    LDY #RDE_STOR_HI
-    LDA (rd_ptr),Y
-    STA rd_src+1
-
     ; Get load/run address → rd_dst and os_ptr
     LDY #RDE_LOAD_LO
     LDA (rd_ptr),Y
@@ -508,6 +560,24 @@ _rd_run:
     LDY #RDE_SIZE_HI
     LDA (rd_ptr),Y
     STA rd_size_hi
+
+    ; Validate target before writing to memory-mapped I/O or the MMU window.
+    LDA rd_dst
+    STA rd_src
+    LDA rd_dst+1
+    STA rd_src+1
+    JSR _rd_validate_ram_range
+    BCC @target_valid
+    JMP @err
+@target_valid:
+
+    ; Get storage address → rd_src
+    LDY #RDE_STOR_LO
+    LDA (rd_ptr),Y
+    STA rd_src
+    LDY #RDE_STOR_HI
+    LDA (rd_ptr),Y
+    STA rd_src+1
 
     ; Copy to load address if storage ≠ load address
     LDA rd_src
@@ -608,5 +678,5 @@ str_run_flag: .byte " [RUN]",0
 str_data_flag:.byte " [DAT]",0
 str_empty:    .byte "(empty)",0
 str_free:     .byte "Free: $",0
-str_of8k:     .byte " / $5EF0 bytes (24 KB)",0
+str_of8k:     .byte " / $1EF0 bytes (8 KB)",0
 str_nofmt:    .byte "RAMDisk not formatted (use FORMAT)",0

@@ -4,7 +4,7 @@
 ;   :LLAAAATTDD...DDCC<CR><LF>
 ;   LL   = počet datových bajtů (1 bajt)
 ;   AAAA = cílová adresa big-endian (2 bajty)
-;   TT   = typ: 00=data, 01=EOF, ostatní přeskočeny
+;   TT   = typ: 00=data, 01=EOF, 02/04=extended address, ostatní přeskočeny
 ;   DD…  = datové bajty (LL kusů)
 ;   CC   = checksum (dvoujedn. doplněk součtu LL+AAAH+AAAL+TT+DD…)
 ;
@@ -13,15 +13,17 @@
 ; ESC ($1B) přeruší nahrávání a vrátí $FF.
 ;
 ; Výstup: A = 0  → OK (všechny záznamy OK)
-;         A = 1..254 → počet záznamů s chybou checksumu
+;         A = 1..254 → počet chybných záznamů nebo adres mimo RAM
 ;         A = $FF    → přerušeno klávesou ESC
 ;
 ; Průběhový výpis na ACIA:
 ;   '.' za každý OK záznam
-;   'X' za každý záznam s chybou checksumu
+;   'X' za chybný checksum nebo adresu mimo RAM
 ;   CR+LF před návratem
 ;
-; ZP adresy (hardcoded, mimo cc65 $00–$20, EWOZ $24–$30, ramtest $70–$74):
+; ZP addresses (hardcoded; outside the cc65 and EWOZ allocations):
+;   ihex_ext_data = $36  extended-address payload accumulator
+;   ihex_ext   = $37   non-zero extended address seen
 ;   ihex_errs  = $38   počet chyb checksumu (saturuje na $FF)
 ;   ihex_cksum = $39   průběžný součet bajtů aktuálního záznamu
 ;   ihex_cnt   = $3A   počet datových bajtů v záznamu (LL)
@@ -29,6 +31,7 @@
 ;   ihex_addrH = $3C   cílová adresa – high byte
 ;   ihex_addrL = $3D   cílová adresa – low byte
 ;   ihex_tmp   = $3E   dočasné uložení prvního nibblu
+;   ihex_bad   = $3F   záznam mimo interní RAM
 ;
 ; ptr1 ($0F/$10, cc65 ZP) se použije jako write pointer.
 
@@ -48,6 +51,9 @@ ihex_type  = $3B
 ihex_addrH = $3C
 ihex_addrL = $3D
 ihex_tmp   = $3E
+ihex_ext_data = $36
+ihex_ext   = $37
+ihex_bad   = $3F
 
 .export _ihex_load
 
@@ -58,6 +64,7 @@ ihex_tmp   = $3E
 ; ============================================================
 _ihex_load:
         stz ihex_errs           ; nuluj počítač chyb
+        stz ihex_ext
 
 ; ---- čekáme na ':' (začátek záznamu) nebo ESC ----
 @find_colon:
@@ -86,20 +93,56 @@ _ihex_load:
         ; TT – typ záznamu
         jsr @rd_byte
         sta ihex_type
+        stz ihex_bad
 
         cmp #$01                ; EOF?
-        beq @eof_record
+        bne :+
+        jmp @eof_record
+:
+        cmp #$02                ; Extended segment address?
+        beq @extended_record
+        cmp #$04                ; Extended linear address?
+        beq @extended_record
         cmp #$00                ; Data?
         bne @skip_record        ; jiný typ → přeskočit datové bajty
 
-; ---- záznam typu 00 (data) – zápis do RAM ----
+; ---- záznam typu 00 (data) – pouze interní RAM $0000-$7FFF ----
+        ldx ihex_cnt
+        beq @verify
+        lda ihex_ext
+        beq @check_address
+        jmp @invalid_address
+@check_address:
+        lda ihex_addrH
+        cmp #$80
+        bcc @below_8000
+        jmp @invalid_address
+@below_8000:
+        cmp #$7F
+        bne @write_record
+        clc
+        lda ihex_addrL
+        adc ihex_cnt            ; exclusive end must not exceed $8000
+        bcc @write_record
+        beq @write_record       ; exactly ending at $8000 is valid
+        jmp @invalid_address
+
+@invalid_address:
+        inc ihex_bad
+        ldx ihex_cnt
+@skip_data:
+        jsr @rd_byte
+        dex
+        bne @skip_data
+        bra @verify
+
+@write_record:
         lda ihex_addrL
         sta ptr1
         lda ihex_addrH
         sta ptr1+1
 
         ldx ihex_cnt
-        beq @verify             ; LL=0 → jen verifikace checksumu
 
 @data_loop:
         jsr @rd_byte
@@ -113,7 +156,34 @@ _ihex_load:
 
         bra @verify             ; → verifikace checksumu
 
-; ---- záznam jiného typu (02, 03, 04, 05…) – přečíst a zahodit ----
+; Non-zero extended bases are outside this 16-bit V11 RAM loader.
+@extended_record:
+        stz ihex_ext_data
+        ldx ihex_cnt
+        beq @extended_check
+@extended_read:
+        jsr @rd_byte
+        ora ihex_ext_data
+        sta ihex_ext_data
+        dex
+        bne @extended_read
+@extended_check:
+        lda ihex_addrH
+        ora ihex_addrL
+        bne @extended_invalid
+        lda ihex_cnt
+        cmp #2
+        bne @extended_invalid
+        lda ihex_ext_data
+        sta ihex_ext
+        beq @verify
+@extended_invalid:
+        lda #$01
+        sta ihex_ext
+        sta ihex_bad
+        bra @verify
+
+; ---- záznam jiného typu (03, 05…) – přečíst a zahodit ----
 @skip_record:
         ldx ihex_cnt
         beq @verify
@@ -127,6 +197,8 @@ _ihex_load:
 @verify:
         jsr @rd_byte            ; CC – checksum bajt (přičte se k ihex_cksum)
         lda ihex_cksum          ; výsledný součet musí být 0
+        bne @cksum_err
+        lda ihex_bad
         bne @cksum_err
         lda #'.'
         jsr _acia_putc          ; záznam OK

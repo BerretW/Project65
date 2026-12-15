@@ -16,7 +16,7 @@ prefixem `$`.
   vyzkoušeny na zařízení. Dlouhodobá spolehlivost a maximální rychlost
   přístupů nejsou ověřeny.
 - Čtení registrů je experimentální. Zejména automatický posun při opakovaném
-  čtení `$CF03` není spolehlivě ověřen.
+  čtení `$C0F3` není spolehlivě ověřen.
 - Firmware nastavuje RP2040 na 252 MHz, což je přetaktování nad specifikaci.
   Stabilita není zaručena.
 - Časování a bezpečné přepínání směru datové sběrnice nebyly prokázány
@@ -59,7 +59,7 @@ vypadalo, že červený a modrý kanál mohou být prohozené.
 VGA signál odpovídá přibližně 640 × 480 při 60 Hz. Znaky používají matici
 8 × 8, roztaženou vodorovně i svisle na 16 × 16 obrazových bodů. Textová
 oblast má 640 × 400 bodů a nad ní a pod ní je 40řádkový barevný okraj.
-Barva okraje odpovídá aktuálnímu pozadí v registru `$CF06`.
+Barva okraje odpovídá aktuálnímu pozadí v registru `$C0F6`.
 
 ### Stavová LED
 
@@ -71,23 +71,23 @@ ještě musí být ověřeny.
 
 ## Adresování
 
-Příklady předpokládají dekódování zařízení na `$CF00`. Firmware používá pouze
+Příklady předpokládají dekódování zařízení na `$C0F0`. Firmware používá pouze
 A0–A2, a proto se jeho osm registrů opakuje každých osm adres všude, kde
 externí dekodér aktivuje `/CS`. Skutečný rozsah zrcadlení tedy závisí na
 dekodéru počítače.
 
 | Adresa | Název | Zápis | Čtení |
 |---|---|---|---|
-| `$CF00` | DATA / STATUS | Znak nebo řídicí kód terminálu | Stav |
-| `$CF01` | ADDR_LO | Dolní bajt adresy VRAM/CRAM | Dolní bajt adresy |
-| `$CF02` | ADDR_HI | Horní bity adresy a výběr paměti | Horní bity adresy a výběr paměti |
-| `$CF03` | MEM_DATA | Data vybrané paměti a posun adresy | Data vybrané paměti; plánovaný posun adresy |
-| `$CF04` | CURSOR_X | Sloupec kurzoru 0–39 | Sloupec kurzoru |
-| `$CF05` | CURSOR_Y | Řádek kurzoru 0–24 | Řádek kurzoru |
-| `$CF06` | COLOR | Aktuální barva textu a pozadí | Aktuální hodnota registru |
-| `$CF07` | CONTROL | Řízení a vymazání obrazovky | Aktuální řídicí hodnota |
+| `$C0F0` | DATA / STATUS | Znak nebo řídicí kód terminálu | Stav |
+| `$C0F1` | ADDR_LO | Dolní bajt adresy VRAM/CRAM | Dolní bajt adresy |
+| `$C0F2` | ADDR_HI | Horní bity adresy a výběr paměti | Horní bity adresy a výběr paměti |
+| `$C0F3` | MEM_DATA | Data vybrané paměti a posun adresy | Data vybrané paměti; plánovaný posun adresy |
+| `$C0F4` | CURSOR_X | Sloupec kurzoru 0–39 | Sloupec kurzoru |
+| `$C0F5` | CURSOR_Y | Řádek kurzoru 0–24 | Řádek kurzoru |
+| `$C0F6` | COLOR | Aktuální barva textu a pozadí | Aktuální hodnota registru |
+| `$C0F7` | CONTROL | Řízení a vymazání obrazovky | Aktuální řídicí hodnota |
 
-### `$CF00`: zápis terminálu a stav
+### `$C0F0`: zápis terminálu a stav
 
 Zápis odešle znak nebo řídicí kód popsaný níže. Zobrazitelný znak se zapíše
 na místo kurzoru s aktuálním atributem a kurzor se posune doprava. Na konci
@@ -106,7 +106,7 @@ Při čtení:
 že je možné bez ztrát zapisovat libovolnou rychlostí. Stav VBLANK se odvozuje
 od právě připravovaného řádku, ne od přesně změřené polohy monitoru.
 
-### `$CF01–$CF03`: obrazová paměť
+### `$C0F1–$C0F3`: obrazová paměť
 
 Pozice buňky se počítá:
 
@@ -117,7 +117,7 @@ Y = 0 až 24
 adresa = 0 až 999
 ```
 
-`$CF01` nastavuje bity 0–7 adresy. V `$CF02`:
+`$C0F1` nastavuje bity 0–7 adresy. V `$C0F2`:
 
 | Bit | Význam |
 |---|---|
@@ -126,18 +126,18 @@ adresa = 0 až 999
 | 7 | 0 = znaková paměť VRAM; 1 = barevná paměť CRAM |
 
 Příklad: pozice `X=0`, `Y=16` má adresu 640 = `$280`:
-`$CF01 = $80`, `$CF02 = $02` pro VRAM nebo `$82` pro CRAM.
+`$C0F1 = $80`, `$C0F2 = $02` pro VRAM nebo `$82` pro CRAM.
 
-Zápis do `$CF03`:
+Zápis do `$C0F3`:
 
-- Ve VRAM zapíše znak **a současně jeho atribut** podle aktuálního `$CF06`
-  a bitu inverze v `$CF07`.
+- Ve VRAM zapíše znak **a současně jeho atribut** podle aktuálního `$C0F6`
+  a bitu inverze v `$C0F7`.
 - V CRAM zapíše přímo celý bajt atributu, bez změny znaku.
 - Posune adresu o jednu buňku; po 999 pokračuje od nuly.
 - Adresy 1000–1023 lze nastavit, ale zápis se ignoruje a další adresa se
   vrátí na 0. Předem připravené čtení pro tyto adresy vrací 0.
 
-Čtení `$CF03` je připravováno pomocí PIO a DMA. Firmware se následně pokouší
+Čtení `$C0F3` je připravováno pomocí PIO a DMA. Firmware se následně pokouší
 adresu posunout, ale rychlá opakovaná čtení mohou vrátit zastaralá data nebo
 ztratit posun. Připravené hodnoty nejsou atomickým snapshotem všech registrů.
 Nespoléhejte zatím na čtení jako na ověřené rychlé rozhraní.
@@ -145,13 +145,13 @@ Nespoléhejte zatím na čtení jako na ověřené rychlé rozhraní.
 Přímý zápis řídicího kódu do VRAM **neprovede** jeho funkci. Při vykreslení
 jsou hodnoty `$00–$1F` a `$80–$9F` v takové buňce prázdné.
 
-### `$CF04–$CF05`: kurzor
+### `$C0F4–$C0F5`: kurzor
 
-Zápis do `$CF04` přijímá hodnoty 0–39, zápis do `$CF05` hodnoty 0–24.
+Zápis do `$C0F4` přijímá hodnoty 0–39, zápis do `$C0F5` hodnoty 0–24.
 Hodnota mimo rozsah se ignoruje. Pozice je vztažená k levému hornímu rohu
 textové oblasti. Změna kurzoru nemění obsah paměti.
 
-### `$CF06`: aktuální barvy
+### `$C0F6`: aktuální barvy
 
 ```text
 bit  7    6 5 4    3    2 1 0
@@ -178,11 +178,11 @@ barvy závisejí na kabeláži. Hodnota `67` (`$43`) znamená podle firmwaru žl
 text na modrém pozadí.
 
 Registr uchovává i ostatní zapsané bity, ale pro tvorbu barevného atributu se
-používají jen bity 0–2 a 4–6. Inverze se řídí bitem 1 registru `$CF07`;
-bit 3 registru `$CF06` ji nezapíná. Změna barvy se vztahuje na nové znaky,
+používají jen bity 0–2 a 4–6. Inverze se řídí bitem 1 registru `$C0F7`;
+bit 3 registru `$C0F6` ji nezapíná. Změna barvy se vztahuje na nové znaky,
 nikoli zpětně na stávající buňky. Zároveň mění barvu horního a dolního okraje.
 
-### `$CF07`: řízení
+### `$C0F7`: řízení
 
 | Bit | Funkce |
 |---|---|
@@ -224,7 +224,7 @@ inverze** a nastaví kurzor na `0,0`. Při scrollování se první řádek odstr
 ostatní řádky VRAM i CRAM se přesunou o řádek nahoru a poslední se vyplní
 mezerami v aktuálních barvách bez inverze.
 
-## Řídicí kódy pro zápis do `$CF00`
+## Řídicí kódy pro zápis do `$C0F0`
 
 | Hex | Dec | Funkce |
 |---|---:|---|
@@ -402,25 +402,25 @@ a příkazy `POKE`, `FOR` a `NEXT`. Před zadáním nového programu použijte
 ### Sedm barevných srdcí a text
 
 ```basic
-10 POKE $CF06,0
-20 POKE $CF00,147
+10 POKE $C0F6,0
+20 POKE $C0F0,147
 30 FOR C=1 TO 7
-40 POKE $CF06,C
-50 POKE $CF00,211
+40 POKE $C0F6,C
+50 POKE $C0F0,211
 60 NEXT C
-70 POKE $CF06,67
-80 POKE $CF00,65
-90 POKE $CF00,66
-100 POKE $CF00,67
+70 POKE $C0F6,67
+80 POKE $C0F0,65
+90 POKE $C0F0,66
+100 POKE $C0F0,67
 ```
 
 ### Zápis na konkrétní pozici přes kurzor
 
 ```basic
-10 POKE $CF06,7
-20 POKE $CF04,10
-30 POKE $CF05,5
-40 POKE $CF00,65
+10 POKE $C0F6,7
+20 POKE $C0F4,10
+30 POKE $C0F5,5
+40 POKE $C0F0,65
 ```
 
 Vypíše bílé `A` na souřadnici `10,5`. Pozadí je černé.
@@ -428,14 +428,14 @@ Vypíše bílé `A` na souřadnici `10,5`. Pozadí je černé.
 ### Přímý zápis a změna barvy buňky
 
 ```basic
-10 POKE $CF06,7
-20 POKE $CF01,128
-30 POKE $CF02,2
-40 POKE $CF03,86
-50 POKE $CF03,211
-60 POKE $CF01,129
-70 POKE $CF02,130
-80 POKE $CF03,23
+10 POKE $C0F6,7
+20 POKE $C0F1,128
+30 POKE $C0F2,2
+40 POKE $C0F3,86
+50 POKE $C0F3,211
+60 POKE $C0F1,129
+70 POKE $C0F2,130
+80 POKE $C0F3,23
 ```
 
 Do buněk `0,16` a `1,16` zapíše `V` a srdce. Potom přes CRAM nastaví
@@ -445,12 +445,12 @@ Barva na monitoru může být jiná při prohozeném zapojení RGB.
 ### Test scrollování
 
 ```basic
-10 POKE $CF07,5
-20 POKE $CF06,7
-30 POKE $CF00,147
+10 POKE $C0F7,5
+20 POKE $C0F6,7
+30 POKE $C0F0,147
 40 FOR C=65 TO 94
-50 POKE $CF00,C
-60 POKE $CF00,13
+50 POKE $C0F0,C
+60 POKE $C0F0,13
 70 NEXT C
 ```
 

@@ -3,11 +3,11 @@
 ; See http://www.brielcomputers.com/phpBB3/viewtopic.php?f=9&t=197#p888
 ;
 ; Ported to the ca65 assembler by Jeff Tranter <tranter@pobox.com>
-; I also added support for using the console/keyboard for i/o.
+; The V11 port uses ACIA input and mirrors output to PicoVGA.
 
 ; The EWoz 1.0 is just the good old Woz mon with a few improvements and extensions so to say.
 ;
-; It's using ACIA @ 19200 Baud.
+; It uses ACIA @ 19200 Baud and mirrors output to the V11 PicoVGA card.
 ; It prints a small welcome message when started.
 ; All key strokes are converted to uppercase.
 ; The backspace works so the _ is no longer needed.
@@ -51,13 +51,6 @@ ACIA_CMD    = ACIA+2
 ACIA_SR     = ACIA+1
 ACIA_DAT    = ACIA
 
-
-.if .defined(CONSOLE)
-KBD         = $D010          ; PIA.A keyboard input
-KBDCR       = $D011          ; PIA.A keyboard control register
-DSP         = $D012          ; PIA.B display output register
-DSPCR       = $D013          ; PIA.B display control register
-.endif
 
 IN          = $0200          ;*Input buffer
 
@@ -117,7 +110,7 @@ BMI GETLINE     ;Beyond start of line, reinitialize.
          LDA #$88      ;*Backspace again to get to correct pos.
          JSR ECHO
 NEXTCHAR:   ;JSR _acia_getc
-            JSR _kb_input
+            JSR _acia_scan
             STA tmp1
             LDA tmp1
             BEQ NEXTCHAR

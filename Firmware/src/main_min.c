@@ -8,16 +8,15 @@
  *   - Skok na RAM $6000 (prikaz 's')
  *   - Soft restart (Ctrl+R = 0x12)
  *
- * Zadna zavislost na VDP, PS2, SPI, SD, Gameduino, SAA1099.
+ * The PicoVGA card is initialized at CS15; the serial console remains ACIA.
  */
-
-#include <stdlib.h>
 
 #include "utils.h"
 #include "jumptable.h"
 #include "ewoz.h"
 #include "acia.h"
 #include "ihex.h"
+#include "picovga.h"
 
 /* Prazdne handlery - NMI/IRQ pouzity jen pro interni ucely cc65 runtime */
 void IRQ_Event(void) {}
@@ -27,16 +26,16 @@ void main(void) {
     char c;
     unsigned char ihex_result;
     const char *banner = "P65 Minimal Bootloader";
-    const char *m_w    = "  w - zapis binarniho programu do RAM ($6000)";
-    const char *m_h    = "  h - nahrat Intel HEX do RAM (libovolna adresa)";
+    const char *m_w    = "  w - zapis binarniho programu do RAM ($6000-$7FFF)";
+    const char *m_h    = "  h - nahrat Intel HEX do RAM ($0000-$7FFF)";
     const char *m_m    = "  m - EWOZ / WozMon monitor";
     const char *m_s    = "  s - spustit program z $6000";
 
     INTDI();
     init_vec();
     irq_init();
-    nmi_init();
     acia_init();
+    picovga_init();
 
     acia_print_nl(banner);
     acia_print_nl(m_w);
@@ -55,7 +54,7 @@ void main(void) {
 
             case 'w':
                 acia_print_nl("Cekam na binarni data pro zapis do RAM...");
-                acia_print_nl("(odeslej presne 8192 bajtu, posledni 2B na offsetu $1FFC = start adresa)");
+                acia_print_nl("(8192 B to $6000-$7FFF; reset vector at offset $1FFC)");
                 write_to_RAM();
                 acia_print_nl("Zapis hotov - stiskni 's' pro spusteni");
                 break;
@@ -64,11 +63,11 @@ void main(void) {
                 acia_print_nl("Cekam na Intel HEX (ESC = zrusit)...");
                 ihex_result = ihex_load();
                 if (ihex_result == 0)
-                    acia_print_nl("OK - stiskni 's' pro spusteni z $6000");
+                    acia_print_nl("Intel HEX zapisovan; 's' spousti pouze program z $6000");
                 else if (ihex_result == 0xFF)
                     acia_print_nl("Preruseno.");
                 else
-                    acia_print_nl("Varovani: chyby checksumu - data mozna poskozena");
+                    acia_print_nl("Varovani: spatny HEX zaznam nebo adresa mimo RAM");
                 break;
 
             case 's':

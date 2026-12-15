@@ -8,7 +8,7 @@ process owns the machine until `quit` or stdin EOF. Select hardware profiles
 and expansion slots before the ROM path, for example:
 
 ```powershell
-.\p65studio-cli.exe --board v11 --pico-slot 3 --interactive ROM.bin
+.\p65studio-cli.exe --board v11 --pico-slot 15 --interactive ROM.bin
 ```
 
 `--board` accepts `v10` (default) or `v11`; the v11 option `--pico-slot`

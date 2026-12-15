@@ -12,14 +12,11 @@ B:                .res 1
 .autoimport	on
 .case		on
 .debuginfo	off
-.importzp	sp, sreg, regsave, regbank, _in_char , BANK_BASE
-.importzp	tmp1, tmp2, tmp3, tmp4, ptr1, ptr2, ptr3, ptr4
+.importzp	ptr1
 .macpack	longbranch
 
 .export __delay2
 .export _delay
-.export _via_test
-.export _echo_test
 .export _write_to_RAM
 .export _start_ram
 .export _init_vec
@@ -33,50 +30,20 @@ B:                .res 1
 .export TQ
 .export B
 
-.segment	"RODATA"
-gong:
-.byte $9F,$BF,$DF,$FF,$90,$8D,$17,$9F,00
-
 .segment "CODE"
 
-_input_scan:lda     #$00
-            jsr     pusha
-            jsr     _kb_input
-            sta     (sp)
-            ldx     #$00
-            lda     (sp)
-            bne     L0001
-            jsr     _acia_scan
-            sta     (sp)
-            ldx     #$00
-            L0001:	lda     (sp)
-            jmp     incsp1
+_input_scan:
+            JMP _acia_scan
 
-_get_input: lda     #$00
-            jsr     pusha
-            bra     L0004
-L0002:	    jsr     _input_scan
-            sta     (sp)
-L0004:	    ldx     #$00
-            lda     (sp)
-            beq     L0002
-            jmp     incsp1
+_get_input:
+            JMP _acia_getc
 
-_irq_init:        ;LDA #$FF
-                  ;STA VIA1_T1C_H      ;set hibyte of Timer1 counter
-                  ;LDA #$40
-                  ;STA VIA1_ACR        ;setup continuous interrupts without PB7
-                  ;LDA #$C0
-                  ;STA VIA1_IER        ;enable TIMER1 interrupt
-                  RTS
+_irq_init:  LDA #$7F
+            STA VIA_IER
+            STA VIA_IFR
+            RTS
 
-_nmi_init:        LDA #$4D
-                  STA VIA1_T1C_H   ; IC18 — generuje NMI (!IRQB → CPU NMIB)
-                  LDA #$40
-                  STA VIA1_ACR     ; setup continuous interrupts without PB7
-                  LDA #$C0
-                  STA VIA1_IER     ; enable TIMER1 interrupt
-                  RTS
+_nmi_init:  RTS
 
 
 _divide:          LDA #0
@@ -133,27 +100,9 @@ _init_vec:          LDA #<_IRQ_ISR
 
 
 
-_echo_test:
-@lll:               JSR _get_input
-                    JSR _VDP_print_char
-
-                    JMP @lll
-
-
-
 _start_ram:         LDX #$FF        ; reset HW stack – ramtest nema vlastni LDX/TXS
                     TXS
                     JMP (RAMDISK_RESET_VECTOR)
-
-_via_test:	LDA #$FF
-						STA VIA2_DDRA
-						LDA #$55
-						STA VIA2_ORA
-						JSR _delay
-						LDA #$AA
-						STA VIA2_ORA
-						JSR _delay
-						JMP _via_test
 
 
 

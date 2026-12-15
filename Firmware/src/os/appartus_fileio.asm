@@ -10,9 +10,8 @@
 ; Device names recognised by _fopen:
 ;   CON   ACIA serial console  (read blocks until char; write sends char)
 ;   NULL  /dev/null            (writes discarded; reads return EOF)
-;   VIA1  VIA1 port A  $CC01   (raw byte I/O on IC18 — ATtiny/keyboard VIA)
-;   VIA2  VIA2 port A  $CC81   (raw byte I/O on IC16 — parallel port VIA)
-;   PICO  PicoVGA text output  $CF00 (write-only)
+;   VIA   VIA port A   $C011   (raw byte I/O on the parallel port)
+;   PICO  PicoVGA text output  $C0F0 (write-only, ISA CS15)
 ;
 ; Calling convention:
 ;   _fio_init              — clear table, open FD 0/1/2 as CON
@@ -79,10 +78,9 @@ FD_W          = $02         ; open for writing
 ; Device IDs (index into dispatch tables)
 DEV_CON       = 0
 DEV_NULL      = 1
-DEV_VIA1      = 2
-DEV_VIA2      = 3
-DEV_PICO      = 4
-DEV_COUNT     = 5
+DEV_VIA       = 2
+DEV_PICO      = 3
+DEV_COUNT     = 4
 
 ; RAMDisk dir-entry field offsets (from appartus_ramdisk.asm)
 RDE_SIZE_LO   = 10
@@ -108,8 +106,7 @@ fd_table:     .res FD_TABLE_SZ   ; 60 bytes
 dev_names:
     .byte "CON",0
     .byte "NULL",0
-    .byte "VIA1",0
-    .byte "VIA2",0
+    .byte "VIA",0
     .byte "PICO",0
     .byte 0             ; sentinel: empty string = end of table
 
@@ -117,15 +114,13 @@ dev_names:
 dev_getc_tbl:
     .word _dev_con_getc
     .word _dev_null_getc
-    .word _dev_via1_getc
-    .word _dev_via2_getc
+    .word _dev_via_getc
     .word _dev_null_getc
 
 dev_putc_tbl:
     .word _dev_con_putc
     .word _dev_null_putc
-    .word _dev_via1_putc
-    .word _dev_via2_putc
+    .word _dev_via_putc
     .word _picovga_putc
 
 ; ---------------------------------------------------------------------------
@@ -451,46 +446,14 @@ _dev_null_putc:
     CLC                 ; discard — success
     RTS
 
-_dev_via1_getc:
-    LDA VIA1_ORA        ; read IC18 port A  ($CC01)
+_dev_via_getc:
+    LDA VIA_ORA         ; read parallel port A ($C011)
     CLC
     RTS
 
-_dev_via1_putc:
-    STA VIA1_ORA        ; write IC18 port A
+_dev_via_putc:
+    STA VIA_ORA         ; write parallel port A
     CLC
-    RTS
-
-_dev_via2_getc:
-    LDA VIA2_ORA        ; read IC16 port A  ($CC81)
-    CLC
-    RTS
-
-_dev_via2_putc:
-    STA VIA2_ORA        ; write IC16 port A
-    CLC
-    RTS
-
-; Direct PicoVGA API; no reads or unverified READY polling.
-.export _picovga_putc, _picovga_clear, _picovga_color, _picovga_cursor
-
-_picovga_putc:
-    STA PICOVGA_DATA
-    CLC
-    RTS
-
-_picovga_clear:
-    LDA #$80
-    STA PICOVGA_CONTROL
-    RTS
-
-_picovga_color:
-    STA PICOVGA_COLOR
-    RTS
-
-_picovga_cursor:
-    STX PICOVGA_X
-    STY PICOVGA_Y
     RTS
 
 ; ---------------------------------------------------------------------------

@@ -2,7 +2,8 @@
 REM ============================================================
 REM  P65 Minimal Bootloader - build script
 REM  Obsah: ACIA (serial) + EWOZ (WozMon) + seriovy bootloader
-REM  Zadna zavislost na VDP / PS2 / SPI / SD / Gameduino / SAA
+REM  V11: 16 KiB 39SF010 bank image; firmware starts at $C100
+REM       ACIA, EWOZ, Intel HEX loader and PicoVGA on ISA CS15
 REM
 REM  Knihovna: pouziva none.lib z instalace cc65 + vlastni crt0_p65.asm
 REM  -> zadna zavislost na externim p65.lib
@@ -39,9 +40,6 @@ if errorlevel 1 ( echo CHYBA: ca65 crt0_p65.asm & cd .. & exit /b 1 )
 ca65 --cpu 65c02 main_min.s     -o ..\output\main_min.o    -l ..\lst\main_min.lst
 if errorlevel 1 ( echo CHYBA: ca65 main_min.s & cd .. & exit /b 1 )
 
-ca65 --cpu 65c02 stubs_min.asm  -o ..\output\stubs_min.o   -l ..\lst\stubs_min.lst
-if errorlevel 1 ( echo CHYBA: ca65 stubs_min.asm & cd .. & exit /b 1 )
-
 ca65 --cpu 65c02 acia.asm       -o ..\output\acia.o        -l ..\lst\acia.lst
 if errorlevel 1 ( echo CHYBA: ca65 acia.asm & cd .. & exit /b 1 )
 
@@ -50,6 +48,9 @@ if errorlevel 1 ( echo CHYBA: ca65 ewoz.asm & cd .. & exit /b 1 )
 
 ca65 --cpu 65c02 utils.asm      -o ..\output\utils.o       -l ..\lst\utils.lst
 if errorlevel 1 ( echo CHYBA: ca65 utils.asm & cd .. & exit /b 1 )
+
+ca65 --cpu 65c02 picovga.asm    -o ..\output\picovga.o
+if errorlevel 1 ( echo CHYBA: ca65 picovga.asm & cd .. & exit /b 1 )
 
 ca65 --cpu 65c02 jumptable.asm  -o ..\output\jumptable.o   -l ..\lst\jumptable.lst
 if errorlevel 1 ( echo CHYBA: ca65 jumptable.asm & cd .. & exit /b 1 )
@@ -90,11 +91,16 @@ ld65 -C ..\config\MIN_ROM.cfg ^
      vectors.o ^
      interrupts.o ^
      zeropage.o ^
-     stubs_min.o ^
      ihex.o ^
+     picovga.o ^
      %CC65_LIB% ^
      -o MIN_ROM.bin
 if errorlevel 1 ( echo CHYBA: ld65 linker & cd .. & exit /b 1 )
+for %%F in (MIN_ROM.bin) do if not "%%~zF"=="16384" (
+    echo CHYBA: MIN_ROM.bin musi mit presne 16384 bajtu ^(16 KiB banka^)
+    cd ..
+    exit /b 1
+)
 
 cd ..
 
