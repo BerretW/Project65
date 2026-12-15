@@ -83,6 +83,29 @@ void programmableGalMap() {
     require(invalidRejected && board.peek(0xe000) == 0xa5,
         "invalid GAL input leaves the active configuration unchanged");
 }
+void editableIoDeviceMap() {
+    p65::Board board(p65::BoardRevision::V11_1_1);
+    p65::IoDeviceMap map{5, 6, 7, 8};
+    require(board.assignIoDeviceMap(map) && board.picoVgaBase() == 0xc080,
+        "assign all devices to configurable I/O chip selects");
+    board.write(0xc050, 0x55);
+    std::array<std::uint8_t, 1> tx{};
+    require(board.receiveSerial(tx) == 1 && tx[0] == 0x55,
+        "ACIA follows its configured chip select");
+    board.write(0xc061, 0xa5);
+    require(board.via2().ora == 0xa5, "VIA follows its configured chip select");
+    require(board.peek(0xc070) == 0x7f, "IRQ latch follows its configured chip select");
+    board.write(0xc080, 'M');
+    require(board.picoVga().characters[0] == 'M', "PicoVGA follows its configured chip select");
+
+    auto collision = map;
+    collision.picoVgaSlot = collision.irqLatchSlot;
+    require(!board.assignIoDeviceMap(collision) && board.picoVgaBase() == 0xc080,
+        "reject colliding device chip selects without changing the map");
+    auto outOfRange = map;
+    outOfRange.picoVgaSlot = 16;
+    require(!board.assignIoDeviceMap(outOfRange), "reject chip selects outside CS0-CS15");
+}
 void peripherals() {
     p65::Board b;
     b.write(0xcc8e, 0xc0); b.write(0xcc84, 0); b.write(0xcc85, 0);
@@ -268,4 +291,4 @@ void cpuIntegration() {
     require(board.picoVga().characters[0] == 'Z', "CPU bus integration");
 }
 }
-int main() { mapsAndRom(); programmableGalMap(); peripherals(); viaBehavior(); videoAndPicoVga(); cpuIntegration(); }
+int main() { mapsAndRom(); programmableGalMap(); editableIoDeviceMap(); peripherals(); viaBehavior(); videoAndPicoVga(); cpuIntegration(); }

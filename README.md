@@ -134,17 +134,24 @@ characters to it. AppartusOS also offers the write-only `PICO` VFS device and th
 `PICO_PUTC`, `PICO_CLEAR`, `PICO_COLOR` and `PICO_CURSOR` jump-table calls.
 Their calling conventions and register constants are in
 [`kernel_api.inc`](Firmware/src/kernel_api.inc); the card's register and
-control-code reference is in [PicoVGA-dokumentace.md](PicoVGA-dokumentace.md).
+control-code reference is in the [PicoVGA application guide](PicoVGA-aplikacni-prirucka.pdf).
 
 PicoVGA is assigned to ISA CS15, so its register base is `$C0F0`. Each
 `OS_FPUTC` sends one byte there and `OS_FGETC` returns EOF. The serial console
 and BASIC `PRINT` remain on ACIA. BASIC can access the card with `POKE`, as
-shown in the [BASIC manual](basid.md#412-poke).
+shown in the [BASIC manual](basid.md#413-poke).
 
 The driver cannot detect whether the card is present, and a successful write
 means only that the CPU issued the bus write. It does not poll READY or add
 pacing: READY is not a handshake and safe write timing has not been verified.
-Test sustained output on the real hardware. If PicoVGA control bit 2 is set,
+P65 BASIC `VPRINT`, `VCLS`, `VCOLOR`, `VLOCATE` and `VPUT` provide text-cell
+helpers; see the [BASIC manual](basid.md#415-picovga-textove-prikazy) and the
+[V11 PicoVGA Space Defender example](Firmware/examples/space_defender.bas).
+PicoVGA supports four 16×16 sprites using its own protocol, but has no bitmap
+screen mode or sound; C64 VIC-II/SID programs must be ported. See the
+[PicoVGA application guide](PicoVGA-aplikacni-prirucka.pdf). Test sustained
+output on real hardware.
+If PicoVGA control bit 2 is set,
 CR advances the row, so sending CR followed by LF advances it twice.
 
 The extended jump-table addresses previously published in `kernel_api.inc`

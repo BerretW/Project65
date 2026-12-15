@@ -52,6 +52,24 @@ against internal RAM. The loader accepts only zero-based Intel HEX type 02/04
 records; non-zero extended bases are rejected. The MMU windows are deliberately
 not treated as RAM.
 
+## AppartusOS BASIC
+
+P65 BASIC supports decimal, `$`-hex and `0b`-binary literals, one- and
+two-letter numeric variables, bitwise `AND` / `OR`, `CHR$`, `INT`, `RND`,
+non-blocking `GET A$`, and text output helpers
+`VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`. PicoVGA also supports four
+16×16 sprites via its own protocol; C64 VIC-II sprites and SID sound are not
+compatible. The game port and full language
+subset are documented in [`../basid.md`](../basid.md) and demonstrated by
+[`examples/space_defender.bas`](examples/space_defender.bas).
+
+After building AppartusOS, the sprite game and BASIC variable regression
+checks can be run with Python and the built Studio CLI:
+
+```powershell
+python .\tests\test_sprite_game.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
+```
+
 ## Firmware contents
 
 The active tree contains only the two V11 builds, their shared runtime,

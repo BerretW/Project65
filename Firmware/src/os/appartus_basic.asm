@@ -1,18 +1,20 @@
-; appartus_basic.asm - P65 BASIC v1.0
+; appartus_basic.asm - P65 BASIC v1.2
 ;
-; Minimal integer BASIC for Project65 SBC.
+; Integer BASIC for Project65 SBC with PicoVGA text output.
 ; Entry:  _basic_main  (called from OS shell via BASIC command)
 ; Return: caller (user typed BYE/EXIT)
 ;
 ; Program RAM:    $2000-$4FFF  (sorted lines, 12 KB)
 ; Program format: [lnum_lo][lnum_hi][text_NUL]...[0x00][0x00]  (sentinel)
 ;
-; Direct commands: NEW LIST RUN BYE
-; Statements:      PRINT INPUT LET IF FOR NEXT WHILE WEND
-;                  GOTO GOSUB RETURN END POKE READ DATA REM
-; Expressions:     + - * /  = <> < > <= >=  PEEK() vars(A-Z) literals
+; Direct commands: NEW LIST RUN LOAD SAVE CLEAR AUTO RENUM CONT BYE
+; Statements:      PRINT VPRINT INPUT GET LET IF FOR NEXT WHILE WEND
+;                  GOTO GOSUB RETURN END STOP POKE READ DATA REM
+;                  VCLS VCOLOR VLOCATE VPUT CLR RUN
+; Expressions:     + - * / AND OR  = <> < > <= >= PEEK INT RND
+;                  vars(A-Z,AA-ZZ,A$-Z$) literals
 ;
-; Operator precedence (low→high): compare → +/- → */  → unary/primary
+; Operator precedence (low→high): OR → AND → compare → +/- → */ → primary
 ; Comparisons return 0 (false) or 1 (true), all 16-bit signed arithmetic.
 
 .setcpu     "65C02"
@@ -23,6 +25,13 @@
 
 .include "../io.inc65"
 
+.importzp   os_arg0, os_arg1, os_ptr
+.importzp   rd_ptr, rd_idx, rd_tmp, rd_src, rd_dst
+.importzp   rd_size_lo, rd_size_hi
+.import     _rd_find, _rd_save, _rd_memcpy
+.import     _acia_scan
+.import     _picovga_putc, _picovga_clear, _picovga_color, _picovga_cursor
+
 ; ---------------------------------------------------------------------------
 ; Constants
 ; ---------------------------------------------------------------------------
@@ -31,6 +40,18 @@ BAS_MAXEND  = $4F00     ; program RAM limit (~12 KB)
 BAS_MAX_FOR = 8
 BAS_MAX_WHL = 8
 BAS_MAX_GSB = 8
+RD_DATA     = $6110
+RD_END_EXCL = $8000
+RD_FREE_LO  = $6005
+RD_FREE_HI  = $6006
+RD_RDE_SIZE_LO = 10
+RD_RDE_SIZE_HI = 11
+RD_RDE_FLAGS   = 12
+RD_RDE_STOR_LO = 13
+RD_RDE_STOR_HI = 14
+RD_RDE_LOAD_LO = 8
+RD_RDE_LOAD_HI = 9
+RD_RDF_VALID   = $01
 
 ; ---------------------------------------------------------------------------
 ; Zero page  ($54-$66) — free of cc65($00-$1F), ihex($36-$3F), OS($40-$53)
@@ -47,6 +68,7 @@ bas_tmp2: .res 2   ; $60-$61  16-bit scratch #2 / memmove src
 bas_fsp:  .res 1   ; $62      FOR  stack depth (0-8)
 bas_gsp:  .res 1   ; $63      GOSUB stack depth (0-8)
 bas_wsp:  .res 1   ; $64      WHILE stack depth (0-8)
+bas_load_ptr: .res 2
 
 .exportzp bas_ip, bas_lp, bas_ep, bas_acc, bas_rhs, bas_tmp, bas_tmp2
 .exportzp bas_fsp, bas_gsp, bas_wsp
@@ -56,7 +78,25 @@ bas_wsp:  .res 1   ; $64      WHILE stack depth (0-8)
 ; ---------------------------------------------------------------------------
 .segment "BSS"
 
-bas_vars:      .res 52   ; variables A-Z (A=+0, B=+2, …, Z=+50), 16-bit each
+bas_vars:      .res 1404 ; 26 single-letter + 676 two-letter numeric variables
+bas_str_vars:  .res 26   ; single-character string variables A$-Z$
+bas_print_vga: .res 1
+bas_print_suppress: .res 1
+bas_if_type:   .res 1
+bas_str_acc:   .res 1
+bas_str_left:  .res 1
+bas_str_cmp:   .res 1
+bas_frac_left: .res 1
+bas_frac_right:.res 1
+bas_rnd_frac:  .res 1
+bas_rng:       .res 2
+bas_mul_hi:    .res 2
+bas_var_index: .res 2
+bas_var_first: .res 1
+bas_var_second: .res 1
+bas_vga_fg:    .res 1
+bas_vga_x:     .res 1
+bas_vga_y:     .res 1
 bas_for_var:   .res 1    ; variable index currently being parsed by FOR
 bas_for_stk:   .res 56   ; 8 × 7: var(1)+limit(2)+step(2)+body pointer(2)
 bas_whl_stk:   .res 32   ; 8 × 4: cond_lo+hi(2)+body_lo+hi(2)
@@ -69,6 +109,45 @@ bas_data_ip:   .res 2    ; next DATA item / statement
 bas_data_state: .res 1   ; 0=scan line, 1=read next comma-separated item
 bas_read_ip:   .res 2
 bas_read_lp:   .res 2
+bas_cont_lp:   .res 2
+bas_cont_ip:   .res 2
+bas_cont_valid: .res 1
+bas_run_active: .res 1
+bas_stopped:   .res 1
+bas_auto_active: .res 1
+bas_auto_esc:  .res 1
+bas_auto_next: .res 2
+bas_auto_step: .res 2
+bas_auto_digits: .res 5
+bas_auto_digit_count: .res 1
+bas_auto_len:  .res 1
+bas_auto_offset: .res 1
+bas_filename:  .res 9
+bas_file_size: .res 2
+bas_file_entry: .res 2
+bas_file_dst:  .res 2
+bas_file_append: .res 1
+bas_load_end:  .res 2
+bas_last_line: .res 2
+bas_ren_start: .res 2
+bas_ren_step:  .res 2
+bas_ren_old:   .res 2
+bas_ren_first: .res 2
+bas_ren_candidate: .res 2
+bas_ren_prev:  .res 2
+bas_ren_target: .res 2
+bas_ren_outer_lp: .res 2
+bas_ren_outer_ip: .res 2
+bas_ren_ref_start: .res 2
+bas_ren_ref_end: .res 2
+bas_ren_new:   .res 2
+bas_ren_digits: .res 5
+bas_ren_digit_count: .res 1
+bas_ren_old_len: .res 1
+bas_ren_delta: .res 1
+bas_ren_mapped: .res 1
+bas_ren_growth: .res 2
+bas_ren_dry:   .res 1
 
 ; ---------------------------------------------------------------------------
 ; CODE
@@ -80,7 +159,17 @@ bas_read_lp:   .res 2
 ; _basic_main — entry from OS shell
 ; ============================================================
 _basic_main:
+    LDA #$E1
+    STA bas_rng
+    LDA #$AC
+    STA bas_rng+1
+    STZ bas_print_vga
+    STZ bas_print_suppress
     JSR _bas_new
+    STZ bas_cont_valid
+    STZ bas_stopped
+    STZ bas_auto_active
+    STZ bas_auto_esc
     LDA #<str_bas_banner
     LDX #>str_bas_banner
     JSR _acia_print_nl
@@ -92,10 +181,33 @@ _basic_main:
 ; REPL — Read-Eval-Print Loop (never returns except via BYE)
 ; ============================================================
 _bas_repl:
+    LDA bas_auto_active
+    BEQ @normal_prompt
+    LDA bas_auto_next
+    STA bas_acc
+    LDA bas_auto_next+1
+    STA bas_acc+1
+    JSR _bas_print_uint
+    LDA #' '
+    JSR _acia_putc
+    BRA @read_input
+@normal_prompt:
     LDA #<str_bas_prompt
     LDX #>str_bas_prompt
     JSR _acia_puts
+@read_input:
     JSR _bas_getline          ; → bas_ibuf (uppercase)
+    LDA bas_auto_esc
+    BEQ @not_auto_esc
+    STZ bas_auto_esc
+    STZ bas_auto_active
+    JMP _bas_repl
+@not_auto_esc:
+    LDA bas_auto_active
+    BEQ @input_ready
+    JSR _bas_auto_prefix
+    jcs _bas_auto_error
+@input_ready:
     LDA bas_ibuf
     BEQ _bas_repl
 
@@ -105,6 +217,7 @@ _bas_repl:
     CMP #'9'+1
     BCS @direct
     JSR _bas_store_line
+    JSR _bas_auto_advance
     JMP _bas_repl
 @direct:
     LDA #<bas_ibuf
@@ -132,8 +245,17 @@ _bas_getline:
     BEQ @bs   ; DEL → backspace
     CMP #$08
     BEQ @bs   ; BS
+    STA bas_tmp
+    LDA bas_auto_active
+    BEQ @max_normal
+    CPY #74
+    BEQ @gl
+    BRA @store_input
+@max_normal:
     CPY #80
     BEQ @gl   ; buffer full
+@store_input:
+    LDA bas_tmp
     CMP #'a'
     BCC @st
     CMP #'z'+1
@@ -158,13 +280,23 @@ _bas_getline:
 @esc:
     LDA #0
     STA bas_ibuf
+    LDA #1
+    STA bas_auto_esc
     JSR _acia_put_newline
     RTS
 @done:
+    STZ bas_auto_esc
     LDA #0
     STA bas_ibuf,Y
     JSR _acia_put_newline
     RTS
+
+_bas_auto_error:
+    STZ bas_auto_active
+    LDA #<str_auto_error
+    LDX #>str_auto_error
+    JSR _acia_print_nl
+    JMP _bas_repl
 
 ; ============================================================
 ; _bas_new — clear program and reset everything
@@ -178,14 +310,49 @@ _bas_new:
     LDY #1
     STA (bas_ep)        ; sentinel lo
     STA (bas_ep),Y      ; sentinel hi
+    JSR _bas_clear_vars
+    RTS
+
+_bas_clear_vars:
     STZ bas_fsp
     STZ bas_gsp
     STZ bas_wsp
-    LDX #51
-@cv: LDA #0
-STA bas_vars,X
-DEX
-BPL @cv
+    STZ bas_cont_valid
+    STZ bas_stopped
+    STZ bas_data_state
+    LDA #<BAS_START
+    STA bas_data_lp
+    LDA #>BAS_START
+    STA bas_data_lp+1
+    LDA #<bas_vars
+    STA bas_tmp
+    LDA #>bas_vars
+    STA bas_tmp+1
+    LDA #<1404
+    STA bas_tmp2
+    LDA #>1404
+    STA bas_tmp2+1
+@cv:
+    LDY #0
+    LDA #0
+    STA (bas_tmp),Y
+    INC bas_tmp
+    BNE @cv_ptr
+    INC bas_tmp+1
+@cv_ptr:
+    LDA bas_tmp2
+    BNE @cv_dec_lo
+    DEC bas_tmp2+1
+@cv_dec_lo:
+    DEC bas_tmp2
+    LDA bas_tmp2
+    ORA bas_tmp2+1
+    BNE @cv
+    LDX #25
+@cvs:
+    STZ bas_str_vars,X
+    DEX
+    BPL @cvs
     RTS
 
 ; ============================================================
@@ -239,6 +406,10 @@ _bas_list:
 ; _bas_run — run from first line
 ; ============================================================
 _bas_run:
+    STZ bas_cont_valid
+    STZ bas_stopped
+    LDA #1
+    STA bas_run_active
     STZ bas_fsp
     STZ bas_gsp
     STZ bas_wsp
@@ -273,6 +444,8 @@ _bas_run_loop:
     STA bas_ip+1
 @stmt:
     JSR _bas_exec_stmt        ; C=0 advance; C=1 bas_lp already set
+    LDA bas_stopped
+    BNE @pause_return
     BCS _bas_run_loop
     JSR _bas_skip_spaces
     LDA (bas_ip)
@@ -284,9 +457,14 @@ _bas_run_loop:
     JSR _bas_next_line
     JMP _bas_run_loop
 @prog_end:
+    STZ bas_run_active
     LDA #<str_ready
     LDX #>str_ready
     JSR _acia_print_nl
+    CLC
+    RTS
+@pause_return:
+    STZ bas_run_active
     CLC
     RTS
 
@@ -402,7 +580,7 @@ RTS
 _bas_exec_direct:
     JSR _bas_skip_spaces
     LDA (bas_ip)
-    BEQ @done
+    jeq @done
 
     LDA #<kw_new
     STA bas_rhs
@@ -413,7 +591,9 @@ _bas_exec_direct:
     JSR _bas_new
     LDA #<str_ok
     LDX #>str_ok
-    JMP _acia_print_nl
+    JSR _acia_print_nl
+    CLC
+    RTS
 @d1:
     LDA #<kw_list
     STA bas_rhs
@@ -431,14 +611,68 @@ _bas_exec_direct:
     BCS @d3
     JMP _bas_run
 @d3:
+    LDA #<kw_load
+    STA bas_rhs
+    LDA #>kw_load
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @d3a
+    JMP _bas_load
+@d3a:
+    LDA #<kw_save
+    STA bas_rhs
+    LDA #>kw_save
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @d3b
+    JMP _bas_save
+@d3b:
+    LDA #<kw_clear
+    STA bas_rhs
+    LDA #>kw_clear
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @d3c
+    JSR _bas_clear_vars
+    LDA #<str_ok
+    LDX #>str_ok
+    JSR _acia_print_nl
+    CLC
+    RTS
+@d3c:
+    LDA #<kw_auto
+    STA bas_rhs
+    LDA #>kw_auto
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @d3d
+    JMP _bas_auto
+@d3d:
+    LDA #<kw_renum
+    STA bas_rhs
+    LDA #>kw_renum
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @d3e
+    JMP _bas_renum
+@d3e:
+    LDA #<kw_cont
+    STA bas_rhs
+    LDA #>kw_cont
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @d3f
+    JMP _bas_continue
+@d3f:
     LDA #<kw_bye
     STA bas_rhs
     LDA #>kw_bye
     STA bas_rhs+1
     JSR _bas_check_kw
-    BCS @d4
+    BCS @d40
+    STZ bas_auto_active
     RTS                     ; return to _basic_main → back to shell
-@d4:
+@d40:
 @d_stmt:
     JSR _bas_exec_stmt      ; fall through to statement exec
     BCS @done
@@ -449,6 +683,1266 @@ _bas_exec_direct:
     JSR _bas_skip_ip
     BRA @d_stmt
 @done: RTS
+
+; ============================================================
+; BASIC RAMDisk file commands
+; ============================================================
+_bas_parse_filename:
+    JSR _bas_skip_spaces
+    STZ bas_tmp
+    LDA (bas_ip)
+    CMP #'"'
+    BNE @unquoted
+    LDA #1
+    STA bas_tmp
+    JSR _bas_skip_ip
+@unquoted:
+    LDX #0
+@name:
+    LDA (bas_ip)
+    BEQ @name_end
+    CMP #' '
+    BEQ @name_end
+    LDA bas_tmp
+    BEQ @plain_char
+    LDA (bas_ip)
+    CMP #'"'
+    BEQ @quoted_end
+@plain_char:
+    LDA (bas_ip)
+    CMP #$21
+    BCC @bad
+    CMP #','
+    BEQ @bad
+    CMP #'"'
+    BEQ @bad
+    CMP #$7F
+    BCS @bad
+    CPX #8
+    BCS @bad
+    STA bas_filename,X
+    INX
+    JSR _bas_skip_ip
+    BRA @name
+@quoted_end:
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BNE @bad
+    BRA @finish
+@name_end:
+    LDA bas_tmp
+    BNE @bad
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BNE @bad
+@finish:
+    CPX #0
+    BEQ @bad
+    LDA #0
+    STA bas_filename,X
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+_bas_auto:
+    LDA #10
+    STA bas_auto_next
+    STA bas_auto_step
+    STZ bas_auto_next+1
+    STZ bas_auto_step+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BEQ @start
+    JSR _bas_auto_check_number
+    BCS @bad
+    JSR _bas_parse_num
+    LDA bas_acc
+    ORA bas_acc+1
+    BEQ @bad
+    LDA bas_acc
+    STA bas_auto_next
+    LDA bas_acc+1
+    STA bas_auto_next+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BNE @no_step
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    JSR _bas_auto_check_number
+    BCS @bad
+    JSR _bas_parse_num
+    LDA bas_acc
+    ORA bas_acc+1
+    BEQ @bad
+    LDA bas_acc
+    STA bas_auto_step
+    LDA bas_acc+1
+    STA bas_auto_step+1
+    JSR _bas_skip_spaces
+@no_step:
+    LDA (bas_ip)
+    BNE @bad
+@start:
+    LDA #1
+    STA bas_auto_active
+    CLC
+    RTS
+@bad:
+    LDA #<str_syntax
+    LDX #>str_syntax
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_auto_check_number:
+    LDA (bas_ip)
+    CMP #'0'
+    BCC @hex
+    CMP #'9'+1
+    BCC @ok
+@hex:
+    CMP #'$'
+    BNE @bad
+@ok:
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+_bas_auto_prefix:
+    LDA bas_auto_next
+    STA bas_tmp
+    LDA bas_auto_next+1
+    STA bas_tmp+1
+    LDX #0
+@digits:
+    JSR _bas_div10_tmp
+    ORA #'0'
+    STA bas_auto_digits,X
+    INX
+    LDA bas_tmp
+    ORA bas_tmp+1
+    BNE @digits
+    STX bas_auto_digit_count
+
+    LDX #0
+@text_len:
+    LDA bas_ibuf,X
+    BEQ @text_len_done
+    INX
+    BRA @text_len
+@text_len_done:
+    STX bas_auto_len
+    LDA bas_auto_digit_count
+    INC A
+    STA bas_auto_offset
+@shift:
+    LDA bas_auto_len
+    TAX
+@shift_loop:
+    TXA
+    CLC
+    ADC bas_auto_offset
+    TAY
+    LDA bas_ibuf,X
+    STA bas_ibuf,Y
+    DEX
+    BPL @shift_loop
+
+    LDX #0
+    LDY bas_auto_digit_count
+    DEY
+@prefix:
+    LDA bas_auto_digits,Y
+    STA bas_ibuf,X
+    INX
+    DEY
+    BPL @prefix
+    LDA #' '
+    STA bas_ibuf,X
+    CLC
+    RTS
+
+_bas_auto_advance:
+    LDA bas_auto_active
+    BEQ @done
+    CLC
+    LDA bas_auto_next
+    ADC bas_auto_step
+    STA bas_auto_next
+    LDA bas_auto_next+1
+    ADC bas_auto_step+1
+    STA bas_auto_next+1
+    BCC @done
+    STZ bas_auto_active
+    LDA #<str_auto_error
+    LDX #>str_auto_error
+    JSR _acia_print_nl
+@done:
+    RTS
+
+_bas_renum:
+    LDA #10
+    STA bas_ren_start
+    STA bas_ren_step
+    STZ bas_ren_start+1
+    STZ bas_ren_step+1
+    LDA #1
+    STA bas_ren_old
+    STZ bas_ren_old+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BEQ @args_done
+    JSR _bas_ren_check_number
+    jcs @error
+    JSR _bas_parse_num
+    LDA bas_acc
+    ORA bas_acc+1
+    jeq @error
+    LDA bas_acc
+    STA bas_ren_start
+    LDA bas_acc+1
+    STA bas_ren_start+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BNE @args_done
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    JSR _bas_ren_check_number
+    jcs @error
+    JSR _bas_parse_num
+    LDA bas_acc
+    ORA bas_acc+1
+    jeq @error
+    LDA bas_acc
+    STA bas_ren_step
+    LDA bas_acc+1
+    STA bas_ren_step+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BNE @args_done
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    JSR _bas_ren_check_number
+    BCS @error
+    JSR _bas_parse_num
+    LDA bas_acc
+    ORA bas_acc+1
+    BEQ @error
+    LDA bas_acc
+    STA bas_ren_old
+    LDA bas_acc+1
+    STA bas_ren_old+1
+    JSR _bas_skip_spaces
+@args_done:
+    LDA (bas_ip)
+    BNE @error
+    JSR _bas_ren_validate
+    BCS @error
+    STZ bas_ren_growth
+    STZ bas_ren_growth+1
+    LDA #1
+    STA bas_ren_dry
+    JSR _bas_renum_refs
+    BCS @error
+    ; Preflight the total growth so an overflow cannot leave a partial rename.
+    CLC
+    LDA bas_ep
+    ADC bas_ren_growth
+    STA bas_tmp
+    LDA bas_ep+1
+    ADC bas_ren_growth+1
+    BCS @error
+    STA bas_tmp+1
+    CLC
+    LDA bas_tmp
+    ADC #2
+    STA bas_tmp
+    LDA bas_tmp+1
+    ADC #0
+    CMP #>BAS_MAXEND
+    BCC @growth_ok
+    BNE @error
+    LDA bas_tmp
+    BNE @error
+@growth_ok:
+    STZ bas_ren_dry
+    JSR _bas_renum_refs
+    BCS @error
+    JSR _bas_renum_headers
+    BCS @error
+    STZ bas_cont_valid
+    LDA #<str_renum_ok
+    LDX #>str_renum_ok
+    JSR _acia_print_nl
+    CLC
+    RTS
+@error:
+    LDA #<str_renum_error
+    LDX #>str_renum_error
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_ren_check_number:
+    LDA (bas_ip)
+    CMP #'0'
+    BCC @hex
+    CMP #'9'+1
+    BCC @ok
+@hex:
+    CMP #'$'
+    BNE @bad
+@ok:
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+_bas_ren_validate:
+    LDA #<BAS_START
+    STA bas_lp
+    LDA #>BAS_START
+    STA bas_lp+1
+    STZ bas_ren_prev
+    STZ bas_ren_prev+1
+@seek:
+    LDA (bas_lp)
+    BNE @seek_line
+    LDY #1
+    LDA (bas_lp),Y
+    BEQ @invalid
+@seek_line:
+    LDY #1
+    LDA (bas_lp),Y
+    CMP bas_ren_old+1
+    BCC @before
+    BNE @first
+    LDA (bas_lp)
+    CMP bas_ren_old
+    BCS @first
+@before:
+    LDA (bas_lp)
+    STA bas_ren_prev
+    LDY #1
+    LDA (bas_lp),Y
+    STA bas_ren_prev+1
+    JSR _bas_next_line
+    BRA @seek
+@first:
+    LDA bas_lp
+    STA bas_ren_first
+    LDA bas_lp+1
+    STA bas_ren_first+1
+    LDA bas_ren_start+1
+    CMP bas_ren_prev+1
+    BCC @invalid
+    BNE @start_order_ok
+    LDA bas_ren_start
+    CMP bas_ren_prev
+    BCC @invalid
+    BEQ @invalid
+@start_order_ok:
+    LDA bas_ren_start
+    STA bas_ren_candidate
+    LDA bas_ren_start+1
+    STA bas_ren_candidate+1
+@check_tail:
+    LDA (bas_lp)
+    BNE @check_line
+    LDY #1
+    LDA (bas_lp),Y
+    BEQ @valid
+@check_line:
+    JSR _bas_next_line
+    LDA (bas_lp)
+    BNE @step_line
+    LDY #1
+    LDA (bas_lp),Y
+    BEQ @valid
+@step_line:
+    CLC
+    LDA bas_ren_candidate
+    ADC bas_ren_step
+    STA bas_ren_candidate
+    LDA bas_ren_candidate+1
+    ADC bas_ren_step+1
+    BCS @invalid
+    STA bas_ren_candidate+1
+    BRA @check_tail
+@valid:
+    CLC
+    RTS
+@invalid:
+    SEC
+    RTS
+
+_bas_renum_refs:
+    LDA #<BAS_START
+    STA bas_lp
+    LDA #>BAS_START
+    STA bas_lp+1
+@line:
+    LDA (bas_lp)
+    BNE @line_start
+    LDY #1
+    LDA (bas_lp),Y
+    BEQ @done
+@line_start:
+    LDA bas_lp
+    CLC
+    ADC #2
+    STA bas_ip
+    LDA bas_lp+1
+    ADC #0
+    STA bas_ip+1
+@statement:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BEQ @next_line
+    LDA #<kw_rem
+    STA bas_rhs
+    LDA #>kw_rem
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @next_line
+    LDA #<kw_if
+    STA bas_rhs
+    LDA #>kw_if
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @if_then
+    LDA #<kw_goto
+    STA bas_rhs
+    LDA #>kw_goto
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @reference
+    LDA #<kw_gosub
+    STA bas_rhs
+    LDA #>kw_gosub
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @reference
+    BRA @skip_statement
+@if_then:
+    LDA (bas_ip)
+    BEQ @next_line
+    CMP #':'
+    BEQ @skip_statement
+    LDA #<kw_then
+    STA bas_rhs
+    LDA #>kw_then
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @reference
+    JSR _bas_skip_ip
+    BRA @if_then
+@reference:
+    JSR _bas_renum_reference
+    BCS @error
+@skip_statement:
+    JSR _bas_ren_skip_statement
+    BCC @statement
+@next_line:
+    JSR _bas_next_line
+    BRA @line
+@done:
+    CLC
+    RTS
+@error:
+    SEC
+    RTS
+
+_bas_ren_skip_statement:
+    STZ bas_tmp
+@scan:
+    LDA (bas_ip)
+    BEQ @line_end
+    CMP #'"'
+    BNE @check_colon
+    LDA bas_tmp
+    EOR #1
+    STA bas_tmp
+    JSR _bas_skip_ip
+    BRA @scan
+@check_colon:
+    CMP #':'
+    BNE @advance
+    LDA bas_tmp
+    BNE @advance
+    JSR _bas_skip_ip
+    CLC
+    RTS
+@advance:
+    JSR _bas_skip_ip
+    BRA @scan
+@line_end:
+    SEC
+    RTS
+
+_bas_renum_reference:
+    LDA (bas_ip)
+    CMP #'0'
+    BCC @check_hex
+    CMP #'9'+1
+    BCC @parse
+@check_hex:
+    CMP #'$'
+    jne @done
+@parse:
+    STZ bas_ren_mapped
+    LDA bas_ip
+    STA bas_ren_ref_start
+    LDA bas_ip+1
+    STA bas_ren_ref_start+1
+    JSR _bas_parse_num
+    LDA bas_acc
+    STA bas_ren_target
+    LDA bas_acc+1
+    STA bas_ren_target+1
+    LDA bas_ip
+    STA bas_ren_ref_end
+    LDA bas_ip+1
+    STA bas_ren_ref_end+1
+    LDA bas_lp
+    STA bas_ren_outer_lp
+    LDA bas_lp+1
+    STA bas_ren_outer_lp+1
+    LDA bas_ip
+    STA bas_ren_outer_ip
+    LDA bas_ip+1
+    STA bas_ren_outer_ip+1
+    LDA bas_ren_first
+    STA bas_lp
+    LDA bas_ren_first+1
+    STA bas_lp+1
+    LDA bas_ren_start
+    STA bas_ren_candidate
+    LDA bas_ren_start+1
+    STA bas_ren_candidate+1
+@map:
+    LDA (bas_lp)
+    CMP bas_ren_target
+    BNE @map_compare
+    LDY #1
+    LDA (bas_lp),Y
+    CMP bas_ren_target+1
+    BEQ @mapped
+@map_compare:
+    LDY #1
+    LDA (bas_lp),Y
+    CMP bas_ren_target+1
+    BCC @map_next
+    jne @unmapped
+    LDA (bas_lp)
+    CMP bas_ren_target
+    jcs @unmapped
+@map_next:
+    JSR _bas_next_line
+    LDA (bas_lp)
+    BNE @map_step
+    LDY #1
+    LDA (bas_lp),Y
+    jeq @unmapped
+@map_step:
+    CLC
+    LDA bas_ren_candidate
+    ADC bas_ren_step
+    STA bas_ren_candidate
+    LDA bas_ren_candidate+1
+    ADC bas_ren_step+1
+    BCS @unmapped
+    STA bas_ren_candidate+1
+    BRA @map
+@mapped:
+    LDA #1
+    STA bas_ren_mapped
+    LDA bas_ren_ref_end
+    SEC
+    SBC bas_ren_ref_start
+    STA bas_ren_old_len
+    LDA bas_ren_ref_end+1
+    SBC bas_ren_ref_start+1
+    BNE @unmapped
+    LDA bas_ren_candidate
+    STA bas_ren_new
+    LDA bas_ren_candidate+1
+    STA bas_ren_new+1
+    LDA bas_ren_new
+    STA bas_tmp
+    LDA bas_ren_new+1
+    STA bas_tmp+1
+    LDX #0
+@format:
+    JSR _bas_div10_tmp
+    ORA #'0'
+    STA bas_ren_digits,X
+    INX
+    LDA bas_tmp
+    ORA bas_tmp+1
+    BNE @format
+    STX bas_ren_digit_count
+    LDA bas_ren_dry
+    BEQ @apply
+    LDA bas_ren_digit_count
+    CMP bas_ren_old_len
+    BCC @restore
+    BEQ @restore
+    SEC
+    SBC bas_ren_old_len
+    STA bas_ren_delta
+    LDA bas_ren_dry
+    BEQ @apply
+    CLC
+    LDA bas_ren_growth
+    ADC bas_ren_delta
+    STA bas_ren_growth
+    LDA bas_ren_growth+1
+    ADC #0
+    BCS @error
+    STA bas_ren_growth+1
+    BRA @restore
+@apply:
+    JSR _bas_ren_replace
+    BRA @restore
+@unmapped:
+@restore:
+    LDA bas_ren_outer_lp
+    STA bas_lp
+    LDA bas_ren_outer_lp+1
+    STA bas_lp+1
+    LDA bas_ren_outer_ip
+    STA bas_ip
+    LDA bas_ren_outer_ip+1
+    STA bas_ip+1
+    LDA bas_ren_dry
+    BNE @done
+    LDA bas_ren_mapped
+    BEQ @done
+    LDA bas_ren_ref_start
+    CLC
+    ADC bas_ren_digit_count
+    STA bas_ip
+    LDA bas_ren_ref_start+1
+    ADC #0
+    STA bas_ip+1
+    JMP @done
+@done:
+    CLC
+    RTS
+@error:
+    LDA bas_ren_outer_lp
+    STA bas_lp
+    LDA bas_ren_outer_lp+1
+    STA bas_lp+1
+    LDA bas_ren_outer_ip
+    STA bas_ip
+    LDA bas_ren_outer_ip+1
+    STA bas_ip+1
+    SEC
+    RTS
+
+_bas_ren_replace:
+    LDA bas_ren_digit_count
+    CMP bas_ren_old_len
+    jeq @write
+    BCC @shrink
+    SEC
+    SBC bas_ren_old_len
+    STA bas_ren_delta
+    ; Move the suffix (including the sentinel) backward to make room.
+    CLC
+    LDA bas_ep
+    ADC #2
+    STA bas_acc
+    LDA bas_ep+1
+    ADC #0
+    STA bas_acc+1
+    LDA bas_acc
+    SEC
+    SBC bas_ren_ref_end
+    STA bas_tmp
+    LDA bas_acc+1
+    SBC bas_ren_ref_end+1
+    STA bas_tmp+1
+    ; Source last byte = first byte after the program's sentinel.
+    LDA bas_ep
+    CLC
+    ADC #1
+    STA bas_tmp2
+    LDA bas_ep+1
+    ADC #0
+    STA bas_tmp2+1
+    LDA bas_tmp2
+    CLC
+    ADC bas_ren_delta
+    STA bas_rhs
+    LDA bas_tmp2+1
+    ADC #0
+    STA bas_rhs+1
+@grow_copy:
+    LDA bas_tmp
+    ORA bas_tmp+1
+    BEQ @grow_done
+    LDA (bas_tmp2)
+    STA (bas_rhs)
+    LDA bas_tmp2
+    BNE @grow_src_dec
+    DEC bas_tmp2+1
+@grow_src_dec:
+    DEC bas_tmp2
+    LDA bas_rhs
+    BNE @grow_dst_dec
+    DEC bas_rhs+1
+@grow_dst_dec:
+    DEC bas_rhs
+    LDA bas_tmp
+    BNE @grow_count_dec
+    DEC bas_tmp+1
+@grow_count_dec:
+    DEC bas_tmp
+    BRA @grow_copy
+@grow_done:
+    CLC
+    LDA bas_ep
+    ADC bas_ren_delta
+    STA bas_ep
+    LDA bas_ep+1
+    ADC #0
+    STA bas_ep+1
+    BRA @write
+@shrink:
+    LDA bas_ren_old_len
+    SEC
+    SBC bas_ren_digit_count
+    STA bas_ren_delta
+    CLC
+    LDA bas_ep
+    ADC #2
+    STA bas_acc
+    LDA bas_ep+1
+    ADC #0
+    STA bas_acc+1
+    LDA bas_acc
+    SEC
+    SBC bas_ren_ref_end
+    STA bas_tmp
+    LDA bas_acc+1
+    SBC bas_ren_ref_end+1
+    STA bas_tmp+1
+    LDA bas_ren_ref_end
+    STA bas_tmp2
+    LDA bas_ren_ref_end+1
+    STA bas_tmp2+1
+    SEC
+    LDA bas_tmp2
+    SBC bas_ren_delta
+    STA bas_rhs
+    LDA bas_tmp2+1
+    SBC #0
+    STA bas_rhs+1
+@shrink_copy:
+    LDA bas_tmp
+    ORA bas_tmp+1
+    BEQ @shrink_done
+    LDA (bas_tmp2)
+    STA (bas_rhs)
+    INC bas_tmp2
+    BNE @shrink_src_next
+    INC bas_tmp2+1
+@shrink_src_next:
+    INC bas_rhs
+    BNE @shrink_dst_next
+    INC bas_rhs+1
+@shrink_dst_next:
+    LDA bas_tmp
+    BNE @shrink_count_dec
+    DEC bas_tmp+1
+@shrink_count_dec:
+    DEC bas_tmp
+    BRA @shrink_copy
+@shrink_done:
+    SEC
+    LDA bas_ep
+    SBC bas_ren_delta
+    STA bas_ep
+    LDA bas_ep+1
+    SBC #0
+    STA bas_ep+1
+@write:
+    LDA bas_ren_ref_start
+    STA bas_ip
+    LDA bas_ren_ref_start+1
+    STA bas_ip+1
+    LDX bas_ren_digit_count
+    DEX
+    LDY #0
+@write_digit:
+    LDA bas_ren_digits,X
+    STA (bas_ip),Y
+    INY
+    DEX
+    BPL @write_digit
+    LDA bas_ren_ref_start
+    CLC
+    ADC bas_ren_digit_count
+    STA bas_ip
+    LDA bas_ren_ref_start+1
+    ADC #0
+    STA bas_ip+1
+    RTS
+
+_bas_renum_headers:
+    LDA bas_ren_first
+    STA bas_lp
+    LDA bas_ren_first+1
+    STA bas_lp+1
+    LDA bas_ren_start
+    STA bas_ren_candidate
+    LDA bas_ren_start+1
+    STA bas_ren_candidate+1
+@header:
+    LDA (bas_lp)
+    BNE @write_header
+    LDY #1
+    LDA (bas_lp),Y
+    BEQ @done
+@write_header:
+    LDA bas_ren_candidate
+    STA (bas_lp)
+    LDY #1
+    LDA bas_ren_candidate+1
+    STA (bas_lp),Y
+    JSR _bas_next_line
+    LDA (bas_lp)
+    BNE @increment
+    LDY #1
+    LDA (bas_lp),Y
+    BEQ @done
+@increment:
+    CLC
+    LDA bas_ren_candidate
+    ADC bas_ren_step
+    STA bas_ren_candidate
+    LDA bas_ren_candidate+1
+    ADC bas_ren_step+1
+    BCS @error
+    STA bas_ren_candidate+1
+    BRA @header
+@done:
+    CLC
+    RTS
+@error:
+    SEC
+    RTS
+
+_bas_save:
+    JSR _bas_parse_filename
+    jcs @bad_args
+    LDA bas_ep
+    SEC
+    SBC #<BAS_START
+    STA bas_file_size
+    LDA bas_ep+1
+    SBC #>BAS_START
+    STA bas_file_size+1
+    CLC
+    LDA bas_file_size
+    ADC #2
+    STA bas_file_size
+    LDA bas_file_size+1
+    ADC #0
+    STA bas_file_size+1
+
+    LDA #<bas_filename
+    STA os_ptr
+    LDA #>bas_filename
+    STA os_ptr+1
+    JSR _rd_find
+    jcs @save_new
+
+    ; Reuse the old data block when it fits; otherwise append a new block.
+    LDA rd_ptr
+    STA bas_file_entry
+    LDA rd_ptr+1
+    STA bas_file_entry+1
+    LDY #RD_RDE_SIZE_HI
+    LDA (rd_ptr),Y
+    CMP bas_file_size+1
+    BCC @save_append
+    BNE @save_reuse
+    LDY #RD_RDE_SIZE_LO
+    LDA (rd_ptr),Y
+    CMP bas_file_size
+    BCC @save_append
+@save_reuse:
+    LDY #RD_RDE_STOR_LO
+    LDA (rd_ptr),Y
+    STA rd_src
+    STA bas_file_dst
+    LDY #RD_RDE_STOR_HI
+    LDA (rd_ptr),Y
+    STA rd_src+1
+    STA bas_file_dst+1
+    LDY #RD_RDE_SIZE_LO
+    LDA (rd_ptr),Y
+    STA rd_size_lo
+    LDY #RD_RDE_SIZE_HI
+    LDA (rd_ptr),Y
+    STA rd_size_hi
+    JSR _bas_validate_file_range
+    jcs @save_error
+    LDA #0
+    STA bas_file_append
+    BRA @save_copy
+@save_append:
+    LDA RD_FREE_LO
+    STA bas_file_dst
+    LDA RD_FREE_HI
+    STA bas_file_dst+1
+    CMP #>RD_DATA
+    jcc @save_error
+    BNE @append_start_ok
+    LDA bas_file_dst
+    CMP #<RD_DATA
+    jcc @save_error
+@append_start_ok:
+    CMP #>RD_END_EXCL
+    BCC @append_end
+    jne @save_error
+    LDA bas_file_dst
+    jne @save_error
+@append_end:
+    CLC
+    LDA bas_file_dst
+    ADC bas_file_size
+    STA bas_load_end
+    LDA bas_file_dst+1
+    ADC bas_file_size+1
+    jcs @save_error
+    STA bas_load_end+1
+    CMP #>RD_END_EXCL
+    BCC @append_valid
+    jne @save_error
+    LDA bas_load_end
+    jne @save_error
+@append_valid:
+    LDA #1
+    STA bas_file_append
+@save_copy:
+    LDA #<BAS_START
+    STA rd_src
+    LDA #>BAS_START
+    STA rd_src+1
+    LDA bas_file_dst
+    STA rd_dst
+    LDA bas_file_dst+1
+    STA rd_dst+1
+    LDA bas_file_size
+    STA rd_size_lo
+    LDA bas_file_size+1
+    STA rd_size_hi
+    JSR _rd_memcpy
+    LDA bas_file_entry
+    STA rd_ptr
+    LDA bas_file_entry+1
+    STA rd_ptr+1
+    LDY #RD_RDE_SIZE_LO
+    LDA bas_file_size
+    STA (rd_ptr),Y
+    LDY #RD_RDE_SIZE_HI
+    LDA bas_file_size+1
+    STA (rd_ptr),Y
+    LDY #RD_RDE_LOAD_LO
+    LDA #<BAS_START
+    STA (rd_ptr),Y
+    LDY #RD_RDE_LOAD_HI
+    LDA #>BAS_START
+    STA (rd_ptr),Y
+    LDY #RD_RDE_FLAGS
+    LDA #RD_RDF_VALID
+    STA (rd_ptr),Y
+    LDA bas_file_append
+    BEQ @save_updated
+    LDY #RD_RDE_STOR_LO
+    LDA bas_file_dst
+    STA (rd_ptr),Y
+    LDY #RD_RDE_STOR_HI
+    LDA bas_file_dst+1
+    STA (rd_ptr),Y
+    LDA bas_load_end
+    STA RD_FREE_LO
+    LDA bas_load_end+1
+    STA RD_FREE_HI
+@save_updated:
+    LDA #<str_saved
+    LDX #>str_saved
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+@save_new:
+    LDA #<BAS_START
+    STA rd_src
+    LDA #>BAS_START
+    STA rd_src+1
+    LDA bas_file_size
+    STA rd_size_lo
+    LDA bas_file_size+1
+    STA rd_size_hi
+    LDA #<BAS_START
+    STA os_arg0
+    LDA #>BAS_START
+    STA os_arg1
+    STZ rd_tmp
+    JSR _rd_save
+    BCS @save_error
+    LDA #<str_saved
+    LDX #>str_saved
+    JSR _acia_print_nl
+    CLC
+    RTS
+@bad_args:
+    LDA #<str_file_args
+    LDX #>str_file_args
+    JSR _acia_print_nl
+    CLC
+    RTS
+@save_error:
+    LDA #<str_file_error
+    LDX #>str_file_error
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_load:
+    JSR _bas_parse_filename
+    jcs @bad_args
+    LDA #<bas_filename
+    STA os_ptr
+    LDA #>bas_filename
+    STA os_ptr+1
+    JSR _rd_find
+    jcs @not_found
+    LDA rd_ptr
+    STA bas_file_entry
+    LDA rd_ptr+1
+    STA bas_file_entry+1
+    LDY #RD_RDE_STOR_LO
+    LDA (rd_ptr),Y
+    STA rd_src
+    LDY #RD_RDE_STOR_HI
+    LDA (rd_ptr),Y
+    STA rd_src+1
+    LDY #RD_RDE_SIZE_LO
+    LDA (rd_ptr),Y
+    STA rd_size_lo
+    STA bas_file_size
+    LDY #RD_RDE_SIZE_HI
+    LDA (rd_ptr),Y
+    STA rd_size_hi
+    STA bas_file_size+1
+    ; The BASIC line store must fit in $2000-$4EFF and contain a valid sentinel.
+    LDA rd_size_hi
+    CMP #>(BAS_MAXEND-BAS_START)
+    BCC @load_size_ok
+    BNE @load_error
+    LDA rd_size_lo
+    BNE @load_error
+@load_size_ok:
+    LDA rd_size_hi
+    BNE @load_min_ok
+    LDA rd_size_lo
+    CMP #2
+    BCC @load_error
+@load_min_ok:
+    JSR _bas_validate_file_range
+    BCS @load_error
+    JSR _bas_validate_program_file
+    BCS @load_error
+    LDA #<BAS_START
+    STA rd_dst
+    LDA #>BAS_START
+    STA rd_dst+1
+    LDA bas_file_size
+    STA rd_size_lo
+    LDA bas_file_size+1
+    STA rd_size_hi
+    JSR _rd_memcpy
+    LDA bas_file_size
+    SEC
+    SBC #2
+    STA bas_tmp
+    LDA bas_file_size+1
+    SBC #0
+    STA bas_tmp+1
+    CLC
+    LDA #<BAS_START
+    ADC bas_tmp
+    STA bas_ep
+    LDA #>BAS_START
+    ADC bas_tmp+1
+    STA bas_ep+1
+    JSR _bas_clear_vars
+    STZ bas_auto_active
+    LDA #<str_loaded
+    LDX #>str_loaded
+    JSR _acia_print_nl
+    CLC
+    RTS
+@bad_args:
+    LDA #<str_file_args
+    LDX #>str_file_args
+    JSR _acia_print_nl
+    CLC
+    RTS
+@not_found:
+    LDA #<str_file_missing
+    LDX #>str_file_missing
+    JSR _acia_print_nl
+    CLC
+    RTS
+@load_error:
+    LDA #<str_file_error
+    LDX #>str_file_error
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_validate_file_range:
+    LDA rd_size_lo
+    ORA rd_size_hi
+    BEQ @invalid
+    LDA rd_src+1
+    CMP #>RD_DATA
+    BCC @invalid
+    BNE @start_ok
+    LDA rd_src
+    CMP #<RD_DATA
+    BCC @invalid
+@start_ok:
+    CLC
+    LDA rd_src
+    ADC rd_size_lo
+    STA bas_load_end
+    LDA rd_src+1
+    ADC rd_size_hi
+    BCS @invalid
+    STA bas_load_end+1
+    CMP #>RD_END_EXCL
+    BCC @valid
+    jne @invalid
+    LDA bas_load_end
+    BNE @invalid
+@valid:
+    CLC
+    RTS
+@invalid:
+    SEC
+    RTS
+
+_bas_validate_program_file:
+    LDA rd_src
+    STA bas_load_ptr
+    LDA rd_src+1
+    STA bas_load_ptr+1
+    STZ bas_last_line
+    STZ bas_last_line+1
+@line:
+    ; Ensure that the complete 2-byte line number is inside the file.
+    CLC
+    LDA bas_load_ptr
+    ADC #2
+    STA bas_tmp2
+    LDA bas_load_ptr+1
+    ADC #0
+    STA bas_tmp2+1
+    LDA bas_tmp2+1
+    CMP bas_load_end+1
+    BCC @header_ok
+    jne @invalid
+    LDA bas_tmp2
+    CMP bas_load_end
+    BCC @header_ok
+    BNE @invalid
+@header_ok:
+    LDY #0
+    LDA (bas_load_ptr),Y
+    STA bas_tmp
+    INY
+    LDA (bas_load_ptr),Y
+    STA bas_tmp+1
+    LDA bas_tmp
+    ORA bas_tmp+1
+    BNE @program_line
+    LDA bas_tmp2
+    CMP bas_load_end
+    BNE @invalid
+    LDA bas_tmp2+1
+    CMP bas_load_end+1
+    BNE @invalid
+    CLC
+    RTS
+@program_line:
+    LDA bas_tmp+1
+    CMP bas_last_line+1
+    BCC @invalid
+    BNE @line_number_ok
+    LDA bas_tmp
+    CMP bas_last_line
+    BCC @invalid
+    BEQ @invalid
+@line_number_ok:
+    LDA bas_tmp
+    STA bas_last_line
+    LDA bas_tmp+1
+    STA bas_last_line+1
+    LDA bas_tmp2
+    STA bas_load_ptr
+    LDA bas_tmp2+1
+    STA bas_load_ptr+1
+@text_first:
+    LDA bas_load_ptr+1
+    CMP bas_load_end+1
+    BCC @text_read
+    BNE @invalid
+    LDA bas_load_ptr
+    CMP bas_load_end
+    BCS @invalid
+@text_read:
+    LDA (bas_load_ptr)
+    BEQ @invalid
+@text_scan:
+    INC bas_load_ptr
+    BNE @text_check
+    INC bas_load_ptr+1
+@text_check:
+    LDA bas_load_ptr+1
+    CMP bas_load_end+1
+    BCC @text_char
+    BNE @invalid
+    LDA bas_load_ptr
+    CMP bas_load_end
+    BCS @invalid
+@text_char:
+    LDA (bas_load_ptr)
+    BNE @text_scan
+    INC bas_load_ptr
+    jne @line
+    INC bas_load_ptr+1
+    JMP @line
+@invalid:
+    SEC
+    RTS
 
 ; ============================================================
 ; _bas_exec_stmt — execute one statement at bas_ip
@@ -555,6 +2049,12 @@ _bas_exec_stmt:
     BCS @s10
     JMP _bas_stmt_goto
 @s10:
+    LDA #<kw_stop
+    STA bas_rhs
+    LDA #>kw_stop
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    jcc _bas_stmt_stop
     LDA #<kw_gosub
     STA bas_rhs
     LDA #>kw_gosub
@@ -579,6 +2079,92 @@ _bas_exec_stmt:
     BCS @s13
     JMP _bas_stmt_end
 @s13:
+    LDA #<kw_clr
+    STA bas_rhs
+    LDA #>kw_clr
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13a
+    JSR _bas_clear_vars
+    CLC
+    RTS
+@s13a:
+    LDA #<kw_clear
+    STA bas_rhs
+    LDA #>kw_clear
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13b
+    JSR _bas_clear_vars
+    CLC
+    RTS
+@s13b:
+    LDA #<kw_run
+    STA bas_rhs
+    LDA #>kw_run
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13c
+    JMP _bas_stmt_run
+@s13c:
+    LDA #<kw_get
+    STA bas_rhs
+    LDA #>kw_get
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13d
+    JMP _bas_stmt_get
+@s13d:
+    LDA #<kw_vprint
+    STA bas_rhs
+    LDA #>kw_vprint
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13e
+    LDA bas_print_vga
+    PHA
+    LDA #1
+    STA bas_print_vga
+    JSR _bas_stmt_print
+    PLA
+    STA bas_print_vga
+    CLC
+    RTS
+@s13e:
+    LDA #<kw_vcls
+    STA bas_rhs
+    LDA #>kw_vcls
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13f
+    JSR _picovga_clear
+    CLC
+    RTS
+@s13f:
+    LDA #<kw_vcolor
+    STA bas_rhs
+    LDA #>kw_vcolor
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13g
+    JMP _bas_stmt_vcolor
+@s13g:
+    LDA #<kw_vlocate
+    STA bas_rhs
+    LDA #>kw_vlocate
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13h
+    JMP _bas_stmt_vlocate
+@s13h:
+    LDA #<kw_vput
+    STA bas_rhs
+    LDA #>kw_vput
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @s13i
+    JMP _bas_stmt_vput
+@s13i:
     LDA #<kw_poke
     STA bas_rhs
     LDA #>kw_poke
@@ -623,6 +2209,156 @@ _bas_exec_stmt:
     CLC
     RTS
 
+_bas_stmt_run:
+    JSR _bas_clear_vars
+    LDA #<BAS_START
+    STA bas_lp
+    LDA #>BAS_START
+    STA bas_lp+1
+    STZ bas_inline_jump
+    SEC
+    RTS
+
+_bas_stmt_get:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'A'
+    jcc _bas_syntax_error
+    CMP #'Z'+1
+    jcs _bas_syntax_error
+    SEC
+    SBC #'A'
+    STA bas_for_var
+    INC bas_ip
+    BNE @get_dollar
+    INC bas_ip+1
+@get_dollar:
+    LDA (bas_ip)
+    CMP #'$'
+    jne _bas_syntax_error
+    INC bas_ip
+    BNE @get_scan
+    INC bas_ip+1
+@get_scan:
+    JSR _acia_scan
+    CMP #'a'
+    BCC @get_store
+    CMP #'z'+1
+    BCS @get_store
+    AND #$DF
+@get_store:
+    LDX bas_for_var
+    STA bas_str_vars,X
+    CLC
+    RTS
+
+_bas_stmt_vcolor:
+    JSR _bas_expr
+    LDA bas_acc+1
+    jne _bas_syntax_error
+    LDA bas_acc
+    CMP #8
+    jcs _bas_vga_error
+    STA bas_vga_fg
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BNE @vc_keep_bg
+    JSR _bas_skip_ip
+    JSR _bas_expr
+    LDA bas_acc+1
+    jne _bas_vga_error
+    LDA bas_acc
+    CMP #8
+    jcs _bas_vga_error
+    ASL
+    ASL
+    ASL
+    ASL
+    ORA bas_vga_fg
+    JSR _picovga_color
+    CLC
+    RTS
+@vc_keep_bg:
+    LDA PICOVGA_COLOR
+    AND #$70
+    ORA bas_vga_fg
+    JSR _picovga_color
+    CLC
+    RTS
+
+_bas_stmt_vlocate:
+    JSR _bas_parse_vga_xy
+    BCS _bas_vga_error
+    LDX bas_vga_x
+    LDY bas_vga_y
+    JSR _picovga_cursor
+    CLC
+    RTS
+
+_bas_stmt_vput:
+    JSR _bas_parse_vga_xy
+    BCS _bas_vga_error
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BNE _bas_vga_error
+    JSR _bas_skip_ip
+    JSR _bas_expr
+    LDA bas_acc+1
+    BNE _bas_vga_error
+    LDA bas_acc
+    PHA
+    LDX bas_vga_x
+    LDY bas_vga_y
+    JSR _picovga_cursor
+    PLA
+    JSR _picovga_putc
+    CLC
+    RTS
+
+_bas_parse_vga_xy:
+    JSR _bas_expr
+    LDA bas_acc+1
+    BNE @vxy_error
+    LDA bas_acc
+    CMP #40
+    BCS @vxy_error
+    STA bas_vga_x
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #','
+    BNE @vxy_error
+    JSR _bas_skip_ip
+    JSR _bas_expr
+    LDA bas_acc+1
+    BNE @vxy_error
+    LDA bas_acc
+    CMP #25
+    BCS @vxy_error
+    STA bas_vga_y
+    CLC
+    RTS
+@vxy_error:
+    SEC
+    RTS
+
+_bas_vga_error:
+    LDA #<str_range
+    LDX #>str_range
+    JSR _acia_print_nl
+    JSR _bas_go_end
+    SEC
+    RTS
+
+_bas_syntax_error:
+    LDA #<str_syntax
+    LDX #>str_syntax
+    JSR _acia_print_nl
+    JSR _bas_go_end
+    SEC
+    RTS
+
 ; ===========================================================
 ; Statement handlers
 ; ===========================================================
@@ -630,12 +2366,13 @@ _bas_exec_stmt:
 ; --- PRINT ---
 ; PRINT["str"|expr] [;|,] ...
 _bas_stmt_print:
+    STZ bas_print_suppress
     JSR _bas_skip_spaces
     LDA (bas_ip)
-    BEQ @pr_nl
+    jeq @pr_finish
 @pr_item:
     LDA (bas_ip)
-    BEQ @pr_nl
+    jeq @pr_finish
     CMP #'"'
     BNE @pr_expr
     INC bas_ip
@@ -647,7 +2384,7 @@ _bas_stmt_print:
     BEQ @pr_after
     CMP #'"'
     BEQ @pr_qend
-    JSR _acia_putc
+    JSR _bas_output_putc
     INC bas_ip
     BNE @pr_str
     INC bas_ip+1
@@ -658,33 +2395,190 @@ _bas_stmt_print:
     INC bas_ip+1
     BRA @pr_after
 @pr_expr:
+    JSR _bas_is_string_expr
+    BCS @pr_numeric
+    JSR _bas_parse_string_expr
+    LDA bas_str_acc
+    JSR _bas_output_putc
+    BRA @pr_after
+@pr_numeric:
     JSR _bas_expr
     JSR _bas_print_int
 @pr_after:
     JSR _bas_skip_spaces
     LDA (bas_ip)
-    BEQ @pr_nl
+    BEQ @pr_finish
     CMP #';'
     BEQ @pr_semi
     CMP #','
-    BNE @pr_nl
+    BNE @pr_finish
     INC bas_ip
     BNE @pr_cm
     INC bas_ip+1
 @pr_cm:
+    LDA #1
+    STA bas_print_suppress
     LDA #' '
-    JSR _acia_putc
-    JSR _acia_putc
+    JSR _bas_output_putc
+    JSR _bas_output_putc
     JSR _bas_skip_spaces
-    BRA @pr_item
+    LDA (bas_ip)
+    BEQ @pr_finish
+    STZ bas_print_suppress
+    JMP @pr_item
 @pr_semi:
     INC bas_ip
     BNE @pr_se
     INC bas_ip+1
 @pr_se:
+    LDA #1
+    STA bas_print_suppress
     JSR _bas_skip_spaces
-    BRA @pr_item
-@pr_nl:
+    LDA (bas_ip)
+    BEQ @pr_finish
+    STZ bas_print_suppress
+    JMP @pr_item
+@pr_finish:
+    LDA bas_print_suppress
+    BNE @pr_done
+    JMP _bas_output_newline
+@pr_done:
+    RTS
+
+_bas_is_string_expr:
+    LDA (bas_ip)
+    CMP #'"'
+    BEQ @is_yes
+    CMP #'A'
+    BCC @is_chr
+    CMP #'Z'+1
+    BCS @is_chr
+    LDY #1
+    LDA (bas_ip),Y
+    CMP #'$'
+    BEQ @is_yes
+@is_chr:
+    JMP _bas_is_chr
+@is_yes:
+    CLC
+    RTS
+
+_bas_is_chr:
+    LDY #0
+    LDA (bas_ip),Y
+    CMP #'C'
+    BNE @not_chr
+    INY
+    LDA (bas_ip),Y
+    CMP #'H'
+    BNE @not_chr
+    INY
+    LDA (bas_ip),Y
+    CMP #'R'
+    BNE @not_chr
+    INY
+    LDA (bas_ip),Y
+    CMP #'$'
+    BNE @not_chr
+    CLC
+    RTS
+@not_chr:
+    SEC
+    RTS
+
+_bas_parse_string_expr:
+    LDA (bas_ip)
+    CMP #'"'
+    BEQ @parse_literal
+    JSR _bas_is_chr
+    BCS @parse_var
+    LDA bas_ip
+    CLC
+    ADC #4
+    STA bas_ip
+    BCC @parse_chr
+    INC bas_ip+1
+@parse_chr:
+    JMP _bas_parse_chr
+@parse_var:
+    LDA (bas_ip)
+    SEC
+    SBC #'A'
+    TAX
+    INC bas_ip
+    BNE @var_dollar
+    INC bas_ip+1
+@var_dollar:
+    INC bas_ip
+    BNE @var_read
+    INC bas_ip+1
+@var_read:
+    LDA bas_str_vars,X
+    STA bas_str_acc
+    CLC
+    RTS
+@parse_literal:
+    INC bas_ip
+    BNE @literal_first
+    INC bas_ip+1
+@literal_first:
+    LDA (bas_ip)
+    CMP #'"'
+    BEQ @literal_empty
+    STA bas_str_acc
+    BRA @literal_skip
+@literal_empty:
+    STZ bas_str_acc
+@literal_skip:
+    LDA (bas_ip)
+    BEQ @literal_done
+    CMP #'"'
+    BEQ @literal_close
+    INC bas_ip
+    BNE @literal_skip
+    INC bas_ip+1
+    BRA @literal_skip
+@literal_close:
+    INC bas_ip
+    BNE @literal_done
+    INC bas_ip+1
+@literal_done:
+    CLC
+    RTS
+
+_bas_parse_chr:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'('
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    JSR _bas_expr
+    LDA bas_acc
+    STA bas_str_acc
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #')'
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    CLC
+    RTS
+
+_bas_output_putc:
+    PHA
+    LDA bas_print_vga
+    BEQ @serial
+    PLA
+    JMP _picovga_putc
+@serial:
+    PLA
+    JMP _acia_putc
+
+_bas_output_newline:
+    LDA bas_print_vga
+    BEQ @serial
+    LDA #$0D
+    JMP _picovga_putc
+@serial:
     JMP _acia_put_newline
 
 ; --- INPUT ---
@@ -758,39 +2652,82 @@ _bas_stmt_input:
 
 ; --- LET/implicit assignment: var = expr ---
 _bas_stmt_assign:
-    LDA (bas_ip)
-    CMP #'A'
-    BCC @aerr
-    CMP #'Z'+1
+    JSR _bas_parse_var_index
     BCS @aerr
-    SEC
-    SBC #'A'
-    PHA   ; var_id on stack
-    INC bas_ip
-    BNE @ask
-    INC bas_ip+1
-@ask:
     JSR _bas_skip_spaces
     LDA (bas_ip)
     CMP #'='
-    BNE @aerr2
+    BNE @aerr
     INC bas_ip
     BNE @aex
     INC bas_ip+1
 @aex:
     JSR _bas_skip_spaces
+    LDA bas_var_index
+    PHA
+    LDA bas_var_index+1
+    PHA
     JSR _bas_expr
     PLA
-    JMP _bas_set_var
-@aerr2: PLA
+    STA bas_var_index+1
+    PLA
+    STA bas_var_index
+    JMP _bas_set_var_index
 @aerr:
     LDA #<str_syntax
     LDX #>str_syntax
     JMP _acia_print_nl
 
-; --- IF: IF expr THEN lineno ---
+; --- IF: IF expr THEN line-number or statement ---
 _bas_stmt_if:
+    JSR _bas_is_string_expr
+    BCS @if_numeric
+    JSR _bas_parse_string_expr
+    LDA bas_str_acc
+    STA bas_str_left
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'='
+    BEQ @if_str_eq
+    CMP #'<'
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    LDA (bas_ip)
+    CMP #'>'
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    LDA #1
+    STA bas_str_cmp
+    BRA @if_str_rhs
+@if_str_eq:
+    JSR _bas_skip_ip
+    STZ bas_str_cmp
+@if_str_rhs:
+    JSR _bas_is_string_expr
+    jcs _bas_syntax_error
+    JSR _bas_parse_string_expr
+    LDA bas_str_cmp
+    BNE @if_str_ne
+    LDA bas_str_left
+    CMP bas_str_acc
+    BNE @if_str_false
+    BRA @if_str_true
+@if_str_ne:
+    LDA bas_str_left
+    CMP bas_str_acc
+    BEQ @if_str_false
+@if_str_true:
+    LDA #1
+    STA bas_acc
+    STZ bas_acc+1
+    BRA @if_condition_ready
+@if_str_false:
+    STZ bas_acc
+    STZ bas_acc+1
+    BRA @if_condition_ready
+@if_numeric:
     JSR _bas_expr           ; condition → bas_acc
+@if_condition_ready:
     ; Save condition
     LDA bas_acc
     PHA
@@ -804,11 +2741,64 @@ _bas_stmt_if:
     STA bas_rhs+1
     JSR _bas_check_kw
     JSR _bas_skip_spaces
+    STZ bas_if_type
+    LDA #<kw_goto
+    STA bas_rhs
+    LDA #>kw_goto
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @if_target_line
+    LDA #<kw_gosub
+    STA bas_rhs
+    LDA #>kw_gosub
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @if_check_return
+    LDA #1
+    STA bas_if_type
+    BRA @if_target_line
+@if_check_return:
+    LDA #<kw_return
+    STA bas_rhs
+    LDA #>kw_return
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCC @if_do_return
+    LDA (bas_ip)
+    CMP #'A'
+    BCC @if_target_line
+    CMP #'Z'+1
+    BCS @if_target_line
+    BRA @if_inline
+@if_do_return:
+    LDA #2
+    STA bas_if_type
+    BRA @if_condition_saved
+@if_target_line:
+    JSR _bas_skip_spaces
     JSR _bas_parse_num      ; target line → bas_acc
     LDA bas_acc
     STA bas_tmp
     LDA bas_acc+1
     STA bas_tmp+1
+    BRA @if_condition_saved
+@if_inline:
+    PLA
+    STA bas_acc+1
+    PLA
+    STA bas_acc
+    LDA bas_acc
+    ORA bas_acc+1
+    BEQ @if_skip_tail
+    JMP _bas_exec_stmt
+@if_skip_tail:
+    LDA (bas_ip)
+    BEQ @if_false
+    INC bas_ip
+    BNE @if_skip_tail
+    INC bas_ip+1
+    BRA @if_skip_tail
+@if_condition_saved:
     ; Restore condition
     PLA
     STA bas_acc+1
@@ -818,7 +2808,12 @@ _bas_stmt_if:
     LDA bas_acc
     ORA bas_acc+1
     BEQ @if_false
-    ; If true → find line
+    LDA bas_if_type
+    CMP #2
+    BEQ @if_return
+    CMP #1
+    BEQ @if_gosub
+    ; IF true → GOTO target line
     JSR _bas_find_line
     BCC @if_jmp
     LDA #<str_undef
@@ -827,6 +2822,43 @@ _bas_stmt_if:
     JSR _bas_go_end
 @if_jmp:
     SEC
+    RTS
+@if_return:
+    JMP _bas_stmt_return
+@if_gosub:
+    LDA bas_gsp
+    CMP #BAS_MAX_GSB
+    BCS @if_gosub_overflow
+    LDA bas_lp
+    PHA
+    LDA bas_lp+1
+    PHA
+    JSR _bas_next_line
+    LDA bas_gsp
+    ASL
+    TAX
+    LDA bas_lp
+    STA bas_gsb_stk,X
+    LDA bas_lp+1
+    STA bas_gsb_stk+1,X
+    PLA
+    STA bas_lp+1
+    PLA
+    STA bas_lp
+    INC bas_gsp
+    JSR _bas_find_line
+    BCC @if_jmp
+    LDA #<str_undef
+    LDX #>str_undef
+    JSR _acia_print_nl
+    JSR _bas_go_end
+    SEC
+    RTS
+@if_gosub_overflow:
+    LDA #<str_gsb_ov
+    LDX #>str_gsb_ov
+    JSR _acia_print_nl
+    CLC
     RTS
 @if_false:
     CLC
@@ -1308,9 +3340,78 @@ _bas_stmt_return:
 
 ; --- END ---
 _bas_stmt_end:
+    STZ bas_cont_valid
     JSR _bas_go_end
     SEC
     RTS
+
+; --- STOP ---
+_bas_stmt_stop:
+    LDA bas_run_active
+    BNE @stop_run
+    LDA #<str_no_cont
+    LDX #>str_no_cont
+    JSR _acia_print_nl
+    CLC
+    RTS
+@stop_run:
+    LDA bas_lp
+    STA bas_cont_lp
+    LDA bas_lp+1
+    STA bas_cont_lp+1
+    LDA bas_ip
+    STA bas_cont_ip
+    LDA bas_ip+1
+    STA bas_cont_ip+1
+    LDA #1
+    STA bas_cont_valid
+    STA bas_stopped
+    LDA #<str_break
+    LDX #>str_break
+    JSR _acia_puts
+    LDY #0
+    LDA (bas_lp),Y
+    STA bas_acc
+    LDY #1
+    LDA (bas_lp),Y
+    STA bas_acc+1
+    JSR _bas_print_uint
+    JSR _acia_put_newline
+    CLC
+    RTS
+
+_bas_continue:
+    LDA bas_cont_valid
+    BNE @cont_ok
+    LDA #<str_no_cont
+    LDX #>str_no_cont
+    JSR _acia_print_nl
+    CLC
+    RTS
+@cont_ok:
+    LDA bas_cont_lp
+    STA bas_lp
+    LDA bas_cont_lp+1
+    STA bas_lp+1
+    LDA bas_cont_ip
+    STA bas_ip
+    LDA bas_cont_ip+1
+    STA bas_ip+1
+    STZ bas_cont_valid
+    STZ bas_stopped
+    LDA #1
+    STA bas_run_active
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #':'
+    BNE @cont_next_line
+    JSR _bas_skip_ip
+    LDA #1
+    STA bas_inline_jump
+    JMP _bas_run_loop
+@cont_next_line:
+    JSR _bas_next_line
+    JMP _bas_run_loop
 
 ; --- POKE addr, val ---
 _bas_stmt_poke:
@@ -1500,8 +3601,74 @@ _bas_stmt_read:
 ; Expression evaluator
 ; ============================================================
 
-; Level 0: comparisons =, <>, <, >, <=, >=
+; Logical operators have lower precedence than comparisons; AND binds tighter
+; than OR, matching the integer bitwise behavior used by classic BASIC.
 _bas_expr:
+    JSR _bas_and
+@or_loop:
+    LDA #<kw_or
+    STA bas_rhs
+    LDA #>kw_or
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @or_done
+    LDA bas_acc
+    PHA
+    LDA bas_acc+1
+    PHA
+    JSR _bas_and
+    LDA bas_acc
+    STA bas_tmp
+    LDA bas_acc+1
+    STA bas_tmp+1
+    PLA
+    STA bas_rhs+1
+    PLA
+    STA bas_rhs
+    LDA bas_rhs
+    ORA bas_tmp
+    STA bas_acc
+    LDA bas_rhs+1
+    ORA bas_tmp+1
+    STA bas_acc+1
+    BRA @or_loop
+@or_done:
+    RTS
+
+_bas_and:
+    JSR _bas_compare
+@and_loop:
+    LDA #<kw_and
+    STA bas_rhs
+    LDA #>kw_and
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @and_done
+    LDA bas_acc
+    PHA
+    LDA bas_acc+1
+    PHA
+    JSR _bas_compare
+    LDA bas_acc
+    STA bas_tmp
+    LDA bas_acc+1
+    STA bas_tmp+1
+    PLA
+    STA bas_rhs+1
+    PLA
+    STA bas_rhs
+    LDA bas_rhs
+    AND bas_tmp
+    STA bas_acc
+    LDA bas_rhs+1
+    AND bas_tmp+1
+    STA bas_acc+1
+    BRA @and_loop
+@and_done:
+    RTS
+
+; Comparisons =, <>, <, >, <=, >=
+_bas_compare:
     JSR _bas_addsub
     JSR _bas_skip_spaces
     LDA (bas_ip)
@@ -1738,6 +3905,7 @@ _bas_addsub:
 
 ; Level 2: multiply/divide
 _bas_muldiv:
+    STZ bas_rnd_frac
     JSR _bas_primary
 @md_loop:
     JSR _bas_skip_spaces
@@ -1746,6 +3914,7 @@ _bas_muldiv:
     BEQ @md_mul
     CMP #'/'
     BEQ @md_div
+    STZ bas_rnd_frac
     RTS
 @md_mul:
     INC bas_ip
@@ -1757,17 +3926,47 @@ _bas_muldiv:
     PHA
     LDA bas_acc+1
     PHA
+    LDA bas_rnd_frac
+    PHA
+    STZ bas_rnd_frac
     JSR _bas_primary
+    LDA bas_rnd_frac
+    STA bas_frac_right
     LDA bas_acc
     STA bas_tmp
     LDA bas_acc+1
     STA bas_tmp+1
     PLA
+    STA bas_frac_left
+    PLA
     STA bas_acc+1
     PLA
     STA bas_acc
+    LDA bas_frac_left
+    ORA bas_frac_right
+    BEQ @md_mul_integer
+    LDA bas_frac_left
+    BNE @md_mul_scaled
+    LDA bas_acc
+    PHA
+    LDA bas_acc+1
+    PHA
+    LDA bas_tmp
+    STA bas_acc
+    LDA bas_tmp+1
+    STA bas_acc+1
+    PLA
+    STA bas_tmp+1
+    PLA
+    STA bas_tmp
+@md_mul_scaled:
+    JSR _bas_mul16_high
+    STZ bas_rnd_frac
+    JMP @md_loop
+@md_mul_integer:
     JSR _bas_mul16
-    BRA @md_loop
+    STZ bas_rnd_frac
+    JMP @md_loop
 @md_div:
     INC bas_ip
     BNE @md_dr
@@ -1788,7 +3987,7 @@ _bas_muldiv:
     PLA
     STA bas_acc
     JSR _bas_div16
-    BRA @md_loop
+    JMP @md_loop
 
 ; Level 3: primary
 _bas_primary:
@@ -1829,6 +4028,22 @@ _bas_primary:
 @pr_pok:
     RTS
 @pr_not_paren:
+    LDA #<kw_int
+    STA bas_rhs
+    LDA #>kw_int
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @pr_not_int
+    JMP _bas_parse_int
+@pr_not_int:
+    LDA #<kw_rnd
+    STA bas_rhs
+    LDA #>kw_rnd
+    STA bas_rhs+1
+    JSR _bas_check_kw
+    BCS @pr_not_rnd
+    JMP _bas_parse_rnd
+@pr_not_rnd:
     ; PEEK
     LDA #<kw_peek
     STA bas_rhs
@@ -1868,21 +4083,87 @@ _bas_primary:
     STZ bas_acc+1
     RTS
 @pr_not_peek:
-    ; Variable A-Z
-    LDA (bas_ip)        ; reload: _bas_check_kw clobbers A
+    ; One- or two-letter numeric variable
+    LDA (bas_ip)
     CMP #'A'
     BCC @pr_num
     CMP #'Z'+1
     BCS @pr_num
-    SEC
-    SBC #'A'
-    INC bas_ip
-    BNE @pr_var
-    INC bas_ip+1
-@pr_var:
-    JMP _bas_get_var_by_id  ; tail call
+    JSR _bas_parse_var_index
+    BCS @pr_num
+    JMP _bas_get_var_index
 @pr_num:
     JMP _bas_parse_num
+
+_bas_parse_int:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'('
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    JSR _bas_expr
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #')'
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    RTS
+
+_bas_parse_rnd:
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #'('
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    JSR _bas_expr
+    LDA bas_acc
+    STA bas_tmp
+    LDA bas_acc+1
+    STA bas_tmp+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #')'
+    jne _bas_syntax_error
+    JSR _bas_skip_ip
+    JSR _bas_random_next
+    LDA bas_tmp+1
+    BNE @rnd_not_one
+    LDA bas_tmp
+    CMP #1
+    BEQ @rnd_fraction
+@rnd_not_one:
+    LDA bas_tmp+1
+    BMI @rnd_fraction
+    LDA bas_tmp
+    ORA bas_tmp+1
+    BEQ @rnd_fraction
+    JSR _bas_mul16_high
+    STZ bas_rnd_frac
+    RTS
+@rnd_fraction:
+    LDA #1
+    STA bas_rnd_frac
+    RTS
+
+_bas_random_next:
+    LDA bas_rng
+    AND #1
+    BEQ @rng_shift
+    LSR bas_rng+1
+    ROR bas_rng
+    LDA bas_rng+1
+    EOR #$B4
+    STA bas_rng+1
+    BRA @rng_done
+@rng_shift:
+    LSR bas_rng+1
+    ROR bas_rng
+@rng_done:
+    LDA bas_rng
+    STA bas_acc
+    LDA bas_rng+1
+    STA bas_acc+1
+    RTS
 
 ; ============================================================
 ; _bas_parse_num — parse decimal (or $hex) integer at bas_ip → bas_acc
@@ -1893,6 +4174,12 @@ _bas_parse_num:
     LDA (bas_ip)
     CMP #'$'
     BEQ _bas_parse_hex
+    CMP #'0'
+    BNE @pn
+    LDY #1
+    LDA (bas_ip),Y
+    CMP #'B'
+    BEQ _bas_parse_bin
 @pn:
     LDA (bas_ip)
     CMP #'0'
@@ -1932,6 +4219,34 @@ _bas_parse_num:
     INC bas_ip+1
     BRA @pn
 @pn_done: RTS
+
+_bas_parse_bin:
+    INC bas_ip
+    BNE @pb_prefix
+    INC bas_ip+1
+@pb_prefix:
+    INC bas_ip
+    BNE @pb_loop
+    INC bas_ip+1
+@pb_loop:
+    LDA (bas_ip)
+    CMP #'0'
+    BCC @pb_done
+    CMP #'1'+1
+    BCS @pb_done
+    ASL bas_acc
+    ROL bas_acc+1
+    LDA (bas_ip)
+    CMP #'1'
+    BNE @pb_next
+    INC bas_acc
+@pb_next:
+    INC bas_ip
+    BNE @pb_loop
+    INC bas_ip+1
+    BRA @pb_loop
+@pb_done:
+    RTS
 
 ; ============================================================
 ; _bas_parse_hex — parse $XXXX hex literal at bas_ip → bas_acc
@@ -1983,12 +4298,80 @@ _bas_parse_hex:
 ; ============================================================
 ; Variable helpers
 ; ============================================================
+_bas_parse_var_index:       ; parse A-Z or AA-ZZ; C=0 valid, index in bas_var_index
+    LDA (bas_ip)
+    CMP #'A'
+    BCC @vi_bad
+    CMP #'Z'+1
+    BCS @vi_bad
+    SEC
+    SBC #'A'
+    STA bas_var_first
+    INC bas_ip
+    BNE @vi_second
+    INC bas_ip+1
+@vi_second:
+    LDA (bas_ip)
+    CMP #'A'
+    BCC @vi_single
+    CMP #'Z'+1
+    BCS @vi_single
+    SEC
+    SBC #'A'
+    STA bas_var_second
+    INC bas_ip
+    BNE @vi_pair
+    INC bas_ip+1
+@vi_pair:
+    LDA bas_var_first
+    STA bas_acc
+    STZ bas_acc+1
+    LDA #26
+    STA bas_tmp
+    STZ bas_tmp+1
+    JSR _bas_mul16
+    LDA bas_acc
+    CLC
+    ADC #26
+    STA bas_acc
+    BCC @vi_add_second
+    INC bas_acc+1
+@vi_add_second:
+    CLC
+    LDA bas_acc
+    ADC bas_var_second
+    STA bas_var_index
+    LDA bas_acc+1
+    ADC #0
+    STA bas_var_index+1
+    CLC
+    RTS
+@vi_single:
+    LDA bas_var_first
+    STA bas_var_index
+    STZ bas_var_index+1
+    CLC
+    RTS
+@vi_bad:
+    SEC
+    RTS
+
 _bas_get_var_by_id:     ; A = var index 0-25 → bas_acc
     ASL
     TAX
     LDA bas_vars,X
     STA bas_acc
     LDA bas_vars+1,X
+    STA bas_acc+1
+    RTS
+
+_bas_get_var_index:
+    JSR _bas_var_address
+    LDY #0
+    LDA (bas_tmp),Y
+    STA bas_acc
+    INY
+    LDA (bas_tmp),Y
     STA bas_acc+1
     RTS
 
@@ -2001,6 +4384,32 @@ _bas_set_var:           ; A = var index 0-25, store bas_acc
     STA bas_vars+1,X
     RTS
 
+_bas_set_var_index:
+    JSR _bas_var_address
+    LDY #0
+    LDA bas_acc
+    STA (bas_tmp),Y
+    INY
+    LDA bas_acc+1
+    STA (bas_tmp),Y
+    RTS
+
+_bas_var_address:
+    LDA bas_var_index
+    ASL
+    STA bas_tmp
+    LDA bas_var_index+1
+    ROL
+    STA bas_tmp+1
+    CLC
+    LDA bas_tmp
+    ADC #<bas_vars
+    STA bas_tmp
+    LDA bas_tmp+1
+    ADC #>bas_vars
+    STA bas_tmp+1
+    RTS
+
 ; ============================================================
 ; _bas_print_int — signed decimal from bas_acc
 ; ============================================================
@@ -2008,7 +4417,7 @@ _bas_print_int:
     LDA bas_acc+1
     BPL _bas_print_uint
     LDA #'-'
-    JSR _acia_putc
+    JSR _bas_output_putc
     LDA #0
     SEC
     SBC bas_acc
@@ -2038,7 +4447,7 @@ _bas_print_uint:
 @pu_print:
     PLA
     ORA #'0'
-    JSR _acia_putc
+    JSR _bas_output_putc
     DEX
     BNE @pu_print
     RTS
@@ -2103,6 +4512,43 @@ _bas_mul16:
     LDA bas_rhs
     STA bas_acc
     LDA bas_rhs+1
+    STA bas_acc+1
+    RTS
+
+; Multiply a 16-bit fraction by an unsigned integer and return the high word.
+; Used by RND(1)*N to compute a value in [0,N).
+_bas_mul16_high:
+    STZ bas_rhs
+    STZ bas_rhs+1
+    STZ bas_mul_hi
+    STZ bas_tmp2
+    STZ bas_tmp2+1
+    LDX #16
+@mh:
+    LSR bas_tmp+1
+    ROR bas_tmp
+    BCC @mh_no_add
+    LDA bas_rhs
+    CLC
+    ADC bas_acc
+    STA bas_rhs
+    LDA bas_rhs+1
+    ADC bas_tmp2
+    STA bas_rhs+1
+    LDA bas_mul_hi
+    ADC #0
+    STA bas_mul_hi
+    LDA bas_mul_hi+1
+    ADC #0
+    STA bas_mul_hi+1
+@mh_no_add:
+    ASL bas_acc
+    ROL bas_tmp2
+    DEX
+    BNE @mh
+    LDA bas_mul_hi
+    STA bas_acc
+    LDA bas_mul_hi+1
     STA bas_acc+1
     RTS
 
@@ -2522,11 +4968,21 @@ BRA @dl_copy
 ; ============================================================
 .segment "RODATA"
 
-str_bas_banner: .byte "P65 BASIC v1.1",0
-str_bas_hint:   .byte "NEW LIST RUN BYE",0
+str_bas_banner: .byte "P65 BASIC v1.3",0
+str_bas_hint:   .byte "NEW LIST RUN LOAD SAVE CLEAR AUTO RENUM CONT BYE",0
 str_bas_prompt: .byte "BASIC> ",0
 str_ok:         .byte "OK",0
 str_ready:      .byte "Ready.",0
+str_saved:      .byte "Saved.",0
+str_loaded:     .byte "Loaded.",0
+str_file_args:  .byte "?FILE NAME (1-8 CHARS)",0
+str_file_error: .byte "?BAD FILE OR RAMDISK FULL",0
+str_file_missing: .byte "?FILE NOT FOUND",0
+str_break:      .byte "Break in ",0
+str_no_cont:    .byte "?CAN'T CONTINUE",0
+str_renum_error: .byte "?RENUM ERROR",0
+str_auto_error: .byte "?AUTO OVERFLOW",0
+str_renum_ok:   .byte "Ready.",0
 str_syntax:     .byte "?SYNTAX ERROR",0
 str_out_data:   .byte "?OUT OF DATA",0
 str_undef:      .byte "?UNDEFINED LINE",0
@@ -2538,14 +4994,23 @@ str_gsb_ov:     .byte "?GOSUB OVF",0
 str_ret_wo:     .byte "?RET WO GOSUB",0
 str_divz:       .byte "?DIV/0",0
 str_pfull:      .byte "?PROG FULL",0
+str_range:      .byte "?RANGE ERROR",0
 
 kw_new:    .byte "NEW",0
 kw_list:   .byte "LIST",0
 kw_run:    .byte "RUN",0
+kw_load:   .byte "LOAD",0
+kw_save:   .byte "SAVE",0
+kw_clear:  .byte "CLEAR",0
+kw_clr:    .byte "CLR",0
+kw_auto:   .byte "AUTO",0
+kw_renum:  .byte "RENUM",0
+kw_cont:   .byte "CONT",0
 kw_bye:    .byte "BYE",0
 kw_rem:    .byte "REM",0
 kw_print:  .byte "PRINT",0
 kw_input:  .byte "INPUT",0
+kw_get:    .byte "GET",0
 kw_let:    .byte "LET",0
 kw_if:     .byte "IF",0
 kw_then:   .byte "THEN",0
@@ -2557,9 +5022,20 @@ kw_while:  .byte "WHILE",0
 kw_wend:   .byte "WEND",0
 kw_goto:   .byte "GOTO",0
 kw_gosub:  .byte "GOSUB",0
+kw_stop:   .byte "STOP",0
 kw_return: .byte "RETURN",0
 kw_end:    .byte "END",0
 kw_poke:   .byte "POKE",0
 kw_peek:   .byte "PEEK",0
+kw_chr:    .byte "CHR$",0
+kw_int:    .byte "INT",0
+kw_rnd:    .byte "RND",0
+kw_and:    .byte "AND",0
+kw_or:     .byte "OR",0
+kw_vprint: .byte "VPRINT",0
+kw_vcls:   .byte "VCLS",0
+kw_vcolor: .byte "VCOLOR",0
+kw_vlocate:.byte "VLOCATE",0
+kw_vput:   .byte "VPUT",0
 kw_read:   .byte "READ",0
 kw_data:   .byte "DATA",0

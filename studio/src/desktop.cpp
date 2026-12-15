@@ -12,11 +12,14 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFrame>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QFontDatabase>
@@ -72,6 +75,7 @@ static bool readBoundedFile(QFile& file, qint64 limit, QByteArray& bytes, QStrin
         error = file.errorString();
         return false;
     }
+
     bytes = file.read(limit + 1);
     if (file.error() != QFileDevice::NoError) {
         error = file.errorString();
@@ -82,6 +86,17 @@ static bool readBoundedFile(QFile& file, qint64 limit, QByteArray& bytes, QStrin
         return false;
     }
     return true;
+}
+
+static std::optional<std::uint8_t> ioSlotValue(int value) {
+    if (value == -1) return std::nullopt;
+    if (value < 0 || value > 15)
+        throw std::invalid_argument("I/O device chip select must be None or CS0-CS15.");
+    return static_cast<std::uint8_t>(value);
+}
+
+static p65::IoDeviceMap ioDeviceMapFromSlots(int acia, int via, int irqLatch, int picoVga) {
+    return {ioSlotValue(acia), ioSlotValue(via), ioSlotValue(irqLatch), ioSlotValue(picoVga)};
 }
 
 class SerialEntry : public QLineEdit {
@@ -444,14 +459,15 @@ class EmulatorWorker : public QObject {
     Q_OBJECT
 public:
     explicit EmulatorWorker(std::shared_ptr<std::atomic_bool> pending, int revision = 0,
-                            int picoSlot = -1)
+                            int aciaSlot = 0, int viaSlot = 1, int irqLatchSlot = 2,
+                            int picoSlot = 3)
         : machine_(revision == 1 ? p65::BoardRevision::V11_1_1 : p65::BoardRevision::V10_2_1),
           pending_(std::move(pending)) {
         if (revision == 1) {
-            const auto slot = [](int value) -> std::optional<std::uint8_t> {
-                return value < 0 ? std::nullopt : std::optional<std::uint8_t>(static_cast<std::uint8_t>(value));
-            };
-            machine_.configureBoard(p65::BoardRevision::V11_1_1, slot(picoSlot));
+            machine_.configureBoard(p65::BoardRevision::V11_1_1);
+            if (!machine_.configureIoDeviceMap(
+                    ioDeviceMapFromSlots(aciaSlot, viaSlot, irqLatchSlot, picoSlot)))
+                throw std::invalid_argument("Invalid initial I/O device map.");
         }
     }
 public slots:
@@ -478,7 +494,7 @@ public slots:
         publish();
     }
 
-    void configureBoard(int revision, int picoSlot) {
+    void configureBoard(int revision, int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot) {
         running_ = false;
         runUntil_.reset();
         timer_->setInterval(4);
@@ -487,16 +503,34 @@ public slots:
             return;
         }
         try {
-            const auto slot = [](int value) -> std::optional<std::uint8_t> {
-                if (value < 0) return std::nullopt;
-                if (value > 255) throw std::invalid_argument("Invalid expansion slot.");
-                return static_cast<std::uint8_t>(value);
-            };
             const auto selected = static_cast<p65::BoardRevision>(revision);
-            machine_.configureBoard(selected, slot(picoSlot));
+            machine_.configureBoard(selected);
+            if (selected == p65::BoardRevision::V11_1_1
+                && !machine_.configureIoDeviceMap(
+                    ioDeviceMapFromSlots(aciaSlot, viaSlot, irqLatchSlot, picoSlot)))
+                throw std::invalid_argument("I/O device chip selects must be unique.");
             loaded_ = !machine_.romImage().empty();
             emit status(loaded_ ? "Board configured; ROM retained, paused"
                                 : "Board configured; load a ROM to begin");
+            publish();
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
+    void configureIoDeviceMap(int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot) {
+        running_ = false;
+        runUntil_.reset();
+        timer_->setInterval(4);
+        try {
+            if (machine_.boardRevision() != p65::BoardRevision::V11_1_1) {
+                emit error("I/O device mapping is only configurable on board 11-1-1.");
+                return;
+            }
+            if (!machine_.configureIoDeviceMap(
+                    ioDeviceMapFromSlots(aciaSlot, viaSlot, irqLatchSlot, picoSlot)))
+                throw std::invalid_argument("I/O device chip selects must be unique.");
+            emit status("I/O device map updated; paused");
             publish();
         } catch (const std::exception& e) {
             emit error(QString::fromUtf8(e.what()));
@@ -1122,12 +1156,23 @@ private:
             io += QString("GAL22V10 configuration: %1\n\n")
                 .arg(QString::fromUtf8(galName.data(), static_cast<qsizetype>(galName.size())));
             if (const auto base = machine_.ioBase()) {
-                appendVia("Onboard VIA / IRQ1", static_cast<std::uint16_t>(*base + 0x10));
-                io += "ACIA / IC19\n";
-                appendRegister("RX data", *base);
-                appendRegister("Status", static_cast<std::uint16_t>(*base + 1));
-                appendRegister("Command", static_cast<std::uint16_t>(*base + 2));
-                appendRegister("Control", static_cast<std::uint16_t>(*base + 3));
+                const auto& map = machine_.ioDeviceMap();
+                if (map.viaSlot) {
+                    appendVia("Onboard VIA / IRQ1", static_cast<std::uint16_t>(
+                        *base + *map.viaSlot * 16));
+                } else {
+                    io += "Onboard VIA / IRQ1 not mapped\n\n";
+                }
+                if (map.aciaSlot) {
+                    const auto aciaBase = static_cast<std::uint16_t>(*base + *map.aciaSlot * 16);
+                    io += "ACIA / IC19\n";
+                    appendRegister("RX data", aciaBase);
+                    appendRegister("Status", static_cast<std::uint16_t>(aciaBase + 1));
+                    appendRegister("Command", static_cast<std::uint16_t>(aciaBase + 2));
+                    appendRegister("Control", static_cast<std::uint16_t>(aciaBase + 3));
+                } else {
+                    io += "ACIA / IC19 not mapped\n";
+                }
                 if (const auto slot = machine_.picoVgaSlot()) {
                     if (const auto picoBase = machine_.picoVgaBase()) {
                         const auto address = QString("%1").arg(*picoBase, 4, 16, QLatin1Char('0')).toUpper();
@@ -1139,8 +1184,13 @@ private:
                 } else {
                     io += "\nPicoVGA not assigned to a chip select\n";
                 }
-                io += "\nIRQ latch\n";
-                appendRegister("Encoded IRQ", static_cast<std::uint16_t>(*base + 0x20));
+                if (map.irqLatchSlot) {
+                    const auto irqBase = static_cast<std::uint16_t>(*base + *map.irqLatchSlot * 16);
+                    io += "\nIRQ latch\n";
+                    appendRegister("Encoded IRQ", irqBase);
+                } else {
+                    io += "\nIRQ latch not mapped\n";
+                }
             } else {
                 io += "GAL does not select an unconflicted I/O page.\n";
             }
@@ -1214,26 +1264,34 @@ private:
         for (int i = 0; i < 320 * 240; ++i) pixels[i] |= 0xff000000;
         QVariantList vias;
         const bool v11 = machine_.boardRevision() == p65::BoardRevision::V11_1_1;
-        for (int id = v11 ? 1 : 0; id < 2; ++id) {
-            const auto via = machine_.via(static_cast<p65::ViaId>(id));
-            const unsigned int base = v11 ? 0xc010u : id == 0 ? 0xcc00u : 0xcc80u;
-            QVariantMap state;
-            state["id"] = id;
-            state["title"] = v11 ? "VIA / IRQ1" : id == 0 ? "VIA1 / IC18 · NMI" : "VIA2 / IC16 · IRQ1";
-            state["base"] = base;
-            state["ddra"] = via.ddra;
-            state["ddrb"] = via.ddrb;
-            state["portA"] = via.portA();
-            state["portB"] = via.portB();
-            state["inputA"] = via.portAInput();
-            state["inputB"] = via.portBInput();
-            state["ca2Output"] = via.ca2OutputEnabled();
-            state["cb2Output"] = via.cb2OutputEnabled();
-            state["ca1"] = via.ca1Pin();
-            state["ca2"] = via.ca2Pin();
-            state["cb1"] = via.cb1Pin();
-            state["cb2"] = via.cb2Pin();
-            vias.push_back(state);
+        std::optional<std::uint16_t> viaBase;
+        if (v11 && machine_.ioDeviceMap().viaSlot) {
+            if (const auto base = machine_.ioBase())
+                viaBase = static_cast<std::uint16_t>(
+                    *base + *machine_.ioDeviceMap().viaSlot * 16);
+        }
+        if (!v11 || viaBase) {
+            for (int id = v11 ? 1 : 0; id < 2; ++id) {
+                const auto via = machine_.via(static_cast<p65::ViaId>(id));
+                const unsigned int base = v11 ? *viaBase : id == 0 ? 0xcc00u : 0xcc80u;
+                QVariantMap state;
+                state["id"] = id;
+                state["title"] = v11 ? "VIA / IRQ1" : id == 0 ? "VIA1 / IC18 · NMI" : "VIA2 / IC16 · IRQ1";
+                state["base"] = base;
+                state["ddra"] = via.ddra;
+                state["ddrb"] = via.ddrb;
+                state["portA"] = via.portA();
+                state["portB"] = via.portB();
+                state["inputA"] = via.portAInput();
+                state["inputB"] = via.portBInput();
+                state["ca2Output"] = via.ca2OutputEnabled();
+                state["cb2Output"] = via.cb2OutputEnabled();
+                state["ca1"] = via.ca1Pin();
+                state["ca2"] = via.ca2Pin();
+                state["cb1"] = via.cb1Pin();
+                state["cb2"] = via.cb2Pin();
+                vias.push_back(state);
+            }
         }
         emit snapshot(registers, memory, disassembly, targets, stack, picoMemory, io, trace,
                       watches, videoLog, image, vias);
@@ -1659,37 +1717,16 @@ public:
         boardProfile->addItem("BigBoard 10-2-1", 0);
         boardProfile->addItem("BigBoard 11-1-1", 1);
         boardToolbar->addWidget(boardProfile);
-        const auto addSlotSelector = [boardToolbar](const char* label, const char* objectName) {
-            boardToolbar->addWidget(new QLabel(QString::fromLatin1(label) + " "));
-            auto* selector = new QComboBox;
-            selector->setObjectName(QString::fromLatin1(objectName));
-            selector->addItem("None", -1);
-            for (int slot = 3; slot <= 15; ++slot)
-                selector->addItem(QString("CS%1").arg(slot), slot);
-            boardToolbar->addWidget(selector);
-            return selector;
-        };
-        auto* picoSlot = addSlotSelector("PicoVGA", "picoSlot");
-        const auto updateSlotSelectors = [boardProfile, picoSlot] {
-            const bool configurable = boardProfile->currentData().toInt() == 1;
-            picoSlot->setEnabled(configurable);
-        };
         const auto boardRamSize = [boardProfile] {
             return boardProfile->currentData().toInt() == 1 ? 0x8000u : 0xc000u;
         };
-        const auto sendBoardSettings = [this, boardProfile, picoSlot] {
+        const auto sendBoardSettings = [this, boardProfile] {
             const int revision = boardProfile->currentData().toInt();
-            emit boardSettingsRequested(revision,
-                revision == 1 ? picoSlot->currentData().toInt() : -1);
+            emit boardSettingsRequested(revision, ioSlots_[0], ioSlots_[1],
+                ioSlots_[2], ioSlots_[3]);
         };
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
-                [updateSlotSelectors, sendBoardSettings](int) {
-                    updateSlotSelectors();
-                    sendBoardSettings();
-                });
-        connect(picoSlot, &QComboBox::currentIndexChanged, this,
                 [sendBoardSettings](int) { sendBoardSettings(); });
-        updateSlotSelectors();
         run->setObjectName("run");
         pause->setObjectName("pause");
         step->setObjectName("step");
@@ -1709,6 +1746,66 @@ public:
         auto* quit = fileMenu->addAction("Quit");
         connect(quit, &QAction::triggered, this, &QWidget::close);
         auto* boardMenu = menuBar()->addMenu("Board");
+        auto* editIoMap = boardMenu->addAction("Edit I/O device map...");
+        editIoMap->setObjectName("editIoDeviceMap");
+        const auto updateIoMapAction = [boardProfile, editIoMap] {
+            editIoMap->setEnabled(boardProfile->currentData().toInt() == 1);
+        };
+        connect(boardProfile, &QComboBox::currentIndexChanged, this,
+            [updateIoMapAction](int) { updateIoMapAction(); });
+        updateIoMapAction();
+        connect(editIoMap, &QAction::triggered, this, [this] {
+            auto* dialog = new QDialog(this);
+            dialog->setObjectName("ioDeviceMapDialog");
+            dialog->setWindowTitle("Edit I/O device map");
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            auto* layout = new QVBoxLayout(dialog);
+            auto* note = new QLabel(
+                "Each CS slot maps a 16-byte register window inside the active GAL I/O page.");
+            note->setWordWrap(true);
+            layout->addWidget(note);
+            auto* form = new QFormLayout;
+            layout->addLayout(form);
+            const std::array<std::pair<const char*, const char*>, 4> devices{{
+                {"ACIA / IC19", "ioMapAcia"},
+                {"Onboard VIA / IRQ1", "ioMapVia"},
+                {"IRQ latch", "ioMapIrqLatch"},
+                {"PicoVGA", "ioMapPicoVga"},
+            }};
+            std::array<QComboBox*, 4> selectors{};
+            for (std::size_t i = 0; i < devices.size(); ++i) {
+                selectors[i] = new QComboBox(dialog);
+                selectors[i]->setObjectName(QString::fromLatin1(devices[i].second));
+                selectors[i]->addItem("Not mapped", -1);
+                for (int slot = 0; slot <= 15; ++slot)
+                    selectors[i]->addItem(QString("CS%1").arg(slot), slot);
+                selectors[i]->setCurrentIndex(selectors[i]->findData(ioSlots_[i]));
+                form->addRow(QString::fromLatin1(devices[i].first), selectors[i]);
+            }
+            auto* buttons = new QDialogButtonBox(
+                QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+            buttons->setObjectName("ioMapButtons");
+            layout->addWidget(buttons);
+            connect(buttons, &QDialogButtonBox::accepted, dialog,
+                [this, dialog, selectors] {
+                    std::set<int> assigned;
+                    std::array<int, 4> selectedSlots{};
+                    for (std::size_t i = 0; i < selectors.size(); ++i) {
+                        selectedSlots[i] = selectors[i]->currentData().toInt();
+                        if (selectedSlots[i] >= 0 && !assigned.insert(selectedSlots[i]).second) {
+                            QMessageBox::warning(dialog, "Edit I/O device map",
+                                "Each device must use a different CS slot.");
+                            return;
+                        }
+                    }
+                    ioSlots_ = selectedSlots;
+                    emit ioDeviceMapRequested(
+                        ioSlots_[0], ioSlots_[1], ioSlots_[2], ioSlots_[3]);
+                    dialog->accept();
+                });
+            connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+            dialog->open();
+        });
         auto* loadGal = boardMenu->addAction("Load GAL PLD source...");
         loadGal->setObjectName("loadGalConfig");
         const auto updateGalAction = [boardProfile, loadGal] {
@@ -2016,13 +2113,15 @@ public:
 
         auto pending = std::make_shared<std::atomic_bool>(false);
         auto* worker = new EmulatorWorker(pending, boardProfile->currentData().toInt(),
-            picoSlot->currentData().toInt());
+            ioSlots_[0], ioSlots_[1], ioSlots_[2], ioSlots_[3]);
         worker->moveToThread(&thread_);
         connect(&thread_, &QThread::started, worker, &EmulatorWorker::start);
         connect(&thread_, &QThread::finished, worker, &QObject::deleteLater);
         connect(this, &MainWindow::loadRequested, worker, &EmulatorWorker::loadRom);
         connect(this, &MainWindow::galConfigRequested, worker, &EmulatorWorker::loadGalConfig);
         connect(this, &MainWindow::boardSettingsRequested, worker, &EmulatorWorker::configureBoard);
+        connect(this, &MainWindow::ioDeviceMapRequested,
+            worker, &EmulatorWorker::configureIoDeviceMap);
         connect(viaPinout_, &ViaPinout::portInputRequested, worker, &EmulatorWorker::setViaPortInput);
         connect(viaPinout_, &ViaPinout::controlInputRequested, worker, &EmulatorWorker::setViaControlInput);
         connect(this, &MainWindow::serialRequested, uploader, &Uploader::sendTerminal);
@@ -2374,7 +2473,8 @@ public:
     }
 signals:
     void loadRequested(const QByteArray& bytes);
-    void boardSettingsRequested(int revision, int picoSlot);
+    void boardSettingsRequested(int revision, int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
+    void ioDeviceMapRequested(int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
     void galConfigRequested(const QByteArray& source);
     void serialRequested(const QByteArray& bytes);
     void selectMemoryRequested(quint16 address);
@@ -2435,6 +2535,7 @@ private:
     }
     QThread thread_;
     QSettings settings_;
+    std::array<int, 4> ioSlots_{0, 1, 2, 3};
     VideoWindow video_;
     QWidget* terminal_ = nullptr;
     QPlainTextEdit* registers_ = nullptr;
@@ -2621,8 +2722,8 @@ int main(int argc, char** argv) {
     auto* pause = window.findChild<QAction*>("pause");
     auto* speed = window.findChild<QComboBox*>("speed");
     auto* boardProfile = window.findChild<QComboBox*>("boardProfile");
+    auto* editIoMap = window.findChild<QAction*>("editIoDeviceMap");
     auto* loadGalAction = window.findChild<QAction*>("loadGalConfig");
-    auto* picoSlot = window.findChild<QComboBox*>("picoSlot");
     auto* accessAddress = window.findChild<QLineEdit*>("accessAddress");
     auto* accessEnd = window.findChild<QLineEdit*>("accessEnd");
     auto* accessType = window.findChild<QComboBox*>("accessType");
@@ -2644,18 +2745,38 @@ int main(int argc, char** argv) {
         if (widget->objectName() == "picoVideo") video = dynamic_cast<VideoWindow*>(widget);
     }
     if (!registers || !serial || !serialEntry || !rawSerial || !terminal || !terminalButton || !terminalAction
-        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !viaSelector || !viaDetail || !loadGalAction || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !picoSlot || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
-    if (boardProfile->currentData().toInt() != 0 || picoSlot->isEnabled()
+        || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !viaSelector || !viaDetail || !editIoMap || !loadGalAction || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
+    if (boardProfile->currentData().toInt() != 0 || editIoMap->isEnabled()
         || loadGalAction->isEnabled()) return 135;
     if (!waitFor([&] { return viaSelector->count() == 2; })) return 149;
     boardProfile->setCurrentIndex(1);
-    picoSlot->setCurrentIndex(picoSlot->findData(3));
     if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3")
                                && io->toPlainText().contains("$C030")
                                && viaSelector->count() == 1
                                && viaSelector->currentData().toInt() == 1
                                && viaDetail->text().contains("$C010")
+                               && editIoMap->isEnabled()
                                && loadGalAction->isEnabled(); })) return 136;
+    const auto setMapSlots = [&](int viaSlot, int picoSlot) {
+        editIoMap->trigger();
+        if (!waitFor([&] { return window.findChild<QDialog*>("ioDeviceMapDialog") != nullptr; }))
+            return false;
+        auto* dialog = window.findChild<QDialog*>("ioDeviceMapDialog");
+        auto* viaMap = dialog->findChild<QComboBox*>("ioMapVia");
+        auto* picoMap = dialog->findChild<QComboBox*>("ioMapPicoVga");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>("ioMapButtons");
+        if (!viaMap || !picoMap || !buttons) return false;
+        viaMap->setCurrentIndex(viaMap->findData(viaSlot));
+        picoMap->setCurrentIndex(picoMap->findData(picoSlot));
+        buttons->button(QDialogButtonBox::Ok)->click();
+        return true;
+    };
+    if (!setMapSlots(4, 5)
+        || !waitFor([&] { return io->toPlainText().contains("PicoVGA / CS5 at $C050")
+                                  && viaDetail->text().contains("$C040"); })) return 153;
+    if (!setMapSlots(1, 3)
+        || !waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3 at $C030")
+                                  && viaDetail->text().contains("$C010"); })) return 154;
     std::string customGal(p65::GalConfiguration::defaultSource());
     const auto replaceGalEquation = [&customGal](const std::string& name, const std::string& equation) {
         const auto start = customGal.find(name + " = ");
@@ -2679,6 +2800,7 @@ int main(int argc, char** argv) {
     if (!waitFor([&] { return io->toPlainText().contains("VIA1 / IC18 (NMI)")
                                && viaSelector->count() == 2
                                && viaSelector->currentData().toInt() == 1
+                               && !editIoMap->isEnabled()
                                && !loadGalAction->isEnabled(); })) return 137;
     if (!waitFor([&] { return terminal->isVisible(); }) || serial->window() != terminal
         || uploader->window() != &window || !rawSerial->isChecked()) return 123;

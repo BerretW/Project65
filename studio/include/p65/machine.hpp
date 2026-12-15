@@ -67,7 +67,9 @@ public:
     Machine& operator=(const Machine&) = delete;
 
     void configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot = {});
+    bool configureIoDeviceMap(const IoDeviceMap& map);
     BoardRevision boardRevision() const;
+    const IoDeviceMap& ioDeviceMap() const;
     std::optional<std::uint8_t> picoVgaSlot() const;
     std::optional<std::uint16_t> ioBase() const;
     std::optional<std::uint16_t> picoVgaBase() const;

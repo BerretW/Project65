@@ -71,9 +71,12 @@ and use the returned data to decide what to do next. The existing
 `p65studio-cli ROM.bin INSTRUCTIONS` one-shot interface is unchanged.
 
 The Qt desktop is the sole emulator and Debug Studio. Its board toolbar selects
-BigBoard 10-2-1 or 11-1-1; the latter exposes a CS3–CS15 selector for PicoVGA.
-Use **Board → Load GAL PLD source...** to load an edited V11 decoder without
-rebuilding the Studio. The source must retain the BigBoard 11-1-1 physical pin
+BigBoard 10-2-1 or 11-1-1. For V11, **Board → Edit I/O device map...** assigns
+the ACIA, onboard VIA, IRQ latch, and PicoVGA to CS0–CS15 within the active I/O
+page; each slot is a 16-byte register window. Duplicate assignments are rejected.
+V10 keeps its fixed hardware map. Use **Board → Load GAL PLD source...** to load
+an edited V11 decoder without rebuilding the Studio. The source must retain the
+BigBoard 11-1-1 physical pin
 assignments and the `RAM_CS`, `MMU_A`, `MMU_B`, `ROM_CS`, and `IO_CS` output
 signals; the emulator checks that wiring before applying it. The parser
 supports combinational CUPL equations using signal names, `!`, `&`, `#`,
@@ -82,10 +85,9 @@ GAL timing behavior. `A8`–`A15` and `RW` come from each CPU access; `PHI2` and
 `RESET_N` are high, and `WRITE_LOCK` remains asserted. Invalid configurations
 leave the active mapping intact.
 The selected outputs drive V11 RAM, MMU, ROM, I/O, and read/write-strobe
-decoding. Overlapping chip selects are treated as an open bus. The ACIA, VIA,
-IRQ latch, and PicoVGA remain at offsets `$00`, `$10`, `$20`, and CS3–CS15
-within the GAL-selected I/O page, so changing `IO_CS` relocates those devices
-together.
+decoding. Overlapping chip selects are treated as an open bus. Changing `IO_CS`
+relocates the selected I/O page; the device map assigns each modeled device to
+a distinct 16-byte slot within that page.
 TMS9918A and SAA1099 cards are not emulated and their chip-selects are open bus.
 It accepts an 8 KiB ROM for v10, and an 8 or
 16 KiB ROM for v11. It provides a RAM binary loader, instruction-level

@@ -5,6 +5,11 @@
 #include <utility>
 
 namespace p65 {
+namespace {
+bool slotSelected(std::optional<std::uint8_t> slot, std::uint16_t address) {
+    return slot && *slot == static_cast<std::uint8_t>((address >> 4) & 0x0f);
+}
+}
 
 std::uint8_t BoardVia::readPortA() const {
     const auto inputs = (acr & 0x01) && aLatchValid_ ? latchedA_ : inputA_;
@@ -456,7 +461,20 @@ bool Board::writeRam(std::uint16_t address, std::uint8_t value) {
 }
 bool Board::assignPicoVgaSlot(std::uint8_t slot) {
     if (revision_ != BoardRevision::V11_1_1 || slot < 3 || slot > 15) return false;
-    picoVgaSlot_ = slot;
+    auto map = ioDeviceMap_;
+    map.picoVgaSlot = slot;
+    return assignIoDeviceMap(map);
+}
+bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
+    if (revision_ != BoardRevision::V11_1_1) return false;
+    std::array<bool, 16> assigned{};
+    const std::array slots{map.aciaSlot, map.viaSlot, map.irqLatchSlot, map.picoVgaSlot};
+    for (const auto slot : slots) {
+        if (!slot) continue;
+        if (*slot > 15 || assigned[*slot]) return false;
+        assigned[*slot] = true;
+    }
+    ioDeviceMap_ = map;
     return true;
 }
 void Board::loadGalConfig(std::string_view source) {
@@ -485,8 +503,8 @@ void Board::updateIoBase() {
 }
 std::optional<std::uint16_t> Board::picoVgaBase() const {
     if (revision_ == BoardRevision::V10_2_1) return 0xcf00;
-    if (!picoVgaSlot_ || !ioBase_) return std::nullopt;
-    return static_cast<std::uint16_t>(*ioBase_ + *picoVgaSlot_ * 16);
+    if (!ioDeviceMap_.picoVgaSlot || !ioBase_) return std::nullopt;
+    return static_cast<std::uint16_t>(*ioBase_ + *ioDeviceMap_.picoVgaSlot * 16);
 }
 Board::GalSelects Board::decodeGal(std::uint16_t address, bool write) const {
     const auto index = static_cast<std::size_t>(address >> 8) * 2 + static_cast<std::size_t>(write);
@@ -520,10 +538,7 @@ void Board::updateGalTable() {
 bool Board::picoVgaSelected(std::uint16_t address, bool ioSelected) const {
     if (revision_ == BoardRevision::V10_2_1)
         return address >= 0xcf00 && address <= 0xcfff;
-    if (!ioSelected || !picoVgaSlot_) return false;
-    const auto offset = static_cast<std::uint8_t>(address);
-    const auto base = static_cast<unsigned>(*picoVgaSlot_ * 16);
-    return offset >= base && offset < base + 16;
+    return ioSelected && slotSelected(ioDeviceMap_.picoVgaSlot, address);
 }
 std::uint8_t Board::irqEncoded() const {
     if (!irqActive_) return 0x7f;
@@ -542,9 +557,9 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
         if (!selects.io) return std::nullopt;
 
         const auto offset = static_cast<std::uint8_t>(a);
-        if (offset < 0x10) return acia_.peek(offset);
-        if (offset < 0x20) return via2_.peek(offset);
-        if (offset < 0x30) return irqEncoded();
+        if (slotSelected(ioDeviceMap_.aciaSlot, a)) return acia_.peek(offset);
+        if (slotSelected(ioDeviceMap_.viaSlot, a)) return via2_.peek(offset);
+        if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return irqEncoded();
         if (picoVgaSelected(a, true)) return pico_.peek(a);
         return std::nullopt;
     }
@@ -570,9 +585,9 @@ std::uint8_t Board::read(std::uint16_t a) {
         if (!selects.io) return 0xff;
 
         const auto offset = static_cast<std::uint8_t>(a);
-        if (offset < 0x10) return acia_.read(offset);
-        if (offset < 0x20) return via2_.read(offset);
-        if (offset < 0x30) return irqEncoded();
+        if (slotSelected(ioDeviceMap_.aciaSlot, a)) return acia_.read(offset);
+        if (slotSelected(ioDeviceMap_.viaSlot, a)) return via2_.read(offset);
+        if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return irqEncoded();
         if (picoVgaSelected(a, true)) return pico_.read(a);
         return 0xff;
     }
@@ -593,9 +608,9 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
         if (!selects.io) return;
 
         const auto offset = static_cast<std::uint8_t>(a);
-        if (offset < 0x10) { acia_.write(offset, v); return; }
-        if (offset < 0x20) { via2_.write(offset, v); return; }
-        if (offset < 0x30) return;
+        if (slotSelected(ioDeviceMap_.aciaSlot, a)) { acia_.write(offset, v); return; }
+        if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); return; }
+        if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return;
         if (!picoVgaSelected(a, true)) return;
         pico_.write(a, v);
         auto event = pico_.takeSpriteEvent();

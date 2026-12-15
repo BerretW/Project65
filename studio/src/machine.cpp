@@ -60,6 +60,10 @@ void Machine::configureBoard(BoardRevision revision, std::optional<std::uint8_t>
 }
 
 BoardRevision Machine::boardRevision() const { return board_.revision(); }
+bool Machine::configureIoDeviceMap(const IoDeviceMap& map) {
+    return board_.assignIoDeviceMap(map);
+}
+const IoDeviceMap& Machine::ioDeviceMap() const { return board_.ioDeviceMap(); }
 std::optional<std::uint8_t> Machine::picoVgaSlot() const { return board_.picoVgaSlot(); }
 std::optional<std::uint16_t> Machine::ioBase() const { return board_.ioBase(); }
 std::optional<std::uint16_t> Machine::picoVgaBase() const { return board_.picoVgaBase(); }

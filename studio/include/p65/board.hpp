@@ -18,6 +18,13 @@ enum class ViaId { Via1, Via2 };
 enum class BoardPort { A, B };
 enum class BoardControlLine { CA1, CA2, CB1, CB2 };
 
+struct IoDeviceMap {
+    std::optional<std::uint8_t> aciaSlot = 0;
+    std::optional<std::uint8_t> viaSlot = 1;
+    std::optional<std::uint8_t> irqLatchSlot = 2;
+    std::optional<std::uint8_t> picoVgaSlot;
+};
+
 struct BoardLines { bool nmi, irq; };
 
 struct BoardVia {
@@ -142,7 +149,9 @@ public:
     bool loadRam(std::uint16_t address, std::span<const std::uint8_t> bytes);
     bool writeRam(std::uint16_t address, std::uint8_t value);
     bool assignPicoVgaSlot(std::uint8_t slot);
-    std::optional<std::uint8_t> picoVgaSlot() const { return picoVgaSlot_; }
+    bool assignIoDeviceMap(const IoDeviceMap& map);
+    const IoDeviceMap& ioDeviceMap() const { return ioDeviceMap_; }
+    std::optional<std::uint8_t> picoVgaSlot() const { return ioDeviceMap_.picoVgaSlot; }
     std::optional<std::uint16_t> ioBase() const;
     std::optional<std::uint16_t> picoVgaBase() const;
     void loadGalConfig(std::string_view source);
@@ -187,7 +196,7 @@ private:
     GalConfiguration gal_;
     std::optional<std::uint16_t> ioBase_;
     std::array<GalSelects, 512> galDecodeTable_{};
-    std::optional<std::uint8_t> picoVgaSlot_;
+    IoDeviceMap ioDeviceMap_;
     std::uint8_t irqActive_ = 0;
     bool videoLogEnabled_ = false;
     std::uint64_t cycles_ = 0;

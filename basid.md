@@ -6,8 +6,9 @@ Tento dokument popisuje syntaxi a chování BASICu implementovaného v [Firmware
 
 P65 BASIC je minimalistický line-oriented BASIC pro Project65 SBC.
 
+- aktuální verze interpretu je 1.3
 - pracuje s celými čísly, 16bitovými a znaménkovými
-- používá proměnné A až Z
+- používá číselné proměnné A až Z a AA až ZZ a jednoznakové řetězcové proměnné A$ až Z$
 - program je ukládán do paměti RAM jako seznam řádků
 - podporuje direktivní příkazy i programové příkazy
 
@@ -15,10 +16,9 @@ P65 BASIC je minimalistický line-oriented BASIC pro Project65 SBC.
 
 ### 2.1 Čísla
 
-- desetinná čísla nejsou podporována
 - všechny hodnoty jsou 16-bitové signed integery
 - záporná čísla jsou podporována
-- hexadecimální konstanta se zapisuje s předponou `$`
+- čísla lze zapsat desítkově, hexadecimálně s `$` nebo binárně s `0b`
 
 Příklady:
 
@@ -26,15 +26,19 @@ Příklady:
 - `-5`
 - `$1F`
 - `$FF00`
+- `0b11011011`
 
 ### 2.2 Proměnné
 
-Proměnné jsou pojmenovány jedním písmenem `A` až `Z`.
+Číselné proměnné mohou mít jedno nebo dvě písmena (`A` až `Z`, `AA` až `ZZ`).
+Řetězcové proměnné `A$` až `Z$` uchovávají jeden znak a používají se s `GET`,
+porovnáním řetězců a výpisem.
 
 Příklady:
 
 - `A = 10`
 - `B = A + 5`
+- `SC = 100`
 
 ### 2.3 Programové řádky
 
@@ -101,17 +105,73 @@ Spustí program od prvního řádku.
 RUN
 ```
 
-### 3.4 BYE
+### 3.4 SAVE / LOAD
+
+Ukládá a načítá BASIC programy z RAMDisku AppartusOS. Jméno může mít nejvýše
+8 znaků, uvozovky jsou volitelné.
+
+```basic
+SAVE "DEMO"
+NEW
+LOAD DEMO
+```
+
+`SAVE` přepíše existující soubor. Při zvětšení souboru se nová data připojí
+na konec RAMDisku; starý blok se neuvolní, takže opakované zvětšování souborů
+může vyčerpat místo. `LOAD` ověří celý uložený program před nahrazením právě
+editovaného programu. RAMDisk je vnitřní RAM, po vypnutí napájení jeho obsah
+zaniká. Sériový uploader `.bas` zůstává dostupný pro přenos mezi počítačem
+a deskou.
+
+### 3.5 CLEAR
+
+Vynuluje proměnné a zásobníky běhu programu, ale ponechá program v paměti.
+
+```basic
+CLEAR
+```
+
+### 3.6 AUTO
+
+Automaticky čísluje zadávané programové řádky. Výchozí počáteční číslo i krok
+jsou 10; `ESC` režim ukončí.
+
+```basic
+AUTO
+AUTO 100,10
+```
+
+### 3.7 RENUM
+
+Přečísluje řádky od zadané původní hranice a aktualizuje existující cíle
+příkazů `GOTO`, `GOSUB` a `IF ... THEN`. Výchozí parametry jsou
+`RENUM 10,10,1`.
+
+```basic
+RENUM [nový_začátek[,krok[,původní_začátek]]]
+```
+
+Pokud se přečíslování nevejde do programové paměti nebo parametry vytvoří
+neplatná čísla řádků, program se nezmění.
+
+### 3.8 STOP / CONT
+
+`STOP` pozastaví běh a `CONT` pokračuje za příkazem `STOP`, včetně stavu
+zásobníků smyček a podprogramů. `CONT` je dostupný jen po pozastavení.
+
+```basic
+10 PRINT "PAUZA"
+20 STOP
+30 PRINT "POKRACUJI"
+```
+
+### 3.9 BYE
 
 Vrátí se zpět do shellu OS.
 
 ```basic
 BYE
 ```
-
-BASIC příkazy `SAVE` a `LOAD` nejsou kvůli limitu 8KB ROM dostupné. Soubor
-`.bas` lze do interpretu nahrát přes uploader podle postupu výše. Příkazy
-`SAVE` a `LOAD` v OS shellu jsou samostatné a tato změna se jich netýká.
 
 ## 4. Programové příkazy
 
@@ -126,7 +186,7 @@ Komentář. Vše za `REM` je ignorováno.
 
 ### 4.2 PRINT
 
-Vypíše text nebo hodnotu výrazu.
+Vypíše text nebo hodnotu výrazu na sériovou konzoli.
 
 ```basic
 10 PRINT "HELLO"
@@ -143,6 +203,14 @@ Více položek lze oddělit znakem `;` nebo `,`.
 
 - `;` znamená bez nového řádku mezi položkami
 - `,` vypíše mezery mezi položkami
+- ukončení `;` nebo `,` potlačí nový řádek
+
+Řetězcové proměnné a `CHR$()` lze tisknout jako jednotlivé znaky:
+
+```basic
+10 GET A$
+20 PRINT CHR$(65);A$
+```
 
 ### 4.3 INPUT
 
@@ -169,12 +237,16 @@ Podporováno je `LET` i implicitní přiřazení.
 
 ### 4.5 IF ... THEN
 
-Podmínka se vyhodnotí a pokud je pravdivá, skočí na zadaný řádek.
+Podmínka se vyhodnotí a při pravdivém výsledku provede cílový řádek,
+`GOTO`, `GOSUB`, `RETURN` nebo příkaz uvedený přímo za `THEN`. Pokud je
+taková podmínka nepravdivá, přeskočí se zbytek aktuálního řádku.
 
 ```basic
 10 IF A > 0 THEN 30
 20 PRINT "NE"
 30 PRINT "ANO"
+40 IF A=1 THEN GOSUB 100
+50 IF A=2 THEN A=A+1
 ```
 
 Poznámka: `THEN` je nepovinný v implementaci, ale doporučený zápis je s ním.
@@ -249,7 +321,17 @@ Ukončí běh programu.
 20 END
 ```
 
-### 4.12 POKE
+### 4.12 STOP
+
+Zastaví běh programu; z promptu lze pokračovat příkazem `CONT`.
+
+```basic
+10 PRINT "Krok 1"
+20 STOP
+30 PRINT "Krok 2"
+```
+
+### 4.13 POKE
 
 Zapíše hodnotu do paměti na zadanou adresu.
 
@@ -267,15 +349,51 @@ PicoVGA lze z BASICu ovládat přímo přes registry, například:
 ```
 
 Tím se nastaví bílá barva, smaže obrazovka a vypíše `A`. BASIC `PRINT`
-zůstává na sériové konzoli; VFS zařízení `PICO` a jeho assemblerové API nejsou
-z BASICu přímo dostupné. Časování delších zápisů na PicoVGA je nutné ověřit na
-skutečné desce; bit READY není handshake. Registry popisuje
-[picovga.md](picovga.md).
+zůstává na sériové konzoli; pro výstup na VGA použij `VPRINT` níže. VFS
+zařízení `PICO` a jeho assemblerové API nejsou z BASICu přímo dostupné.
+Časování delších zápisů na PicoVGA je nutné ověřit na skutečné desce; bit
+READY není handshake. Registry popisuje [picovga.md](picovga.md).
 
-### 4.13 DATA / READ
+### 4.14 CLR / RUN v programu
+
+`CLR` vynuluje proměnné a řídicí zásobníky, program ponechá. `RUN` restartuje
+program od prvního řádku a vynuluje proměnné.
+
+```basic
+900 IF A$<>" " THEN GOTO 900
+910 CLR:RUN
+```
+
+### 4.15 PicoVGA textové příkazy
+
+PicoVGA na V11 má textový terminál 40×25 a čtyři programovatelné sprity 16×16.
+Nemá bitmapový režim obrazovky ani zvuk; registry VIC-II/SID proto nelze
+použít beze změny. Sprity se ovládají přes `POKE $C0F0` podle
+[aplikační příručky](PicoVGA-aplikacni-prirucka.pdf); její příklady používají
+základnu `$CF00`, zatímco V11 firmware používá CS15 na `$C0F0`.
+BASIC nabízí tyto textové příkazy:
+
+```basic
+10 VCLS
+20 VCOLOR 7,0
+30 VLOCATE 10,5
+40 VPRINT "AHOJ";65
+50 VPUT 20,10,64
+```
+
+- `VCLS` smaže obrazovku a vrátí kurzor na začátek
+- `VCOLOR popredi[,pozadi]` nastaví barvy 0–7; bez pozadí zachová současné
+- `VLOCATE x,y` nastaví souřadnice kurzoru (`x=0..39`, `y=0..24`)
+- `VPRINT` vypíše text/výrazy na PicoVGA; koncové `;` potlačí nový řádek
+- `VPUT x,y,kod` zapíše jeden znak do zadané buňky
+
+`GET A$` načte znak z ACIA bez čekání; pokud znak není k dispozici, nastaví
+proměnnou na prázdný znak. Porovnání řetězců podporuje `=` a `<>`.
+
+### 4.16 DATA / READ
 
 `DATA` uvádí číselné konstanty a `READ` je při běhu programu postupně přiřazuje
-jedné proměnné. Hodnoty mohou být desetinné nebo hexadecimální. Každý příkaz
+jedné proměnné. Hodnoty mohou být desítkové, hexadecimální nebo binární. Každý příkaz
 `DATA` musí začínat na samostatném číslovaném řádku.
 
 ```basic
@@ -297,6 +415,7 @@ Podporované operátory:
 - `-` odčítání / unární negace
 - `*` násobení
 - `/` dělení
+- `AND` a `OR` bitové operace nad 16bitovými hodnotami
 
 ### 5.2 Porovnání
 
@@ -327,14 +446,31 @@ Načte bajt z paměti na dané adrese.
 
 Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
 
+### 5.5 INT / RND / CHR$
+
+- `INT(výraz)` vrátí celočíselnou část; běžná aritmetika BASICu je celočíselná
+- `RND(1)` vytvoří zlomek pro tvar `INT(RND(1)*N)`, který vrací hodnotu `0..N-1`
+- `RND(N)` pro kladné `N>1` vrací celé číslo `0..N-1`
+- `CHR$(výraz)` vytvoří jeden znak pro `PRINT`, `VPRINT` a řetězcové porovnání
+
+```basic
+10 A=1+INT(RND(1)*38)
+20 VPRINT CHR$(65)
+```
+
+`RND` používá opakovatelný pseudonáhodný generátor se seedem při vstupu do
+BASICu. Plovoucí desetinná aritmetika obecně podporována není.
+
 ## 6. Priorita operátorů
 
 Priorita je následující (od nejnižší po nejvyšší):
 
-1. porovnání
-2. `+` a `-`
-3. `*` a `/`
-4. unární `-` a primární výrazy
+1. `OR`
+2. `AND`
+3. porovnání
+4. `+` a `-`
+5. `*` a `/`
+6. unární `-` a primární výrazy
 
 ## 7. Chyby a hlášky
 
@@ -351,6 +487,12 @@ Při chybě BASIC vypíše jednu z těchto hlášek:
 - `?DIV/0` — dělení nulou
 - `?PROG FULL` — programová paměť je plná
 - `?OUT OF DATA` — příkaz `READ` nemá další hodnotu `DATA`
+- `?FILE NOT FOUND` — soubor pro `LOAD` na RAMDisku neexistuje
+- `?FILE NAME (1-8 CHARS)` — chybí nebo je neplatné jméno souboru
+- `?BAD FILE OR RAMDISK FULL` — neplatný BASIC soubor nebo nedostatek místa
+- `?RENUM ERROR` — neplatné přečíslování nebo nedostatek programové paměti
+- `?AUTO OVERFLOW` — další automatické číslo řádku překročilo 65535
+- `?CAN'T CONTINUE` — není pozastavený program pro příkaz `CONT`
 
 ## 8. Příklad programu
 
@@ -364,10 +506,15 @@ Při chybě BASIC vypíše jednu z těchto hlášek:
 70 END
 ```
 
+Hru využívající PicoVGA sprity pro V11 ukazuje
+[Firmware/examples/space_defender.bas](Firmware/examples/space_defender.bas).
+Ovládání přijímá přes ACIA: `WASD` pohyb, mezerník střelba.
+
 ## 9. Praktické poznámky
 
 - BASIC je určený pro jednoduché skripty a testování
-- není to plnohodnotný moderní BASIC
+- jde o podporovanou podmnožinu příkazů ve stylu MS BASIC, ne úplnou
+  implementaci MS BASIC
 - je vhodný pro práci s pamětí, jednoduchými rutinnami a obsluhou vstupu/výstupu
 - programy jsou uloženy jako textové řádky s číslem řádku a nulovým terminátorem
 
