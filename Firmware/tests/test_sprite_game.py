@@ -88,6 +88,51 @@ def test_variables(cli, rom):
         studio.close()
 
 
+def test_shell_basic_upload(cli, rom):
+    studio = Studio(cli, rom)
+    try:
+        studio.command("run 500000")
+        studio.read_serial()
+        studio.send("SAVE GUARD 3000 0001\r")
+        studio.command("run 500000")
+        assert "Saved." in studio.read_serial()
+
+        program = b'\x0a\x00PRINT "HELLO"\x00\x14\x00END\x00\x00\x00'
+        studio.send("LOAD\r")
+        studio.command("run 500000")
+        assert "Send iHEX" in studio.read_serial()
+        for offset in range(0, len(program), 16):
+            chunk = program[offset:offset + 16]
+            address = 0x2000 + offset
+            record = bytes([len(chunk), address >> 8, address & 255, 0]) + chunk
+            record += bytes([-sum(record) & 255])
+            studio.send(":" + record.hex().upper() + "\r\n")
+            studio.command("run 500000")
+            output = studio.read_serial()
+            assert "." in output, (record.hex(), output)
+        studio.send(":00000001FF")
+        studio.command("run 500000")
+        assert "iHEX OK." in studio.read_serial()
+        studio.send(f"SAVE DEMO 2000 {len(program):04X}\rDIR\r")
+        studio.command("run 1000000")
+        output = studio.read_serial()
+        assert "Saved." in output and "DEMO" in output and "GUARD" in output, output
+        studio.send("BASIC\r")
+        studio.command("run 500000")
+        output = studio.read_serial()
+        assert "BASIC>" in output, output
+        studio.send("LOAD DEMO\rLIST\r")
+        studio.command("run 1000000")
+        output = studio.read_serial()
+        assert "Loaded." in output and '10 PRINT "HELLO"' in output and "20 END" in output, output
+        studio.send('10 PRINT "EDITED"\rRUN\r')
+        studio.command("run 1000000")
+        output = studio.read_serial()
+        assert "\r\nEDITED\r\n" in output, output
+    finally:
+        studio.close()
+
+
 def test_game(cli, rom, address):
     studio = Studio(cli, rom)
     try:
@@ -170,6 +215,7 @@ if __name__ == "__main__":
     parser.add_argument("--listing", type=Path, required=True)
     args = parser.parse_args()
     test_variables(args.cli, args.rom)
+    test_shell_basic_upload(args.cli, args.rom)
     test_game(args.cli, args.rom, poke_address(args.map, args.listing))
     test_single_hit(args.cli, args.rom)
     print("BASIC variable and PicoVGA sprite game checks passed")

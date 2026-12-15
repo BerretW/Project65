@@ -627,7 +627,7 @@ _str_cmp_P:
     ; literal ended; match only if token also ended
     LDA (os_ptr),Y
     BNE @no_match
-    ; Advance rd_dst past null (Y bytes + null)
+    ; Point the return address at the literal's terminating NUL.
     TYA
     CLC
     ADC rd_dst
@@ -635,16 +635,9 @@ _str_cmp_P:
     BCC @push
     INC rd_dst+1
 @push:
-    INC rd_dst              ; skip null byte itself
-    BNE @push2
-    INC rd_dst+1
-@push2:
-    ; Push updated return address - 1 (as JSR convention)
     LDA rd_dst+1
     PHA
     LDA rd_dst
-    SEC
-    SBC #1
     PHA
     LDA #0                  ; Z=1 → equal
     RTS                     ; return past the literal
@@ -657,7 +650,7 @@ _str_cmp_P:
     INY
     BRA @skip
 @skip_done:
-    ; Advance rd_dst past literal + null
+    ; Point the return address at the literal's terminating NUL.
     TYA
     CLC
     ADC rd_dst
@@ -665,16 +658,9 @@ _str_cmp_P:
     BCC @skip2
     INC rd_dst+1
 @skip2:
-    INC rd_dst
-    BNE @skip3
-    INC rd_dst+1
-@skip3:
-    ; Push updated return address - 1
     LDA rd_dst+1
     PHA
     LDA rd_dst
-    SEC
-    SBC #1
     PHA
     LDA #1                  ; Z=0 → not equal
     RTS

@@ -21,19 +21,7 @@
 ;   'X' za chybný checksum nebo adresu mimo RAM
 ;   CR+LF před návratem
 ;
-; ZP addresses (hardcoded; outside the cc65 and EWOZ allocations):
-;   ihex_ext_data = $36  extended-address payload accumulator
-;   ihex_ext   = $37   non-zero extended address seen
-;   ihex_errs  = $38   počet chyb checksumu (saturuje na $FF)
-;   ihex_cksum = $39   průběžný součet bajtů aktuálního záznamu
-;   ihex_cnt   = $3A   počet datových bajtů v záznamu (LL)
-;   ihex_type  = $3B   typ záznamu (TT)
-;   ihex_addrH = $3C   cílová adresa – high byte
-;   ihex_addrL = $3D   cílová adresa – low byte
-;   ihex_tmp   = $3E   dočasné uložení prvního nibblu
-;   ihex_bad   = $3F   záznam mimo interní RAM
-;
-; ptr1 ($0F/$10, cc65 ZP) se použije jako write pointer.
+; ptr1 (cc65 ZP) se použije jako write pointer.
 
 .setcpu     "65C02"
 .smart      on
@@ -43,17 +31,17 @@
 
 .importzp   ptr1
 
-; ---- ZP adresy jako equates (bez .zeropage/.res – nekolidují s linkerem) ----
-ihex_errs  = $38
-ihex_cksum = $39
-ihex_cnt   = $3A
-ihex_type  = $3B
-ihex_addrH = $3C
-ihex_addrL = $3D
-ihex_tmp   = $3E
-ihex_ext_data = $36
-ihex_ext   = $37
-ihex_bad   = $3F
+.segment "BSS"
+ihex_errs:     .res 1
+ihex_cksum:    .res 1
+ihex_cnt:      .res 1
+ihex_type:     .res 1
+ihex_addrH:    .res 1
+ihex_addrL:    .res 1
+ihex_tmp:      .res 1
+ihex_ext_data: .res 1
+ihex_ext:      .res 1
+ihex_bad:      .res 1
 
 .export _ihex_load
 
@@ -104,11 +92,15 @@ _ihex_load:
         cmp #$04                ; Extended linear address?
         beq @extended_record
         cmp #$00                ; Data?
-        bne @skip_record        ; jiný typ → přeskočit datové bajty
+        beq :+
+        jmp @skip_record        ; jiný typ → přeskočit datové bajty
+:
 
 ; ---- záznam typu 00 (data) – pouze interní RAM $0000-$7FFF ----
         ldx ihex_cnt
-        beq @verify
+        bne :+
+        jmp @verify
+:
         lda ihex_ext
         beq @check_address
         jmp @invalid_address

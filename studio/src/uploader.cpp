@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -24,7 +25,7 @@
 #include <string_view>
 
 Uploader::Uploader(QWidget* parent) : QWidget(parent),
-    mode_(new QComboBox), ports_(new QComboBox), host_(new QLineEdit("127.0.0.1")),
+    mode_(new QComboBox), basicMode_(new QComboBox), ports_(new QComboBox), host_(new QLineEdit("127.0.0.1")),
     port_(new QLineEdit("6551")), connect_(new QPushButton("Connect")),
     upload_(new QPushButton("Upload program...")), cancel_(new QPushButton("Cancel upload")),
     autoRun_(new QCheckBox("Save and run contiguous HEX in RAMDisk")),
@@ -54,6 +55,9 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     for (auto* button : {upload_, cancel_, start, monitor, reset}) commands->addWidget(button);
     cancel_->setEnabled(false);
     layout->addLayout(commands);
+    basicMode_->addItems({"BASIC: convert to RAMDisk from shell", "BASIC: enter text at BASIC prompt"});
+    basicMode_->setObjectName("basicUploadMode");
+    layout->addWidget(basicMode_);
     autoRun_->setChecked(true);
     autoRun_->setObjectName("uploadAutoRun");
     layout->addWidget(autoRun_);
@@ -186,6 +190,7 @@ void Uploader::finish(bool success, const QString& text) {
     timer_->stop(); pump_->stop();
     stage_ = Stage::Idle;
     mode_->setEnabled(true);
+    basicMode_->setEnabled(true);
     autoRun_->setEnabled(true);
     upload_->setEnabled(true);
     cancel_->setEnabled(false);
@@ -206,9 +211,23 @@ bool Uploader::startUpload(const QString& path) {
     if (file.error() != QFileDevice::NoError || bytes.size() > 1024 * 1024) {
         emit message("Cannot read program or file exceeds 1 MiB."); return false;
     }
-    pending_.clear(); payload_.clear(); basicLines_.clear(); offset_ = basicLine_ = basicColumn_ = 0;
+    pending_.clear(); payload_.clear(); basicLines_.clear(); offset_ = basicLine_ = basicColumn_ = 0; basicUpload_ = false;
     programAddress_ = -1; programSize_ = 0; programName_.clear();
     fileStem_ = QFileInfo(path).completeBaseName().toUpper();
+    const auto record = [this](std::uint16_t address, const std::uint8_t* data, std::size_t count) {
+        QByteArray encoded;
+        encoded.append(static_cast<char>(count));
+        encoded.append(static_cast<char>(address >> 8));
+        encoded.append(static_cast<char>(address));
+        encoded.append('\0');
+        for (std::size_t i = 0; i < count; ++i) encoded.append(static_cast<char>(data[i]));
+        unsigned sum = 0;
+        for (const char byte : encoded) sum += static_cast<unsigned char>(byte);
+        encoded.append(static_cast<char>(0u - sum));
+        payload_.append(':');
+        payload_.append(encoded.toHex().toUpper());
+        payload_.append("\r\n");
+    };
     if (path.endsWith(".bin", Qt::CaseInsensitive)) {
         if (bytes.size() != 8192) { emit message("Bootloader binary must be exactly 8192 bytes."); return false; }
         payload_ = bytes;
@@ -240,30 +259,17 @@ bool Uploader::startUpload(const QString& path) {
                 programAddress_ = begin;
                 programSize_ = end - begin;
             }
-            const auto record = [this](std::uint16_t address, const std::uint8_t* data, std::size_t count) {
-                QByteArray encoded;
-                encoded.append(static_cast<char>(count));
-                encoded.append(static_cast<char>(address >> 8));
-                encoded.append(static_cast<char>(address));
-                encoded.append('\0');
-                for (std::size_t i = 0; i < count; ++i) encoded.append(static_cast<char>(data[i]));
-                unsigned sum = 0;
-                for (const char byte : encoded) sum += static_cast<unsigned char>(byte);
-                encoded.append(static_cast<char>(0u - sum));
-                payload_.append(':');
-                payload_.append(encoded.toHex().toUpper());
-                payload_.append("\r\n");
-            };
             for (const auto& segment : image.segments) {
                 for (std::size_t offset = 0; offset < segment.bytes.size(); offset += 16) {
                     const auto count = std::min<std::size_t>(16, segment.bytes.size() - offset);
                     record(static_cast<std::uint16_t>(segment.address + offset), segment.bytes.data() + offset, count);
                 }
             }
-            payload_.append(":00000001FF\r\n");
+            payload_.append(":00000001FF");
         } catch (const std::invalid_argument& e) { emit message(QString::fromUtf8(e.what())); return false; }
         stage_ = Stage::HexPrompt;
     } else if (path.endsWith(".bas", Qt::CaseInsensitive)) {
+        QMap<unsigned, QByteArray> basicLines;
         auto source = bytes;
         source.replace("\r\n", "\n");
         source.replace('\r', '\n');
@@ -286,12 +292,39 @@ bool Uploader::startUpload(const QString& path) {
             bool ok = false;
             const auto number = line.left(digits).toUInt(&ok);
             if (!ok || number == 0 || number > 65535) { emit message("BASIC line number must be 1–65535."); return false; }
+            basicLines.insert(number, line.mid(digits).trimmed().toUpper());
             basicLines_.push_back(line);
         }
-        if (basicLines_.empty()) { emit message("BASIC file contains no program lines."); return false; }
-        stage_ = Stage::BasicPrompt;
+        if (basicLines.isEmpty()) { emit message("BASIC file contains no program lines."); return false; }
+        if (basicMode_->currentIndex() == 1) {
+            stage_ = Stage::BasicPrompt;
+        } else {
+            QByteArray program;
+            for (auto it = basicLines.cbegin(); it != basicLines.cend(); ++it) {
+                program.append(static_cast<char>(it.key()));
+                program.append(static_cast<char>(it.key() >> 8));
+                program.append(it.value());
+                program.append('\0');
+            }
+            program.append('\0');
+            program.append('\0');
+            if (program.size() > 0x1ef0) {
+                emit message("BASIC program exceeds the 7920-byte RAMDisk data capacity."); return false;
+            }
+            programAddress_ = 0x2000;
+            programSize_ = static_cast<int>(program.size());
+            for (qsizetype pos = 0; pos < program.size(); pos += 16) {
+                const auto count = std::min<qsizetype>(16, program.size() - pos);
+                record(static_cast<std::uint16_t>(programAddress_ + pos),
+                       reinterpret_cast<const std::uint8_t*>(program.constData() + pos),
+                       static_cast<std::size_t>(count));
+            }
+            payload_.append(":00000001FF\r\n");
+            basicUpload_ = true;
+            stage_ = Stage::HexPrompt;
+        }
     } else { emit message("Select a .bin, .hex, .ihex or .bas file."); return false; }
-    mode_->setEnabled(false); autoRun_->setEnabled(false); upload_->setEnabled(false);
+    mode_->setEnabled(false); basicMode_->setEnabled(false); autoRun_->setEnabled(false); upload_->setEnabled(false);
     cancel_->setEnabled(true); progress_->setValue(0);
     timer_->start(15000);
     if (stage_ == Stage::BinDelay) {
@@ -314,8 +347,23 @@ void Uploader::process() {
     if (stage_ == Stage::BinDelay) stage_ = Stage::BinWrite;
     if (stage_ == Stage::HexPrompt) {
         if (pending_.contains("?Cmd:")) { finish(false, "AppartusOS rejected LOAD."); return; }
-        if (!consume("Send iHEX (ESC=abort)...")) return;
-        stage_ = Stage::HexWrite;
+        if (!consume("(ESC=abort)...")) return;
+        stage_ = basicUpload_ ? Stage::BasicRecord : Stage::HexWrite;
+    }
+    if (stage_ == Stage::BasicRecordAck) {
+        if (pending_.contains('X')) { finish(false, "AppartusOS reported an Intel HEX record error."); return; }
+        if (!consume(".")) return;
+        stage_ = Stage::BasicRecord;
+    }
+    if (stage_ == Stage::BasicRecord) {
+        const auto end = payload_.indexOf('\n', offset_);
+        const auto next = end < 0 ? payload_.size() : end + 1;
+        const auto line = payload_.mid(offset_, next - offset_);
+        offset_ = next;
+        progress();
+        stage_ = offset_ == payload_.size() ? Stage::HexResult : Stage::BasicRecordAck;
+        send(line);
+        return;
     }
     if (stage_ == Stage::BinWrite || stage_ == Stage::HexWrite) {
         const auto count = std::min<qsizetype>(128, payload_.size() - offset_);
@@ -335,7 +383,7 @@ void Uploader::process() {
     }
     if (stage_ == Stage::HexShell) {
         if (!consume("> ")) return;
-        if (!autoRun_->isChecked() || programAddress_ < 0) {
+        if (!basicUpload_ && (!autoRun_->isChecked() || programAddress_ < 0)) {
             finish(true, "Intel HEX loaded; automatic SAVE/RUN skipped.");
             return;
         }
@@ -380,8 +428,11 @@ void Uploader::process() {
         if (prompt < 0) return;
         const auto result = pending_.left(prompt);
         if (!result.contains("Saved.")) { finish(false, "HEX loaded, but AppartusOS did not confirm SAVE."); return; }
-        if (send(("RUN " + programName_ + "\r").toLatin1()))
+        if (basicUpload_) {
+            finish(true, "BASIC saved as " + programName_ + ". In BASIC, use LOAD " + programName_ + ".");
+        } else if (send(("RUN " + programName_ + "\r").toLatin1())) {
             finish(true, "HEX loaded and saved; RUN " + programName_ + " sent.");
+        }
         return;
     }
     if (stage_ == Stage::BasicPrompt || stage_ == Stage::BasicLine) {

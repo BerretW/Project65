@@ -66,16 +66,25 @@ víceřádkové.
 
 ### Nahrání souboru `.bas`
 
-V AppartusOS spusť příkaz `BASIC` a na promptu `BASIC>` vyber v uploaderu
-soubor `.bas` a stiskni **Nahrát BASIC**. Soubor musí obsahovat číslované
-řádky s desetinnými čísly 1–65535 a příkazem, pouze tisknutelné ASCII znaky a
-nejvýše 80 znaků na řádek. Prázdné řádky se ignorují. Přenos čeká na ozvěnu
-každého znaku a na prompt po každém řádku.
-Interpret převádí celý vstup na velká písmena, včetně textu v uvozovkách.
+Studio nabízí dva režimy:
 
-Přenos nemaže stávající program ani jej nespouští. Pro čistý program nejprve
-zadej `NEW`, po nahrání můžeš použít `LIST` a `RUN`. Přerušený přenos může
-ponechat program částečně změněný; chyba se zobrazí v terminálu uploaderu.
+- **BASIC: convert to RAMDisk from shell**: v shellu AppartusOS (`>`) vyber
+  `.bas` a použij **Upload program**. Studio převede program do interního
+  formátu, nahraje jej do RAM přes Intel HEX a uloží jako nový soubor RAMDisku.
+  Poté zadej `BASIC` a `LOAD jméno` podle zprávy uploaderu; `LOAD` nahradí celý
+  aktuální program, ale nespustí jej. Jméno se volí tak, aby nekolidovalo
+  s existujícím souborem. Potřebné je volné místo v RAMDisku (nejvýše 7920
+  bajtů dat celkem) i volný adresářový záznam. Přenos používá RAM od `$2000`
+  jako pracovní oblast a přepíše její předchozí obsah. Při přerušení může
+  být nutný reset nebo ukončení loaderu pomocí ESC.
+- **BASIC: enter text at BASIC prompt**: spusť `BASIC` a nahraj soubor na
+  promptu `BASIC>`. Přenos čeká na ozvěnu každého znaku a prompt po každém
+  řádku; existující program nemaže. Pro čistý program nejprve zadej `NEW`.
+  Přerušení může program částečně změnit.
+
+Oba režimy přijímají tisknutelné ASCII řádky s desetinnými čísly 1–65535,
+příkazem a nejvýše 80 znaky; prázdné řádky ignorují. Písmena včetně textu
+v uvozovkách se převádějí na velká. Při opakovaném čísle platí poslední řádek.
 
 ## 3. Direktivní příkazy
 

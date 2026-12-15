@@ -186,14 +186,22 @@ server or bridge, not another Project65 emulator. The host input queue is
 limited to 65536 bytes; writes that do not fit are rejected with an error.
 **Upload program** supports the uploader's 8192-byte bootloader BIN (`w`,
 then use **Start $6000**), AppartusOS Intel HEX (`LOAD`), and numbered BASIC
-source (open BASIC at its prompt first). BIN has no target acknowledgement;
+source. BIN has no target acknowledgement;
 queued bytes do not prove receipt. HEX is validated before sending and
 normalized to 16-bit data records; writes to I/O or ROM (`$C000–$FFFF`)
 require confirmation because they can change device state or persistent memory.
 On successful LOAD, the checked **Save and run** option sends
 DIR/SAVE/RUN only for a contiguous `$0200–$5FFF` image without a start record;
 it creates a RAMDisk file and leaves it there. Uncheck it to load only.
-BASIC waits for each echo and prompt; type `RUN` after upload. The main ACIA
+BASIC offers two modes. **BASIC: convert to RAMDisk from shell** converts the
+source on the host, transfers Intel HEX records at the AppartusOS shell prompt,
+and saves a uniquely named RAMDisk file. Enter `BASIC` and use `LOAD name`
+as reported by Studio; it replaces the program without running it. The transfer
+overwrites the working RAM at `$2000`, needs a free directory slot and enough
+RAMDisk space (at most 7920 bytes). **BASIC: enter text at BASIC prompt** keeps
+the original per-character echo and line-prompt upload; it merges with the
+existing program. Both modes uppercase text, including quoted strings.
+The main ACIA
 panel offers WozMon (`m`) and bootloader restart (Ctrl+R) buttons. During transfer,
 terminal input is blocked; cancellation stops further chunks but already
 queued bytes can still arrive and the target may need a reset. Uploads require

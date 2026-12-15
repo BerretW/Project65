@@ -1,4 +1,5 @@
 #include "uploader.hpp"
+#include "p65/intel_hex.hpp"
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
@@ -54,7 +55,7 @@ int main(int argc, char** argv) {
             done = true; success = ok; result = text;
         });
         QByteArray sent;
-        enum class Device { Hex, HexError, Basic, Binary } device = Device::Hex;
+        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, Binary } device = Device::Hex;
         bool basicStarted = false;
         QObject::connect(&uploader, &Uploader::emulatorInput, &app, [&](const QByteArray& data) {
             sent.append(data);
@@ -65,6 +66,12 @@ int main(int argc, char** argv) {
                     response = device == Device::Hex ? "iHEX OK.\r\n> " : "?iHEX chksum.\r\n> ";
                 else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
                 else if (data == "SAVE PROGRAM1 3000 0001\r") response = "Saved.\r\n> ";
+            } else if (device == Device::BasicFast || device == Device::BasicFastError) {
+                if (data == "LOAD\r") response = "Send iHEX for internal RAM $0000-$7FFF (ESC=abort)...\r\n";
+                else if (data.startsWith(":00000001FF")) response = "\r\niHEX OK.\r\n> ";
+                else if (data.startsWith(':')) response = device == Device::BasicFast ? "." : "X";
+                else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
+                else if (data.startsWith("SAVE ")) response = "Saved.\r\n> ";
             } else if (device == Device::Basic) {
                 if (data == "\r") {
                     response = "\r\nBASIC> ";
@@ -104,13 +111,37 @@ int main(int argc, char** argv) {
         require(sent.indexOf(":01C00000112E") < sent.indexOf(":01300000606F")
                 && sent.contains(":01C00000112E") && !sent.contains("SAVE "),
                 "preserve I/O record order without auto-save");
-        done = false; sent.clear(); device = Device::Basic;
+        done = false; sent.clear(); device = Device::BasicFast;
         const auto invalidBasic = fixture(directory, "bad.bas", "10\n");
         require(!uploader.startUpload(invalidBasic) && sent.isEmpty(), "reject BASIC line without command");
-        const auto basic = fixture(directory, "demo.bas", "10 print 1\r\n20 END\r\n");
+        const auto basic = fixture(directory, "demo.bas", "20 END\r\n10 print 1\r\n10 print 2\r\n");
+        require(uploader.startUpload(basic), "start fast BASIC");
+        require(waitFor([&] { return done; }) && success, "fast BASIC saved");
+        require(sent.startsWith("LOAD\r") && sent.contains("SAVE DEMO 2000 0012\r")
+                && !sent.contains("RUN ") && result.contains("LOAD DEMO"), "fast BASIC shell protocol");
+        const auto hexStart = sent.indexOf(':');
+        const auto hexEnd = sent.indexOf("DIR\r", hexStart);
+        const auto encoded = sent.mid(hexStart, hexEnd - hexStart);
+        const auto image = p65::parseIntelHex(std::string_view(encoded.constData(), encoded.size()), 0x10000);
+        QByteArray decoded;
+        for (const auto& segment : image.segments)
+            for (const auto byte : segment.bytes) decoded.append(static_cast<char>(byte));
+        QByteArray expected;
+        expected.append('\x0a'); expected.append('\0'); expected.append("PRINT 2"); expected.append('\0');
+        expected.append('\x14'); expected.append('\0'); expected.append("END"); expected.append('\0');
+        expected.append('\0'); expected.append('\0');
+        require(!image.segments.empty() && image.segments.front().address == 0x2000 && decoded == expected,
+                "BASIC sorted, uppercased, duplicates replaced, and encoded");
+        done = false; sent.clear(); device = Device::BasicFastError;
+        require(uploader.startUpload(basic), "start fast BASIC error");
+        require(waitFor([&] { return done; }) && !success && !sent.contains("SAVE "), "record error aborts BASIC upload");
+        auto* basicMode = uploader.findChild<QComboBox*>("basicUploadMode");
+        require(basicMode, "BASIC mode control");
+        basicMode->setCurrentIndex(1);
+        done = false; sent.clear(); device = Device::Basic;
         require(uploader.startUpload(basic), "start BASIC");
         require(waitFor([&] { return done; }) && success, "BASIC upload");
-        require(sent == "\r10 print 1\r20 END\r", "BASIC acknowledged byte-by-byte");
+        require(sent == "\r20 END\r10 print 1\r10 print 2\r", "BASIC acknowledged byte-by-byte");
         done = false; sent.clear(); device = Device::Binary;
         const auto bin = fixture(directory, "test.bin", QByteArray(8192, '\x5a'));
         require(uploader.startUpload(bin), "start binary");

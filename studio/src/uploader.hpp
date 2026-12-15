@@ -32,7 +32,8 @@ signals:
 
 private:
     enum class Stage { Idle, BinDelay, BinWrite, HexPrompt, HexWrite, HexResult,
-                       HexShell, HexDirectory, HexSave, BasicPrompt, BasicCharacter, BasicLine };
+                       HexShell, HexDirectory, HexSave, BasicRecord, BasicRecordAck,
+                       BasicPrompt, BasicCharacter, BasicLine };
     void refreshPorts();
     void changeMode();
     void toggleConnection();
@@ -44,6 +45,7 @@ private:
     bool connected() const;
 
     QComboBox* mode_;
+    QComboBox* basicMode_;
     QComboBox* ports_;
     QLineEdit* host_;
     QLineEdit* port_;
@@ -64,6 +66,7 @@ private:
     qsizetype offset_ = 0;
     qsizetype basicLine_ = 0;
     qsizetype basicColumn_ = 0;
+    bool basicUpload_ = false;
     int programAddress_ = -1;
     int programSize_ = 0;
     QString programName_;
