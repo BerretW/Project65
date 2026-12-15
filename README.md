@@ -167,7 +167,7 @@ DIR                        — list RAM-disk files
 FREE                       — show free space
 FORMAT                     — reinitialize RAM disk (requires Y confirmation)
 LOAD                       — receive Intel HEX via ACIA
-SAVE <name> <addr> <size>  — save RAM region to RAM disk (hex addresses)
+SAVE <name> <addr> <size> [DATA] — save RAM to RAM disk (hex addresses)
 DEL  <name>                — delete file
 RUN  <name>                — execute file (program can RTS back to shell)
 BASIC                      — start the BASIC interpreter

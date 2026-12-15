@@ -170,7 +170,8 @@ separate resizable serial window with scrollback, font-size controls and the
 selected target. By default, type directly in its output area; AltGr and the
 numeric keypad work as well as Enter (CR), Backspace, Tab, Escape, arrows and
 Ctrl+A–Z. Turn off **Send keys immediately** to edit a line and send it with
-Enter. **Encoding** applies to both transmitted and received text: Latin-1 is
+Enter. **Auto-scroll** follows new output by default; turn it off to read
+earlier output. **Encoding** applies to both transmitted and received text: Latin-1 is
 the default for compatibility; select UTF-8 for Czech diacritics when the
 target supports UTF-8. Existing SBC firmware may only understand ASCII.
 Closing the terminal only hides it; the connection, upload and received
@@ -198,7 +199,9 @@ source on the host, transfers Intel HEX records at the AppartusOS shell prompt,
 and saves a uniquely named RAMDisk file. Enter `BASIC` and use `LOAD name`
 as reported by Studio; it replaces the program without running it. The transfer
 overwrites the working RAM at `$2000`, needs a free directory slot and enough
-RAMDisk space (at most 7920 bytes). **BASIC: enter text at BASIC prompt** keeps
+RAMDisk space (at most 7920 bytes), and requires current firmware. The file is
+marked `[DAT]`; use BASIC `LOAD`, not shell `RUN`, which executes machine code.
+**BASIC: enter text at BASIC prompt** keeps
 the original per-character echo and line-prompt upload; it merges with the
 existing program. Both modes uppercase text, including quoted strings.
 The main ACIA

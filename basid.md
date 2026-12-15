@@ -76,7 +76,9 @@ Studio nabízí dva režimy:
   s existujícím souborem. Potřebné je volné místo v RAMDisku (nejvýše 7920
   bajtů dat celkem) i volný adresářový záznam. Přenos používá RAM od `$2000`
   jako pracovní oblast a přepíše její předchozí obsah. Při přerušení může
-  být nutný reset nebo ukončení loaderu pomocí ESC.
+  být nutný reset nebo ukončení loaderu pomocí ESC. Je potřeba aktuální
+  firmware; soubor je označen `[DAT]` a patří do BASICu, nikoli do shellového
+  `RUN` (ten spouští obsah jako strojový kód).
 - **BASIC: enter text at BASIC prompt**: spusť `BASIC` a nahraj soubor na
   promptu `BASIC>`. Přenos čeká na ozvěnu každého znaku a prompt po každém
   řádku; existující program nemaže. Pro čistý program nejprve zadej `NEW`.

@@ -1549,9 +1549,13 @@ public:
         clearSerial->setObjectName("clearTerminal");
         auto* smallerSerial = new QPushButton("A−");
         auto* largerSerial = new QPushButton("A+");
+        auto* autoScroll = new QCheckBox("Auto-scroll");
+        autoScroll->setObjectName("serialAutoScroll");
+        autoScroll->setChecked(true);
         terminalTools->addWidget(clearSerial);
         terminalTools->addWidget(smallerSerial);
         terminalTools->addWidget(largerSerial);
+        terminalTools->addWidget(autoScroll);
         terminalLayout->addLayout(terminalTools);
         auto* serialEntry = new SerialEntry;
         serialEntry->setObjectName("serialEntry");
@@ -1602,6 +1606,9 @@ public:
         connect(clearSerial, &QPushButton::clicked, serialLog, &QPlainTextEdit::clear);
         connect(smallerSerial, &QPushButton::clicked, serialLog, [serialLog] { serialLog->zoomOut(); });
         connect(largerSerial, &QPushButton::clicked, serialLog, [serialLog] { serialLog->zoomIn(); });
+        connect(autoScroll, &QCheckBox::toggled, serialLog, [serialLog](bool enabled) {
+            if (enabled) serialLog->verticalScrollBar()->setValue(serialLog->verticalScrollBar()->maximum());
+        });
         const auto showTerminal = [this, serialLog, serialEntry, rawSerial] {
             terminal_->show();
             terminal_->raise();
@@ -2352,10 +2359,9 @@ public:
             statusBar()->showMessage(text, 15000);
             terminalStatus->setText(text);
         });
-        connect(uploader, &Uploader::output, this, [serialLog, serialEncoding, terminalTextState, terminalStatus](const QByteArray& bytes) {
+        connect(uploader, &Uploader::output, this, [serialLog, serialEncoding, terminalTextState, terminalStatus, autoScroll](const QByteArray& bytes) {
             auto* scrollbar = serialLog->verticalScrollBar();
             const auto scrollPosition = scrollbar->value();
-            const bool follow = scrollPosition == scrollbar->maximum() && !serialLog->textCursor().hasSelection();
             QTextCursor cursor(serialLog->document());
             cursor.movePosition(QTextCursor::End);
             QString decoded;
@@ -2397,12 +2403,7 @@ public:
                 trim.removeSelectedText();
                 cursor.movePosition(QTextCursor::End);
             }
-            if (follow) {
-                serialLog->setTextCursor(cursor);
-                serialLog->ensureCursorVisible();
-            } else {
-                scrollbar->setValue(scrollPosition);
-            }
+            scrollbar->setValue(autoScroll->isChecked() ? scrollbar->maximum() : scrollPosition);
         });
         connect(worker, &EmulatorWorker::ramDump, this, [this](const QString& path, const QByteArray& bytes) {
             saveBytes(path, bytes, "RAM");
@@ -2688,6 +2689,7 @@ int main(int argc, char** argv) {
     auto* serial = window.findChild<QPlainTextEdit*>("serialLog");
     auto* serialEntry = window.findChild<SerialEntry*>("serialEntry");
     auto* rawSerial = window.findChild<QCheckBox*>("rawSerial");
+    auto* autoScroll = window.findChild<QCheckBox*>("serialAutoScroll");
     auto* terminal = window.findChild<QWidget*>("serialTerminal");
     auto* terminalButton = window.findChild<QPushButton*>("openTerminal");
     auto* terminalAction = window.findChild<QAction*>("terminalAction");
@@ -2744,7 +2746,7 @@ int main(int argc, char** argv) {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
         if (widget->objectName() == "picoVideo") video = dynamic_cast<VideoWindow*>(widget);
     }
-    if (!registers || !serial || !serialEntry || !rawSerial || !terminal || !terminalButton || !terminalAction
+    if (!registers || !serial || !serialEntry || !rawSerial || !autoScroll || !terminal || !terminalButton || !terminalAction
         || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !viaSelector || !viaDetail || !editIoMap || !loadGalAction || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
     if (boardProfile->currentData().toInt() != 0 || editIoMap->isEnabled()
         || loadGalAction->isEnabled()) return 135;
@@ -2816,9 +2818,22 @@ int main(int argc, char** argv) {
     serial->clear();
     emit uploader->output(QByteArray("line\n").repeated(200));
     QCoreApplication::processEvents();
+    if (!autoScroll->isChecked() || serial->verticalScrollBar()->maximum() == 0
+        || serial->verticalScrollBar()->value() != serial->verticalScrollBar()->maximum()) return 155;
     serial->verticalScrollBar()->setValue(0);
     emit uploader->output("later\n");
+    if (serial->verticalScrollBar()->value() != serial->verticalScrollBar()->maximum()) return 156;
+    autoScroll->setChecked(false);
+    serial->verticalScrollBar()->setValue(0);
+    emit uploader->output("paused\n");
     if (serial->verticalScrollBar()->value() != 0) return 127;
+    autoScroll->setChecked(true);
+    if (serial->verticalScrollBar()->value() != serial->verticalScrollBar()->maximum()) return 157;
+    terminal->close();
+    emit uploader->output(QByteArray("hidden\n").repeated(100));
+    terminalButton->click();
+    QCoreApplication::processEvents();
+    if (serial->verticalScrollBar()->value() != serial->verticalScrollBar()->maximum()) return 158;
     serial->clear();
     emit uploader->output("selected text");
     auto selection = serial->textCursor();

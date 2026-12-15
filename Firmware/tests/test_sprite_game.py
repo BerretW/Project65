@@ -113,10 +113,10 @@ def test_shell_basic_upload(cli, rom):
         studio.send(":00000001FF")
         studio.command("run 500000")
         assert "iHEX OK." in studio.read_serial()
-        studio.send(f"SAVE DEMO 2000 {len(program):04X}\rDIR\r")
+        studio.send(f"SAVE DEMO 2000 {len(program):04X} DATA\rDIR\r")
         studio.command("run 1000000")
         output = studio.read_serial()
-        assert "Saved." in output and "DEMO" in output and "GUARD" in output, output
+        assert "Saved." in output and "DEMO" in output and "[DAT]" in output and "GUARD" in output, output
         studio.send("BASIC\r")
         studio.command("run 500000")
         output = studio.read_serial()

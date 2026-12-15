@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
             done = true; success = ok; result = text;
         });
         QByteArray sent;
-        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, Binary } device = Device::Hex;
+        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, BasicFull, Binary } device = Device::Hex;
         bool basicStarted = false;
         QObject::connect(&uploader, &Uploader::emulatorInput, &app, [&](const QByteArray& data) {
             sent.append(data);
@@ -66,12 +66,13 @@ int main(int argc, char** argv) {
                     response = device == Device::Hex ? "iHEX OK.\r\n> " : "?iHEX chksum.\r\n> ";
                 else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
                 else if (data == "SAVE PROGRAM1 3000 0001\r") response = "Saved.\r\n> ";
-            } else if (device == Device::BasicFast || device == Device::BasicFastError) {
+            } else if (device == Device::BasicFast || device == Device::BasicFastError || device == Device::BasicFull) {
                 if (data == "LOAD\r") response = "Send iHEX for internal RAM $0000-$7FFF (ESC=abort)...\r\n";
                 else if (data.startsWith(":00000001FF")) response = "\r\niHEX OK.\r\n> ";
-                else if (data.startsWith(':')) response = device == Device::BasicFast ? "." : "X";
+                else if (data.startsWith(':')) response = device == Device::BasicFastError ? "X" : ".";
                 else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
-                else if (data.startsWith("SAVE ")) response = "Saved.\r\n> ";
+                else if (data.startsWith("SAVE ")) response = device == Device::BasicFull
+                    ? "?RAMDisk full or bad args.\r\n> " : "Saved.\r\n> ";
             } else if (device == Device::Basic) {
                 if (data == "\r") {
                     response = "\r\nBASIC> ";
@@ -117,7 +118,7 @@ int main(int argc, char** argv) {
         const auto basic = fixture(directory, "demo.bas", "20 END\r\n10 print 1\r\n10 print 2\r\n");
         require(uploader.startUpload(basic), "start fast BASIC");
         require(waitFor([&] { return done; }) && success, "fast BASIC saved");
-        require(sent.startsWith("LOAD\r") && sent.contains("SAVE DEMO 2000 0012\r")
+        require(sent.startsWith("LOAD\r") && sent.contains("SAVE DEMO 2000 0012 DATA\r")
                 && !sent.contains("RUN ") && result.contains("LOAD DEMO"), "fast BASIC shell protocol");
         const auto hexStart = sent.indexOf(':');
         const auto hexEnd = sent.indexOf("DIR\r", hexStart);
@@ -135,6 +136,16 @@ int main(int argc, char** argv) {
         done = false; sent.clear(); device = Device::BasicFastError;
         require(uploader.startUpload(basic), "start fast BASIC error");
         require(waitFor([&] { return done; }) && !success && !sent.contains("SAVE "), "record error aborts BASIC upload");
+        done = false; sent.clear(); device = Device::BasicFull;
+        require(uploader.startUpload(basic), "start BASIC with full RAMDisk");
+        require(waitFor([&] { return done; }) && !success && result.contains("did not confirm SAVE"),
+                "RAMDisk save failure is reported");
+        QByteArray oversized;
+        for (int i = 1; i <= 160; ++i)
+            oversized += QByteArray::number(i) + " REM " + QByteArray(60, 'A') + "\n";
+        const auto largeBasic = fixture(directory, "large.bas", oversized);
+        done = false; sent.clear();
+        require(!uploader.startUpload(largeBasic) && sent.isEmpty(), "reject BASIC larger than RAMDisk");
         auto* basicMode = uploader.findChild<QComboBox*>("basicUploadMode");
         require(basicMode, "BASIC mode control");
         basicMode->setCurrentIndex(1);

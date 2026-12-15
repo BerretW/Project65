@@ -265,7 +265,7 @@ bool Uploader::startUpload(const QString& path) {
                     record(static_cast<std::uint16_t>(segment.address + offset), segment.bytes.data() + offset, count);
                 }
             }
-            payload_.append(":00000001FF");
+            payload_.append(":00000001FF\r\n");
         } catch (const std::invalid_argument& e) { emit message(QString::fromUtf8(e.what())); return false; }
         stage_ = Stage::HexPrompt;
     } else if (path.endsWith(".bas", Qt::CaseInsensitive)) {
@@ -319,7 +319,7 @@ bool Uploader::startUpload(const QString& path) {
                        reinterpret_cast<const std::uint8_t*>(program.constData() + pos),
                        static_cast<std::size_t>(count));
             }
-            payload_.append(":00000001FF\r\n");
+            payload_.append(":00000001FF");
             basicUpload_ = true;
             stage_ = Stage::HexPrompt;
         }
@@ -351,7 +351,9 @@ void Uploader::process() {
         stage_ = basicUpload_ ? Stage::BasicRecord : Stage::HexWrite;
     }
     if (stage_ == Stage::BasicRecordAck) {
-        if (pending_.contains('X')) { finish(false, "AppartusOS reported an Intel HEX record error."); return; }
+        if (pending_.contains('X')) {
+            finish(false, "AppartusOS reported an Intel HEX record error; send ESC or reset the target."); return;
+        }
         if (!consume(".")) return;
         stage_ = Stage::BasicRecord;
     }
@@ -418,9 +420,10 @@ void Uploader::process() {
         if (names.contains(programName_)) { finish(false, "HEX loaded, but no free RAMDisk filename is available."); return; }
         stage_ = Stage::HexSave;
         timer_->start(15000);
-        send(QString("SAVE %1 %2 %3\r").arg(programName_)
+        send(QString("SAVE %1 %2 %3%4\r").arg(programName_)
             .arg(programAddress_, 4, 16, QLatin1Char('0'))
-            .arg(programSize_, 4, 16, QLatin1Char('0')).toUpper().toLatin1());
+            .arg(programSize_, 4, 16, QLatin1Char('0'))
+            .arg(basicUpload_ ? " DATA" : "").toUpper().toLatin1());
         return;
     }
     if (stage_ == Stage::HexSave) {

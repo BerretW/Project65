@@ -9,7 +9,7 @@
 ;   FREE             - show RAMDisk free space
 ;   FORMAT           - re-initialise RAMDisk (clears all files)
 ;   LOAD             - receive Intel HEX via ACIA to RAM
-;   SAVE <n> <a> <s> - save $s bytes from address $a to RAMDisk as <n>
+;   SAVE <n> <a> <s> [DATA] - save RAM to RAMDisk, optionally marked as data
 ;   DEL  <name>      - delete file from RAMDisk
 ;   RUN  <name>      - run file from RAMDisk (program may RTS back)
 ;   MON              - enter EWOZ/WozMon monitor
@@ -285,7 +285,7 @@ _cmd_load:
     JMP _shell_loop
 
 _cmd_save:
-    ; SAVE <name> <addr> <size>
+    ; SAVE <name> <addr> <size> [DATA]
     ; Token: name (up to 8 chars)
     JSR _tok_next
     LDA cmd_token
@@ -317,15 +317,26 @@ _cmd_save:
     STA os_arg0
     LDA rd_src+1
     STA os_arg1
+    ; BASIC uploads are data, not machine-code executables.
+    JSR _tok_next
+    LDA #<cmd_token
+    STA os_ptr
+    LDA #>cmd_token
+    STA os_ptr+1
+    JSR _str_cmp_P
+    .byte "DATA",0
+    BNE @save_runnable
+    STZ rd_tmp
+    BRA @save_flags_ready
+@save_runnable:
+    LDA #RDF_RUN
+    STA rd_tmp
+@save_flags_ready:
     ; Set up os_ptr → os_name
     LDA #<os_name
     LDX #>os_name
     STA os_ptr
     STX os_ptr+1
-    ; flags: check if name begins with a letter for RUN flag heuristic
-    ; (user can always run any file; mark all saved as RUN for simplicity)
-    LDA #RDF_RUN
-    STA rd_tmp
     ; Call _rd_save
     JSR _rd_save
     BCS @save_err
@@ -704,7 +715,7 @@ str_rd_fmt:
 str_help:
     .byte "HELP VER DIR FREE FORMAT LOAD",13,10
     .byte "SAVE DEL RUN BASIC RESET",13,10
-    .byte "SAVE <n> <a> <sz>",13,10,0
+    .byte "SAVE <n> <a> <sz> [DATA]",13,10,0
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
 str_cancelled:
