@@ -387,7 +387,8 @@ bool BoardPicoVga::receiveSprite(std::uint8_t v) {
     const std::size_t size = op == 1 ? 38 : op == 2 ? 5 : 133;
     if (packet_.size() == size) {
         const auto px = std::uint16_t(packet_[1] | (packet_[2] << 8));
-        const bool valid = packet_[0] < 4 && packet_[2] <= 1 && px < 320 && packet_[3] < 240;
+        const bool valid = packet_[0] < sprites.size() && packet_[2] <= 1
+            && px < 320 && packet_[3] < 240;
         BoardSpriteCommand e;
         e.opcode = op; e.sprite = packet_[0]; e.x = px; e.y = packet_[3];
         e.color = op == 1 ? packet_[4] : 0;

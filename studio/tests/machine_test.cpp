@@ -397,19 +397,30 @@ int main() {
             for (const auto byte : std::array<std::uint8_t, 6>{0x1b, 3, 1, 0, 0, 5}) appendWrite(byte);
             for (int i = 0; i < 128; ++i) appendWrite(static_cast<std::uint8_t>(i));
             appendWrite(1);
+            for (const auto byte : std::array<std::uint8_t, 6>{0x1b, 3, 15, 0, 0, 5}) appendWrite(byte);
+            for (int i = 0; i < 128; ++i) appendWrite(static_cast<std::uint8_t>(i));
+            appendWrite(1);
+            for (const auto byte : std::array<std::uint8_t, 7>{0x1b, 2, 16, 0, 0, 20, 1}) appendWrite(byte);
             spriteRom[0x1ffc] = 0; spriteRom[0x1ffd] = 0xe0;
             spriteMachine.loadRom(spriteRom);
             spriteMachine.reset();
             spriteMachine.enableVideoLog(true);
-            for (std::size_t i = 0; i < (packet.size() + 40 + 135) * 2; ++i) spriteMachine.step();
+            for (std::size_t i = 0; i < (packet.size() + 40 + 135 + 135 + 7) * 2; ++i)
+                spriteMachine.step();
             const auto commands = spriteMachine.spriteLog(10);
-            require(commands.size() == 3 && commands[0].opcode == 2 && commands[0].sprite == 3
+            require(commands.size() == 5 && commands[0].opcode == 2 && commands[0].sprite == 3
                     && commands[0].x == 300 && commands[0].y == 11
                     && commands[0].status == p65::SpriteStatus::Applied, "sprite command log");
             require(commands[1].bitmapLength == 32 && commands[1].bitmap[31] == 31
                     && commands[1].color == 5, "sprite bitmap parameters");
             require(commands[2].opcode == 3 && commands[2].bitmapLength == 128
                     && commands[2].bitmap[127] == 127, "multicolor sprite bitmap");
+            require(commands[3].opcode == 3 && commands[3].sprite == 15
+                    && commands[3].status == p65::SpriteStatus::Applied,
+                    "sixteenth PicoVGA sprite");
+            require(commands[4].sprite == 16
+                    && commands[4].status == p65::SpriteStatus::InvalidParameters,
+                    "reject sprite index above hardware capacity");
         }
         const auto videoMemory = machine.videoMemory();
         require(videoMemory.characters[0] == 0x42 && videoMemory.attributes[0] == 2,
