@@ -14,6 +14,7 @@
 
 extern void __fastcall__ os_main(void);
 extern void fio_init(void);     /* appartus_fileio.asm – init FD table */
+extern void tick_start(void);
 
 void main(void) {
     INTDI();
@@ -22,5 +23,6 @@ void main(void) {
     acia_init();
     picovga_init();
     fio_init();     /* open FD 0/1/2 as CON (stdin/stdout/stderr) */
+    tick_start();   /* enable VIA T1 tick and CPU IRQs */
     os_main();      /* defined in appartus_shell.asm – never returns */
 }

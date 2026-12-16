@@ -276,7 +276,7 @@ bool BoardVia::tick(std::uint32_t cycles) {
 }
 
 void BoardAcia::updateStatus() {
-    irqPending = rdrf && (command & 2);
+    irqPending = rdrf && !(command & 2);
     status = 0x10 | (rdrf ? 8 : 0) | (irqPending ? 0x80 : 0);
 }
 std::uint8_t BoardAcia::peek(std::uint16_t reg) const {

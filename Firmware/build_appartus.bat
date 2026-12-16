@@ -8,6 +8,13 @@ REM
 REM  Pozadavky: cc65 (cc65, ca65, ld65) na PATH
 REM ============================================================
 
+REM Match the selected CPU/VIA clock jumper. Default: 4 MHz.
+if not defined P65_CPU_MHZ set P65_CPU_MHZ=4
+if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"=="8" (
+    echo CHYBA: P65_CPU_MHZ musi byt 2, 4 nebo 8
+    exit /b 1
+)
+
 REM Zjisti cestu ke cc65 knihovnam
 for /f "tokens=*" %%i in ('where cc65') do set CC65_FULL=%%i
 for %%i in ("%CC65_FULL%") do set CC65_BINDIR=%%~dpi
@@ -80,6 +87,9 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & cd .. & exit /b 1 )
 ca65 --cpu 65c02 os\appartus_shell.asm       -o ..\output\appartus_shell.o      -l ..\lst\appartus_shell.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & cd .. & exit /b 1 )
 
+ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% os\appartus_tick.asm -o ..\output\appartus_tick.o -l ..\lst\appartus_tick.lst
+if errorlevel 1 ( echo CHYBA: ca65 appartus_tick.asm & cd .. & exit /b 1 )
+
 ca65 --cpu 65c02 os\appartus_jmptbl_ext.asm  -o ..\output\appartus_jmptbl_ext.o -l ..\lst\appartus_jmptbl_ext.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & cd .. & exit /b 1 )
 
@@ -120,6 +130,7 @@ ld65 -C ..\config\appartus_os.cfg ^
      appartus_ramdisk.o ^
      appartus_fileio.o ^
      appartus_shell.o ^
+     appartus_tick.o ^
      appartus_basic.o ^
      %CC65_LIB% ^
      -o APPARTUS_OS.bin

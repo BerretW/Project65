@@ -64,6 +64,8 @@ _JPICO_CLEAR:   JMP _picovga_clear   ; $FF63 preserve control bits
 _JPICO_COLOR:   JMP _picovga_color   ; $FF66 A=foreground + 16*background
 _JPICO_CURSOR:  JMP _picovga_cursor  ; $FF69 X=column, Y=row
 
+_JTICK_READ:    JMP _tick_read       ; $FF6C A=low, X=high (10 ms ticks)
+
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND
 .export _JOS_RD_SAVE, _JOS_RD_DEL, _JOS_RD_RUN, _JOS_RD_FREE
 .export _JOS_RD_CPY

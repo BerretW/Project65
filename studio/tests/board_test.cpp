@@ -118,12 +118,19 @@ void peripherals() {
     require(b.setIrqLine(7, true) && b.setIrqLine(4, true) && b.read(0xc480) == 0x84, "IRQ priority");
     b.write(0xc400, 4); require(b.read(0xc480) == 0x87, "IRQ acknowledge");
     require(!b.setIrqLine(8, true), "IRQ range");
+    b.setIrqLine(7, false);
 
     b.write(0xc803, 15); b.write(0xc802, 2);
     const std::array<std::uint8_t, 1> rx{0x5a}; b.sendSerial(rx);
-    b.tick(52); require(b.peek(0xc800) == 0x5a && (b.peek(0xc801).value() & 8), "ACIA receive");
+    lines = b.tick(52);
+    require(!lines.irq && b.peek(0xc800) == 0x5a && (b.peek(0xc801).value() & 8),
+            "ACIA receive with RX IRQ disabled");
+    b.write(0xc802, 0);
+    require(b.tick(0).irq && (b.peek(0xc801).value() & 0x80),
+            "enabling ACIA RX IRQ asserts for pending data");
     require(b.peek(0xc800) == 0x5a && (b.peek(0xc801).value() & 8), "ACIA peek");
-    require(b.read(0xc800) == 0x5a && !(b.peek(0xc801).value() & 8), "ACIA consume");
+    require(b.read(0xc800) == 0x5a && !(b.peek(0xc801).value() & 8)
+            && !b.tick(0).irq, "ACIA consume clears RX IRQ");
     b.write(0xc800, 0x77); std::array<std::uint8_t, 2> tx{};
     require(b.receiveSerial(tx) == 1 && tx[0] == 0x77, "ACIA transmit");
 

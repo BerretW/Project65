@@ -36,6 +36,16 @@ int main() {
     try {
         p65::Board v10(p65::BoardRevision::V10_2_1);
         p65::Board v11(p65::BoardRevision::V11_1_1);
+        v11.acia().write(3, 0x0f);
+        v11.acia().write(2, 0x02);
+        v11.acia().rx.push_back(0x5a);
+        if (v11.tick(100).irq || !(v11.acia().peek(1) & 0x08))
+            return 26;
+        v11.acia().write(2, 0);
+        if (!v11.tick(0).irq || !(v11.acia().peek(1) & 0x80))
+            return 27;
+        if (v11.acia().read(0) != 0x5a || v11.tick(0).irq)
+            return 28;
         std::uint8_t expansionValue = 0;
         p65::MappedIoDevice expansion;
         expansion.instanceId = "lua.v10";

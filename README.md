@@ -127,6 +127,11 @@ build_appartus.bat
 
 Output: `Firmware/output/APPARTUS_OS.bin` (16 KB 39SF010 bank image; firmware at `$C100`)
 
+AppartusOS 1.7 IRQ uses VIA T1 on IRQ1 for a nominal 10 ms system tick.
+The build defaults to 4 MHz; set `P65_CPU_MHZ` to `2` or `8` before building
+for those CPU/VIA clocks. The tick API, timer reservation and interrupt
+limitations are documented in the [firmware guide](Firmware/README.md).
+
 ### PicoVGA output
 
 Both builds initialize the PicoVGA text adapter at boot and mirror EWOZ

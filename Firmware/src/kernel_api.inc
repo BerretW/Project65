@@ -109,6 +109,10 @@ PICO_CLEAR    = $FF63   ; Clear screen, preserve control bits; modifies A
 PICO_COLOR    = $FF66   ; A=foreground + 16*background
 PICO_CURSOR   = $FF69   ; X=column 0-39, Y=row 0-24
 
+; Atomically read the 16-bit 100 Hz tick counter. Wraps after 65536 ticks.
+; A=low, X=high; Y and interrupt state preserved.
+OS_TICK_READ  = $FF6C
+
 ; ============================================================
 ; Part 3 – OS zero page variable addresses
 ; (read/write these to pass arguments to OS routines)

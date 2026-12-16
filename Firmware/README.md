@@ -20,6 +20,12 @@ page:
 - `output/MIN_ROM.bin`: ACIA bootloader, EWOZ monitor and Intel HEX loader.
 - `output/APPARTUS_OS.bin`: shell, BASIC, file I/O and an 8 KiB RAMDisk.
 
+The build scripts clear `output` before building; save any files there that
+you want to keep. AppartusOS 1.7 IRQ defaults to a 4 MHz CPU/VIA clock. To
+match another clock jumper, build with `set P65_CPU_MHZ=2` or
+`set P65_CPU_MHZ=8` before running `build_appartus.bat`. Supported values
+are 2, 4 and 8; an unset variable selects 4 MHz.
+
 JP10 statically selects the flash address bits A14-A16. With all three grounded,
 these images target bank 0. The 39SF010 has 128 KiB total, but only one 16 KiB
 bank is visible to the CPU at a time; these builds produce one full bank, not a
@@ -51,6 +57,59 @@ Intel HEX data records and AppartusOS RAMDisk save/run operations are checked
 against internal RAM. The loader accepts only zero-based Intel HEX type 02/04
 records; non-zero extended bases are rejected. The MMU windows are deliberately
 not treated as RAM.
+
+## AppartusOS 1.7 IRQ timing
+
+AppartusOS reserves the VIA's T1 timer and uses its IRQ1 in free-running mode:
+approximately 200 interrupts per second are divided into a nominal 100 Hz
+system tick (10 ms). The build's `P65_CPU_MHZ` must match the actual CPU/VIA
+clock. This interval has been tested in Studio, not measured on real hardware.
+The minimal build does not provide this tick. Existing `ROM_DELAY` software
+delays and polling I/O are unchanged.
+
+Assembly programs can call `OS_TICK_READ` (`$FF6C`, defined in
+`src/kernel_api.inc`) to read the 16-bit count atomically: A returns the low
+byte and X the high byte; Y and the caller's interrupt mask are preserved.
+The count wraps modulo 65536, approximately every 655.36 seconds. For example,
+this busy-waits for at least 20 ticks (about 200 ms), provided the loop is
+polled at least once every 20 ticks:
+
+```asm
+    JSR OS_TICK_READ
+    STA start_tick
+wait_tick:
+    JSR OS_TICK_READ
+    SEC
+    SBC start_tick
+    CMP #20
+    BCC wait_tick
+    ; ... continue ...
+
+start_tick: .res 1
+```
+
+In normal game loops, compare elapsed time and update when due instead of
+busy-waiting. For longer intervals, subtract the full 16-bit values modulo
+65536 and poll before the counter wraps.
+
+The ISR saves registers and only acknowledges VIA T1. Programs must not
+reconfigure or use T1, and must leave CPU IRQs enabled for the clock to run.
+The OS disables T1's PB7 output mode; the remaining VIA functions are not
+reserved by the tick.
+Timer expirations can coalesce while IRQs are masked or delayed, so long
+critical sections lose ticks; this is not a calibrated wall clock. Other IRQ
+sources are not serviced by AppartusOS: enabling them or asserting an
+expansion IRQ without a suitable handler can prevent foreground execution.
+
+Run the timer integration test against a built Studio CLI and ROM:
+
+```powershell
+python .\tests\test_irq_tick.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --mhz 4
+```
+
+Use the ROM's configured `--mhz` value for non-default builds.
+For a serial test on the board, see the
+[`irq_tick_test` example](../tools/irq_tick_test/README.md).
 
 ## AppartusOS BASIC
 

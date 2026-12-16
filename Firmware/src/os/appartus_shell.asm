@@ -43,7 +43,7 @@
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
-.import _basic_main
+.import _basic_main, _tick_irq
 
 ; ---------------------------------------------------------------------------
 ; BSS – OS buffers (in RAM, zeroed at startup by crt0)
@@ -62,10 +62,11 @@ os_name:    .res 9          ; filename parsed from command line
 .segment "CODE"
 
 ; ---------------------------------------------------------------------------
-; Interrupt event stubs (OS version – extend as needed)
+; VIA T1 is the only IRQ source enabled by the OS at boot.
 ; ---------------------------------------------------------------------------
 
 _IRQ_Event:
+    JMP _tick_irq
 _NMI_Event:
     RTS
 
@@ -705,7 +706,7 @@ _strcpy_to_osname:
 RDF_RUN = $02
 
 str_banner:
-    .byte "AppartusOS v1.6",0
+    .byte "AppartusOS v1.7 IRQ",0
 str_sub:
     .byte "HELP for help.",0
 str_prompt:

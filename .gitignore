@@ -13,6 +13,7 @@ build-studio-baseline/
 *.o
 *.bin
 *.hex
+!tools/irq_tick_test/tick_test.hex
 *.abs
 *.jed
 *.lst
