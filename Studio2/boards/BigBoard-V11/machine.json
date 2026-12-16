@@ -1,0 +1,24 @@
+{
+  "format_version": 1,
+  "id": "project65.bigboard.v11",
+  "name": "BigBoard 11-1-1",
+  "cpu": {
+    "type": "cpu.w65c02",
+    "frequency": 4000000
+  },
+  "bus": {
+    "address_bits": 16,
+    "data_bits": 8,
+    "open_bus_value": 255
+  },
+  "memory": [
+    { "instance": "main_ram", "type": "memory.ram", "base": "0x0000", "size": 32768 },
+    { "instance": "mmu_window", "type": "memory.window", "base": "0x8000", "size": 16384 },
+    { "instance": "system_rom", "type": "memory.rom", "base": "0xC100", "size": 16384 }
+  ],
+  "devices": [
+    { "instance": "acia", "type": "device.w65c51", "base": "0xC000" },
+    { "instance": "via", "type": "device.w65c22", "base": "0xC010" },
+    { "instance": "irq_latch", "type": "device.irq_latch", "base": "0xC020" }
+  ]
+}

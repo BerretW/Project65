@@ -4,6 +4,10 @@ target/
 .claude/
 /studio/output/
 .vscode/
+build-studio2/
+build-studio2-release/
+build-studio2-release51/
+build-studio-baseline/
 .venv/
 .ai/
 *.o

@@ -149,8 +149,10 @@ helpers; see the [BASIC manual](basid.md#415-picovga-textove-prikazy) and the
 [V11 PicoVGA Space Defender example](Firmware/examples/space_defender.bas).
 PicoVGA supports four 16×16 sprites using its own protocol, but has no bitmap
 screen mode or sound; C64 VIC-II/SID programs must be ported. See the
-[PicoVGA application guide](PicoVGA-aplikacni-prirucka.pdf). Test sustained
-output on real hardware.
+[PicoVGA application guide](PicoVGA-aplikacni-prirucka.pdf).
+Real-hardware validation (user-confirmed): BASIC programs upload quickly, and
+the PicoVGA Space Defender sprite game runs on BigBoard 11-1-1. This confirms
+the tested game path, not arbitrary PicoVGA write timing or workloads.
 If PicoVGA control bit 2 is set,
 CR advances the row, so sending CR followed by LF advances it twice.
 

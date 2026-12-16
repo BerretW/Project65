@@ -62,6 +62,9 @@ non-blocking `GET A$`, and text output helpers
 compatible. The game port and full language
 subset are documented in [`../basid.md`](../basid.md) and demonstrated by
 [`examples/space_defender.bas`](examples/space_defender.bas).
+Real-hardware validation (user-confirmed): BASIC programs upload quickly, and
+`space_defender.bas` runs on BigBoard 11-1-1 with PicoVGA on CS15. This confirms
+the tested game path, not arbitrary PicoVGA write timing or workloads.
 
 After building AppartusOS, the sprite game and BASIC variable regression
 checks can be run with Python and the built Studio CLI:

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project65.local/studio2/device-package.schema.json",
+  "title": "Studio2 Device Package",
+  "type": "object",
+  "required": ["format_version", "id", "name", "version", "abi_version", "runtime", "entry"],
+  "properties": {
+    "format_version": {"type": "integer", "minimum": 1},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+$"},
+    "name": {"type": "string", "minLength": 1},
+    "version": {"type": "string"},
+    "abi_version": {"type": "integer", "minimum": 1},
+    "runtime": {"enum": ["native", "lua", "hybrid"]},
+    "entry": {"type": "string", "minLength": 1},
+    "register_count": {"type": "integer", "minimum": 0, "maximum": 16},
+    "capabilities": {"type": "array", "items": {"type": "string"}},
+    "permissions": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

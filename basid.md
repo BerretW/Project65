@@ -520,6 +520,8 @@ Při chybě BASIC vypíše jednu z těchto hlášek:
 Hru využívající PicoVGA sprity pro V11 ukazuje
 [Firmware/examples/space_defender.bas](Firmware/examples/space_defender.bas).
 Ovládání přijímá přes ACIA: `WASD` pohyb, mezerník střelba.
+Uživatel potvrdil funkční běh hry na reálném BigBoardu 11-1-1 s PicoVGA na
+CS15; tato zkouška ověřuje konkrétní hru, nikoli libovolné časování všech zápisů.
 
 ## 9. Praktické poznámky
 

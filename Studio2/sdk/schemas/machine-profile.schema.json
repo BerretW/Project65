@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project65.local/studio2/machine-profile.schema.json",
+  "title": "Studio2 Machine Profile",
+  "type": "object",
+  "required": ["format_version", "id", "name", "cpu", "bus"],
+  "properties": {
+    "format_version": {"type": "integer", "minimum": 1},
+    "id": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "minLength": 1},
+    "cpu": {
+      "type": "object",
+      "required": ["type", "frequency"],
+      "properties": {
+        "type": {"type": "string"},
+        "frequency": {"type": "integer", "minimum": 1}
+      }
+    },
+    "bus": {
+      "type": "object",
+      "required": ["address_bits", "data_bits"],
+      "properties": {
+        "address_bits": {"type": "integer", "minimum": 8, "maximum": 32},
+        "data_bits": {"enum": [8, 16, 32]},
+        "open_bus_value": {"type": "integer", "minimum": 0, "maximum": 255}
+      }
+    },
+    "memory": {"type": "array", "items": {"type": "object"}},
+    "devices": {"type": "array", "items": {"type": "object"}}
+  },
+  "additionalProperties": true
+}
