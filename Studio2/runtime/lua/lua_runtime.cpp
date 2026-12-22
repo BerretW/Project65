@@ -69,7 +69,11 @@ void storeDevice(lua_State* state) {
 
 LuaRuntime::LuaRuntime()
     : memoryLimit_(8 * 1024 * 1024), memoryUsed_(0),
+#if LUA_VERSION_NUM >= 505
+      state_(lua_newstate(allocator, this, 0)), instructionLimit_(100000), instructions_(0) {
+#else
       state_(lua_newstate(allocator, this)), instructionLimit_(100000), instructions_(0) {
+#endif
     if (!state_)
         throw std::runtime_error("Cannot create Lua state");
     luaL_openlibs(state_);

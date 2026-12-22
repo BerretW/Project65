@@ -1,12 +1,12 @@
 # Project65 — SBC 65C02 IRQ BigBoard
 
-A fully custom **W65C02-based single-board computer** with an 8-priority-level IRQ subsystem, three ISA-8 expansion slots, RS-232 serial, and an interactive firmware stack with a RAM-disk filesystem. Current firmware targets BigBoard 11-1-1; the Qt/C++ Studio also supports legacy BigBoard 10-2-1 emulation.
+A fully custom **W65C02-based single-board computer** with an 8-priority-level IRQ subsystem, three ISA-8 expansion slots, RS-232 serial, and an interactive firmware stack with a RAM-disk filesystem. The active hardware is BigBoard 11-2-1 (schematic) / 11-2-2 (layout); the emulator still uses the compatible V11 profile and also supports legacy BigBoard 10-2-1.
 
 ---
 
 ## Features
 
-- **CPU:** W65C02S @ up to 8 MHz (jumper-selectable from 32 MHz main oscillator)
+- **CPU:** W65C02S @ 4 MHz on the 11.2 board (11.1.1 allowed 16/8/4/2 MHz from a 32 MHz oscillator)
 - **Memory:** 32 KB internal RAM, MMU expansion windows and banked ROM
 - **Serial:** R6551 ACIA with a 1.8432 MHz crystal for accurate baud rates
 - **Parallel I/O:** Single W65C22S VIA at `$C010`
@@ -23,7 +23,8 @@ A fully custom **W65C02-based single-board computer** with an 8-priority-level I
 ```text
 Project65/
 ├── Eagle/              # PCB schematics and board layouts (Eagle CAD)
-│   ├── SBC_65C02_IRQ_BigBoard_v11-1-1.*
+│   ├── SBC_65C02_IRQ_BigBoard_v11-2-1.sch
+│   ├── SBC_65C02_IRQ_BigBoard_v11-2-2.brd
 │   ├── EXP_TMS9918A_V1.*
 │   └── EXP_GameDuino_V1.*
 ├── Firmware/           # Current V11 firmware (cc65 / ca65 toolchain)
@@ -61,9 +62,11 @@ Project65/
 | IC18/IC20 | 74HC138 | ISA expansion chip-select decoders |
 | IC17 | 74HC148N | 8→3 priority IRQ encoder |
 | IC27 | 74HC574N | IRQ status latch (readable at `$C020`) |
-| QG1 | 32 MHz | Main system oscillator |
+| QG1 | 4 MHz | 11.2.1/11.2.2 system clock; 11.1.1 used 32 MHz with clock-selection jumpers |
 | Q1 | 1.8432 MHz | ACIA baud-rate crystal |
 | X1–X3 | ISA-8 slots | Three 8-bit ISA expansion slots |
+| DISP1 | 7-segment display | Added on the 11.2 board; not modeled by current firmware or Studio |
+| IRQ_LED | LED | 11.2 IRQ/status indication |
 
 ### ISA Expansion Cards
 
@@ -71,6 +74,22 @@ Project65/
 | ---- | ----------- |
 | PicoVGA | Functional text video adapter; current firmware uses CS15 |
 | `EXP_TMS9918A_V1`, `EXP_GameDuino_V1` | Legacy expansion projects; not current V11 video drivers |
+
+### BigBoard 11-2-1 / 11-2-2 changes from 11-1-1
+
+- The clock is documented as a fixed **4 MHz** source in 11.2.1/11.2.2; the 11.1.1
+  schematic exposed 32 MHz plus jumper-selected 16/8/4/2 MHz clock options.
+- The layout is a new 11.2.2 revision: key logic and decoders move to SMD
+  packages, and the board adds a 7-segment display (`DISP1`) and IRQ LED.
+- The 11.2 schematic adds dedicated routing for joystick inputs/selection,
+  DMA request/acknowledge/hold signals, IRQ chip-select control and additional
+  ISA bus address/LED signals. These additions do not change the current
+  firmware's `$C000–$FFFF` I/O map.
+- The legacy 11.1.1 Eagle files remain in
+  [`archive/11_1_1/Eagle/`](archive/11_1_1/Eagle/). Studio profiles still use
+  the internal compatibility name `V11_1_1`; this is an implementation label
+  for the shared V11 bus model, not an indication that Studio models the
+  11.2.1/11.2.2 hardware additions.
 
 ---
 
@@ -219,7 +238,9 @@ Widgets, Network and SerialPort. Build and launch:
 .\studio\output\p65studio.exe
 ```
 
-In the Studio toolbar, select BigBoard 10-2-1 or 11-1-1. For 11-1-1, assign
+In the Studio toolbar, select BigBoard 10-2-1 or 11-1-1. The 11-1-1 menu name
+is the compatibility label for the shared V11 profile used with 11-2-1/11-2-2.
+For V11, assign
 PicoVGA explicitly to CS15 to match the current firmware; the Studio does not
 emulate TMS9918A or SAA1099, and their unassigned chip-selects remain open bus.
 The v11 profile models 32 KiB internal RAM, open-bus MMU windows at
@@ -232,7 +253,7 @@ legacy 8 KiB ROMs mapped at `$E000–$FFFF`. The v10 profile remains the default
 automation session. Select v11 and PicoVGA on CS15 with:
 
 ```powershell
-.\studio\output\p65studio-cli.exe --board v11 --pico-slot 15 --interactive ROM.bin
+.\studio\output\p65studio-cli.exe --board v11-2-1 --pico-slot 15 --interactive ROM.bin
 ```
 
 See [studio/README.md](studio/README.md) for CLI commands, build and test
@@ -332,7 +353,9 @@ NMI vector remains available for external sources.
 
 | File | Description |
 | ---- | ----------- |
-| `Eagle/SBC_65C02_IRQ_BigBoard_v11-1-1.sch/.brd` | Current V11 schematic and layout |
+| `Eagle/SBC_65C02_IRQ_BigBoard_v11-2-1.sch` | Current 11.2.1 schematic |
+| `Eagle/SBC_65C02_IRQ_BigBoard_v11-2-2.brd` | Current 11.2.2 PCB layout |
+| `archive/11_1_1/Eagle/SBC_65C02_IRQ_BigBoard_v11-1-1.sch/.brd` | Legacy 11.1.1 Eagle sources |
 | `GAL/gal.pld` | V11 GAL decoder |
 | `archive/Firmware_v10_2_1/` | Archived V10 firmware and tools |
 | `Eagle/EXP_TMS9918A_V1.sch/.brd` | Legacy TMS9918A ISA video card |

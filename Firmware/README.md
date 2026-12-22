@@ -1,6 +1,7 @@
 # Project65 V11 firmware
 
-The active firmware targets BigBoard 11-1-1 only. The previous firmware tree,
+The active firmware targets BigBoard 11-2-1/11-2-2 (with the V11 hardware map
+shared with 11-1-1). The previous firmware tree,
 including V10-specific tests, builds and release artifacts, is preserved in
 [`../archive/Firmware_v10_2_1/`](../archive/Firmware_v10_2_1/).
 
@@ -45,6 +46,19 @@ read-enable and data bus in the schematic; do not populate both devices together
 | `$C020-$C02F` | IRQ status latch |
 | `$C030-$C0FF` | ISA CS3-CS15 expansion windows |
 | `$C100-$FFFF` | Selected 39SF010 ROM bank |
+
+## 11.2 hardware revision
+
+The 11.2.1 schematic and 11.2.2 layout add board-level resources that are not
+part of the firmware's current address map: joystick selection, DMA bus
+signals, a 7-segment display and an IRQ/status LED. The firmware therefore uses
+the same ACIA, VIA, IRQ-latch and expansion addresses shown above.
+
+Compared with 11.1.1, 11.2.1/11.2.2 uses a fixed 4 MHz system clock instead of
+the 32 MHz source and 16/8/4/2 MHz jumper selection. Firmware builds must
+continue to use the matching `P65_CPU_MHZ` setting. Studio retains the
+`V11_1_1`/`11-1-1` compatibility profile name for the unchanged V11 bus model;
+it does not emulate the 11.2 display, joystick or DMA additions.
 
 PicoVGA is assigned to CS15, with its registers at `$C0F0-$C0F7`. Both builds
 initialize it during startup, and EWOZ mirrors output to the display. AppartusOS

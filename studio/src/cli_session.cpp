@@ -115,10 +115,13 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
     if (name == "status") {
         endArguments(in);
         out << ",\"board\":"
-            << jsonString(machine.boardRevision() == p65::BoardRevision::V10_2_1 ? "10-2-1" : "11-1-1")
+            << jsonString(machine.boardRevision() == p65::BoardRevision::V10_2_1
+                ? "10-2-1"
+                : machine.boardRevision() == p65::BoardRevision::V11_2_1
+                    ? "11-2-1" : "11-1-1")
             << ",\"ram_bytes\":" << machine.ramSize()
             << ",\"gal_config\":"
-            << jsonString(machine.boardRevision() == p65::BoardRevision::V11_1_1
+            << jsonString(p65::isV11Revision(machine.boardRevision())
                 ? machine.galConfigName() : std::string_view{})
             << ",\"registers\":";
         registers(out, machine.registers());

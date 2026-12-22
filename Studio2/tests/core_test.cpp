@@ -172,6 +172,10 @@ int main() {
         "boards/BigBoard-V11/machine.json");
     if (!v11.valid || v11.profileId != "project65.bigboard.v11")
         return 7;
+    const auto v11_2 = studio2::loadProfile(
+        "boards/BigBoard-V11-2-1/machine.json");
+    if (!v11_2.valid || v11_2.profileId != "project65.bigboard.v11-2-1")
+        return 8;
 
     studio2::AddressDecoder decoder;
     decoder.addRange({0xc800, 0xc81f, "acia", "CS_ACIA", 4});

@@ -16,7 +16,10 @@
 
 namespace p65 {
 
-enum class BoardRevision { V10_2_1, V11_1_1 };
+enum class BoardRevision { V10_2_1, V11_1_1, V11_2_1 };
+constexpr bool isV11Revision(BoardRevision revision) noexcept {
+    return revision == BoardRevision::V11_1_1 || revision == BoardRevision::V11_2_1;
+}
 enum class ViaId { Via1, Via2 };
 enum class BoardPort { A, B };
 enum class BoardControlLine { CA1, CA2, CB1, CB2 };

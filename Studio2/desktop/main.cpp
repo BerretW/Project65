@@ -8,6 +8,8 @@
 #include <QApplication>
 #include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QComboBox>
 #include <QDockWidget>
@@ -20,6 +22,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QKeyEvent>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -147,8 +150,8 @@ class Studio2Window final : public QMainWindow {
 
 public:
     Studio2Window()
-        : machine_(std::make_unique<p65::Machine>(p65::BoardRevision::V11_1_1)) {
-        machine_->configureBoard(p65::BoardRevision::V11_1_1, 15);
+        : machine_(std::make_unique<p65::Machine>(p65::BoardRevision::V11_2_1)) {
+        machine_->configureBoard(p65::BoardRevision::V11_2_1, 15);
         setWindowTitle("Project65 Studio2");
         resize(1440, 900);
         setStyleSheet(QStringLiteral(
@@ -170,16 +173,18 @@ public:
         refreshLuaAddresses();
         refreshTopology();
 
-        refreshTimer_.setInterval(100);
+        refreshTimer_.setInterval(250);
         connect(&refreshTimer_, &QTimer::timeout, this, [this] {
-            if (running_)
+            if (running_) {
                 executeBatch(1200);
-            refreshViews();
+                refreshViews();
+            }
         });
         refreshTimer_.start();
         machine_->enableTrace(true);
         statusBar()->showMessage("No ROM loaded. Open a board profile and ROM to begin.");
         refreshViews();
+        loadStartupRom();
     }
 
 private:
@@ -264,16 +269,19 @@ private:
 
         auto* toolbar = addToolBar("Machine");
         toolbar->setMovable(false);
+        toolbar->setVisible(true);
         boardChoice_ = new QComboBox(toolbar);
+        boardChoice_->addItem("BigBoard 11-2-1", "v11-2-1");
         boardChoice_->addItem("BigBoard 11-1-1", "v11");
         boardChoice_->addItem("BigBoard 10-2-1", "v10");
         toolbar->addWidget(boardChoice_);
         connect(boardChoice_, qOverload<int>(&QComboBox::currentIndexChanged),
                 this, [this](int index) {
-            const auto board = index == 0 ? p65::BoardRevision::V11_1_1
-                                          : p65::BoardRevision::V10_2_1;
+            const auto board = index == 0 ? p65::BoardRevision::V11_2_1
+                                          : index == 1 ? p65::BoardRevision::V11_1_1
+                                                       : p65::BoardRevision::V10_2_1;
             try {
-                if (board == p65::BoardRevision::V11_1_1)
+                if (p65::isV11Revision(board))
                     machine_->configureBoard(board, 15);
                 else
                     machine_->configureBoard(board);
@@ -283,7 +291,8 @@ private:
             } catch (const std::exception& error) {
                 const QSignalBlocker blocker(boardChoice_);
                 boardChoice_->setCurrentIndex(
-                    machine_->boardRevision() == p65::BoardRevision::V11_1_1 ? 0 : 1);
+                    machine_->boardRevision() == p65::BoardRevision::V11_2_1 ? 0
+                    : machine_->boardRevision() == p65::BoardRevision::V11_1_1 ? 1 : 2);
                 reportError(QString::fromUtf8(error.what()));
             }
         });
@@ -466,10 +475,13 @@ private:
         terminalOutput_ = new QPlainTextEdit(panel);
         terminalOutput_->setReadOnly(true);
         terminalOutput_->setStyleSheet("font:10pt 'Cascadia Mono','Consolas';");
+        terminalOutput_->setPlaceholderText("Click here and type to send serial input");
+        terminalOutput_->setFocusPolicy(Qt::StrongFocus);
+        terminalOutput_->installEventFilter(this);
         terminalInput_ = new QLineEdit(panel);
         terminalInput_->setPlaceholderText("Type a line and press Enter");
         layout->addWidget(terminalOutput_);
-        layout->addWidget(terminalInput_);
+        terminalInput_->hide();
         connect(terminalInput_, &QLineEdit::returnPressed, this, [this] {
             const auto bytes = terminalInput_->text().toUtf8();
             std::vector<std::uint8_t> data;
@@ -507,7 +519,10 @@ private:
             std::ifstream file(path.toStdString(), std::ios::binary);
             const auto json = nlohmann::json::parse(file);
             const auto isV11 = result.profileId.find(".v11") != std::string::npos;
-            const auto revision = isV11 ? p65::BoardRevision::V11_1_1
+            const auto isV11_2 = result.profileId.find(".v11-2-1") != std::string::npos ||
+                                 result.profileId.find(".v11_2_1") != std::string::npos;
+            const auto revision = isV11_2 ? p65::BoardRevision::V11_2_1
+                                : isV11 ? p65::BoardRevision::V11_1_1
                                         : p65::BoardRevision::V10_2_1;
             studio2::DesignerProfile loadedProfile;
             loadedProfile.id = json.at("id").get<std::string>();
@@ -623,6 +638,33 @@ private:
         refreshViews();
     }
 
+    void loadStartupRom() {
+        const std::array<std::filesystem::path, 3> candidates{{
+            std::filesystem::path(STUDIO2_SOURCE_DIR) / ".." / "Firmware" / "output" / "APPARTUS_OS.bin",
+            std::filesystem::path(QCoreApplication::applicationDirPath().toStdString()) /
+                "Firmware" / "output" / "APPARTUS_OS.bin",
+            resourceRoot() / ".." / "Firmware" / "output" / "APPARTUS_OS.bin"
+        }};
+        for (const auto& romPath : candidates) {
+            std::ifstream file(romPath, std::ios::binary);
+            if (!file)
+                continue;
+            std::vector<std::uint8_t> bytes(
+                (std::istreambuf_iterator<char>(file)),
+                std::istreambuf_iterator<char>());
+            try {
+                machine_->loadRom(bytes);
+                machine_->reset();
+                statusBar()->showMessage(
+                    QString("Loaded startup ROM: %1")
+                        .arg(QString::fromStdString(romPath.filename().string())));
+                refreshViews();
+                return;
+            } catch (const std::exception&) {
+            }
+        }
+    }
+
     void openRom() {
         const auto path = QFileDialog::getOpenFileName(
             this, "Open ROM image", QString::fromStdString(resourceRoot().string()),
@@ -646,7 +688,6 @@ private:
             bytes.push_back(static_cast<std::uint8_t>(value));
         try {
             machine_->loadRom(bytes);
-            machine_->reset();
             statusBar()->showMessage(QString("Loaded ROM: %1").arg(QFileInfo(path).fileName()));
         } catch (const std::exception& error) {
             reportError(QString::fromUtf8(error.what()));
@@ -746,7 +787,7 @@ private:
         auto* cpu = new QTreeWidgetItem(topology_, {"W65C02", "16-bit address / 8-bit data"});
         new QTreeWidgetItem(cpu, {"System bus", "Instruction-timed"});
         new QTreeWidgetItem(cpu, {"Internal RAM", "$0000–$7FFF"});
-        if (machine_->boardRevision() == p65::BoardRevision::V11_1_1) {
+        if (p65::isV11Revision(machine_->boardRevision())) {
             new QTreeWidgetItem(cpu, {"MMU windows", "$8000–$BFFF (unmodeled)"});
             new QTreeWidgetItem(cpu, {"ACIA", "$C000"});
             new QTreeWidgetItem(cpu, {"VIA", "$C010"});
@@ -854,7 +895,7 @@ private:
         const QSignalBlocker blocker(deviceAddress_);
         deviceAddress_->clear();
         deviceAddress_->setEnabled(false);
-        if (machine_->boardRevision() == p65::BoardRevision::V11_1_1) {
+        if (p65::isV11Revision(machine_->boardRevision())) {
             const auto ioBase = machine_->ioBase();
             if (!ioBase)
                 return;
@@ -986,7 +1027,7 @@ private:
         if (!loadPackageScript(packageId, package, script, error))
             return false;
         const auto maximumSize =
-            revision == p65::BoardRevision::V11_1_1 ? 16u : 256u;
+            p65::isV11Revision(revision) ? 16u : 256u;
         if (package.registerCount == 0 || size > package.registerCount ||
             size > maximumSize) {
             error = "Lua device register count must fit its mapped I/O region.";
@@ -1200,7 +1241,7 @@ private:
         bool addressOk = false;
         const auto addressValue = deviceAddress_->currentData().toUInt(&addressOk);
         const auto maximumSize =
-            machine_->boardRevision() == p65::BoardRevision::V11_1_1 ? 16u : 256u;
+            p65::isV11Revision(machine_->boardRevision()) ? 16u : 256u;
         if (!addressOk || selectedPackage_.registerCount == 0 ||
             selectedPackage_.registerCount > maximumSize) {
             reportError("Select an available I/O address and a package with valid registers.");
@@ -1326,6 +1367,76 @@ private:
         refreshViews();
     }
 
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched != terminalOutput_ || event->type() != QEvent::KeyPress)
+            return QObject::eventFilter(watched, event);
+
+        const auto* keyEvent = static_cast<const QKeyEvent*>(event);
+        const auto modifiers = keyEvent->modifiers();
+        std::vector<std::uint8_t> data;
+
+        if (modifiers & Qt::ControlModifier) {
+            if (keyEvent->key() == Qt::Key_V) {
+                const auto bytes = QApplication::clipboard()->text().toUtf8();
+                data.reserve(static_cast<std::size_t>(bytes.size()));
+                for (const auto value : bytes)
+                    data.push_back(static_cast<std::uint8_t>(value));
+            } else if (keyEvent->key() >= Qt::Key_A && keyEvent->key() <= Qt::Key_Z) {
+                data.push_back(static_cast<std::uint8_t>(
+                    keyEvent->key() - Qt::Key_A + 1));
+            }
+        } else {
+            switch (keyEvent->key()) {
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+                data.push_back('\r');
+                break;
+            case Qt::Key_Backspace:
+                data.push_back('\b');
+                break;
+            case Qt::Key_Tab:
+            case Qt::Key_Backtab:
+                data.push_back('\t');
+                break;
+            case Qt::Key_Escape:
+                data.push_back('\x1b');
+                break;
+            case Qt::Key_Delete:
+                data.push_back(0x7f);
+                break;
+            case Qt::Key_Left:
+                data = {'\x1b', '[', 'D'};
+                break;
+            case Qt::Key_Right:
+                data = {'\x1b', '[', 'C'};
+                break;
+            case Qt::Key_Up:
+                data = {'\x1b', '[', 'A'};
+                break;
+            case Qt::Key_Down:
+                data = {'\x1b', '[', 'B'};
+                break;
+            case Qt::Key_Home:
+                data = {'\x1b', '[', 'H'};
+                break;
+            case Qt::Key_End:
+                data = {'\x1b', '[', 'F'};
+                break;
+            default: {
+                const auto bytes = keyEvent->text().toUtf8();
+                data.reserve(static_cast<std::size_t>(bytes.size()));
+                for (const auto value : bytes)
+                    data.push_back(static_cast<std::uint8_t>(value));
+                break;
+            }
+            }
+        }
+
+        if (!data.empty())
+            machine_->sendSerial(data);
+        return true;
+    }
+
     void resetMachine() {
         running_ = false;
         runButton_->setText("Run");
@@ -1375,6 +1486,15 @@ private:
         checkIoDeviceError();
     }
 
+    void setTableText(QTableWidget* table, int row, int column, const QString& text) {
+        auto* item = table->item(row, column);
+        if (!item) {
+            table->setItem(row, column, new QTableWidgetItem(text));
+        } else if (item->text() != text) {
+            item->setText(text);
+        }
+    }
+
     void refreshRegisters() {
         const auto r = machine_->registers();
         const std::array<std::pair<QString, QString>, 10> values{{
@@ -1392,10 +1512,8 @@ private:
         const QSignalBlocker blocker(registers_);
         registers_->setRowCount(static_cast<int>(values.size()));
         for (std::size_t row = 0; row < values.size(); ++row) {
-            registers_->setItem(static_cast<int>(row), 0,
-                                new QTableWidgetItem(values[row].first));
-            registers_->setItem(static_cast<int>(row), 1,
-                                new QTableWidgetItem(values[row].second));
+            setTableText(registers_, static_cast<int>(row), 0, values[row].first);
+            setTableText(registers_, static_cast<int>(row), 1, values[row].second);
         }
         const auto machineState = machine_->romImage().empty()
             ? QString("No ROM loaded")
@@ -1416,13 +1534,12 @@ private:
         const QSignalBlocker blocker(memory_);
         for (int row = 0; row < memory_->rowCount(); ++row) {
             const auto address = static_cast<std::uint16_t>(base + row * 16);
-            memory_->setItem(row, 0,
-                new QTableWidgetItem("$" + hexValue(address, 4)));
+            setTableText(memory_, row, 0, "$" + hexValue(address, 4));
             for (int col = 0; col < 16; ++col) {
                 const auto value = machine_->peek(
                     static_cast<std::uint16_t>(address + col));
-                memory_->setItem(row, col + 1,
-                    new QTableWidgetItem(value ? hexValue(*value) : "--"));
+                setTableText(memory_, row, col + 1,
+                    value ? hexValue(*value) : "--");
             }
         }
     }
@@ -1467,7 +1584,8 @@ private:
                 .arg(QString::fromStdString(instruction.operand));
             address = static_cast<std::uint16_t>(address + instruction.length);
         }
-        disassembly_->setPlainText(text);
+        if (disassembly_->toPlainText() != text)
+            disassembly_->setPlainText(text);
     }
 
     void refreshTrace() {
@@ -1484,18 +1602,19 @@ private:
                 .arg(hexValue(entry.p))
                 .arg(entry.cycles);
         }
-        trace_->setPlainText(text);
+        if (trace_->toPlainText() != text)
+            trace_->setPlainText(text);
     }
 
     void refreshVia() {
         const QSignalBlocker blocker(viaRegisters_);
         for (int row = 0; row < 16; ++row) {
-            viaRegisters_->setItem(row, 0,
-                new QTableWidgetItem("$" + hexValue(static_cast<unsigned>(row))));
-            viaRegisters_->setItem(row, 1,
-                new QTableWidgetItem("$" + hexValue(machine_->via(p65::ViaId::Via1).peek(row))));
-            viaRegisters_->setItem(row, 2,
-                new QTableWidgetItem("$" + hexValue(machine_->via(p65::ViaId::Via2).peek(row))));
+            setTableText(viaRegisters_, row, 0,
+                "$" + hexValue(static_cast<unsigned>(row)));
+            setTableText(viaRegisters_, row, 1,
+                "$" + hexValue(machine_->via(p65::ViaId::Via1).peek(row)));
+            setTableText(viaRegisters_, row, 2,
+                "$" + hexValue(machine_->via(p65::ViaId::Via2).peek(row)));
         }
     }
 
@@ -1544,6 +1663,7 @@ private:
 }
 
 int main(int argc, char** argv) {
+    QGuiApplication::setAttribute(Qt::AA_UseSoftwareOpenGL);
     QApplication app(argc, argv);
     QApplication::setApplicationName("Project65 Studio2");
     Studio2Window window;

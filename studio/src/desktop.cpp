@@ -461,10 +461,14 @@ public:
     explicit EmulatorWorker(std::shared_ptr<std::atomic_bool> pending, int revision = 0,
                             int aciaSlot = 0, int viaSlot = 1, int irqLatchSlot = 2,
                             int picoSlot = 3)
-        : machine_(revision == 1 ? p65::BoardRevision::V11_1_1 : p65::BoardRevision::V10_2_1),
+        : machine_(revision == 1 ? p65::BoardRevision::V11_1_1
+                                 : revision == 2 ? p65::BoardRevision::V11_2_1
+                                                 : p65::BoardRevision::V10_2_1),
           pending_(std::move(pending)) {
-        if (revision == 1) {
-            machine_.configureBoard(p65::BoardRevision::V11_1_1);
+        if (revision == 1 || revision == 2) {
+            machine_.configureBoard(revision == 1
+                ? p65::BoardRevision::V11_1_1
+                : p65::BoardRevision::V11_2_1);
             if (!machine_.configureIoDeviceMap(
                     ioDeviceMapFromSlots(aciaSlot, viaSlot, irqLatchSlot, picoSlot)))
                 throw std::invalid_argument("Invalid initial I/O device map.");
@@ -498,14 +502,14 @@ public slots:
         running_ = false;
         runUntil_.reset();
         timer_->setInterval(4);
-        if (revision < 0 || revision > 1) {
+        if (revision < 0 || revision > 2) {
             emit error("Unknown board revision.");
             return;
         }
         try {
             const auto selected = static_cast<p65::BoardRevision>(revision);
             machine_.configureBoard(selected);
-            if (selected == p65::BoardRevision::V11_1_1
+            if (p65::isV11Revision(selected)
                 && !machine_.configureIoDeviceMap(
                     ioDeviceMapFromSlots(aciaSlot, viaSlot, irqLatchSlot, picoSlot)))
                 throw std::invalid_argument("I/O device chip selects must be unique.");
@@ -523,8 +527,8 @@ public slots:
         runUntil_.reset();
         timer_->setInterval(4);
         try {
-            if (machine_.boardRevision() != p65::BoardRevision::V11_1_1) {
-                emit error("I/O device mapping is only configurable on board 11-1-1.");
+            if (!p65::isV11Revision(machine_.boardRevision())) {
+                emit error("I/O device mapping is only configurable on board V11.");
                 return;
             }
             if (!machine_.configureIoDeviceMap(
@@ -1263,7 +1267,7 @@ private:
         machine_.renderVideo(std::span(pixels, 320 * 240));
         for (int i = 0; i < 320 * 240; ++i) pixels[i] |= 0xff000000;
         QVariantList vias;
-        const bool v11 = machine_.boardRevision() == p65::BoardRevision::V11_1_1;
+        const bool v11 = p65::isV11Revision(machine_.boardRevision());
         std::optional<std::uint16_t> viaBase;
         if (v11 && machine_.ioDeviceMap().viaSlot) {
             if (const auto base = machine_.ioBase())
@@ -1722,7 +1726,9 @@ public:
         auto* boardProfile = new QComboBox;
         boardProfile->setObjectName("boardProfile");
         boardProfile->addItem("BigBoard 10-2-1", 0);
+        boardProfile->addItem("BigBoard 11-2-1", 2);
         boardProfile->addItem("BigBoard 11-1-1", 1);
+        boardProfile->addItem("BigBoard 10-2-1", 0);
         boardToolbar->addWidget(boardProfile);
         const auto boardRamSize = [boardProfile] {
             return boardProfile->currentData().toInt() == 1 ? 0x8000u : 0xc000u;
@@ -2027,7 +2033,7 @@ public:
                 return;
             }
             const auto revision = static_cast<p65::BoardRevision>(boardProfile->currentData().toInt());
-            if (bytes.size() != 8192 && !(revision == p65::BoardRevision::V11_1_1 && bytes.size() == 0x4000)) {
+            if (bytes.size() != 8192 && !(p65::isV11Revision(revision) && bytes.size() == 0x4000)) {
                 QMessageBox::warning(this, "ROM", revision == p65::BoardRevision::V10_2_1
                     ? "Board 10-2-1 requires an 8192-byte ROM."
                     : "Board 11-1-1 accepts an 8192-byte legacy ROM or a 16384-byte bank.");

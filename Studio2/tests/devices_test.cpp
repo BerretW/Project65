@@ -21,7 +21,7 @@ int main() {
             (std::istreambuf_iterator<char>(firmware)),
             std::istreambuf_iterator<char>());
         try {
-            p65::Machine machine(p65::BoardRevision::V11_1_1);
+            p65::Machine machine(p65::BoardRevision::V11_2_1);
             machine.loadRom(rom);
             machine.reset();
             for (std::uint32_t i = 0; i < 100000 && !machine.registers().halted; ++i)

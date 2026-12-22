@@ -29,6 +29,11 @@ void mapsAndRom() {
     require(!v11.loadRam(0x7fff, bytes) && v11.read(0x7fff) == 8, "RAM load atomic");
     v11.write(0x8000, 5);
     require(!v11.peek(0x8000) && v11.read(0xbfff) == 0xff && !v11.peek(0xc030), "MMU and empty CS");
+
+    p65::Board v11_2(p65::BoardRevision::V11_2_1);
+    require(v11_2.loadRom(bank) && v11_2.read(0xc100) == 1, "v11-2-1 ROM bank");
+    require(p65::isV11Revision(v11_2.revision()) && v11_2.loadRam(0x7ffe, std::span{bytes}),
+        "v11-2-1 RAM and profile");
 }
 void programmableGalMap() {
     p65::Board board(p65::BoardRevision::V11_1_1);

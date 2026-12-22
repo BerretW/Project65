@@ -442,13 +442,13 @@ Board::Board(BoardRevision revision)
     updateIoBase();
 }
 bool Board::loadRom(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() != 0x2000 && !(revision_ == BoardRevision::V11_1_1 && bytes.size() == 0x4000)) return false;
+    if (bytes.size() != 0x2000 && !(isV11Revision(revision_) && bytes.size() == 0x4000)) return false;
     rom_.fill(0xff);
-    auto offset = revision_ == BoardRevision::V11_1_1 && bytes.size() == 0x2000 ? 0x2000 : 0;
+    auto offset = isV11Revision(revision_) && bytes.size() == 0x2000 ? 0x2000 : 0;
     std::copy(bytes.begin(), bytes.end(), rom_.begin() + offset); romLength_ = bytes.size(); return true;
 }
 std::span<const std::uint8_t> Board::romImage() const {
-    const auto offset = revision_ == BoardRevision::V11_1_1 && romLength_ == 0x2000 ? 0x2000 : 0;
+    const auto offset = isV11Revision(revision_) && romLength_ == 0x2000 ? 0x2000 : 0;
     return {rom_.data() + offset, romLength_};
 }
 bool Board::loadRam(std::uint16_t address, std::span<const std::uint8_t> bytes) {
@@ -461,13 +461,13 @@ bool Board::writeRam(std::uint16_t address, std::uint8_t value) {
     ram_[address] = value; return true;
 }
 bool Board::assignPicoVgaSlot(std::uint8_t slot) {
-    if (revision_ != BoardRevision::V11_1_1 || slot < 3 || slot > 15) return false;
+    if (!isV11Revision(revision_) || slot < 3 || slot > 15) return false;
     auto map = ioDeviceMap_;
     map.picoVgaSlot = slot;
     return assignIoDeviceMap(map);
 }
 bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
-    if (revision_ != BoardRevision::V11_1_1) return false;
+    if (!isV11Revision(revision_)) return false;
     std::array<bool, 16> assigned{};
     const std::array slots{map.aciaSlot, map.viaSlot, map.irqLatchSlot, map.picoVgaSlot};
     for (const auto slot : slots) {
@@ -479,8 +479,8 @@ bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
     return true;
 }
 void Board::loadGalConfig(std::string_view source) {
-    if (revision_ != BoardRevision::V11_1_1)
-        throw std::invalid_argument("GAL configuration is only available on board 11-1-1.");
+    if (!isV11Revision(revision_))
+        throw std::invalid_argument("GAL configuration is only available on board V11.");
     auto replacement = GalConfiguration::parse(source);
     replacement.validateV11();
     gal_ = std::move(replacement);
@@ -492,7 +492,7 @@ std::optional<std::uint16_t> Board::ioBase() const {
 }
 void Board::updateIoBase() {
     ioBase_.reset();
-    if (revision_ != BoardRevision::V11_1_1) return;
+    if (!isV11Revision(revision_)) return;
     for (std::uint32_t page = 0; page <= 0xff00; page += 0x100) {
         const auto address = static_cast<std::uint16_t>(page);
         const auto selects = decodeGal(address, false);
@@ -547,7 +547,7 @@ std::uint8_t Board::irqEncoded() const {
     return 0x80 | line;
 }
 std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
-    if (revision_ == BoardRevision::V11_1_1) {
+    if (isV11Revision(revision_)) {
         const auto selects = decodeGal(a, false);
         const unsigned selectedCount = static_cast<unsigned>(selects.ram)
             + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
@@ -575,7 +575,7 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
     return std::nullopt;
 }
 std::uint8_t Board::read(std::uint16_t a) {
-    if (revision_ == BoardRevision::V11_1_1) {
+    if (isV11Revision(revision_)) {
         const auto selects = decodeGal(a, false);
         const unsigned selectedCount = static_cast<unsigned>(selects.ram)
             + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
@@ -599,7 +599,7 @@ std::uint8_t Board::read(std::uint16_t a) {
     return peek(a).value_or(0xff);
 }
 void Board::write(std::uint16_t a, std::uint8_t v) {
-    if (revision_ == BoardRevision::V11_1_1) {
+    if (isV11Revision(revision_)) {
         const auto selects = decodeGal(a, true);
         const unsigned selectedCount = static_cast<unsigned>(selects.ram)
             + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)

@@ -8,10 +8,11 @@ process owns the machine until `quit` or stdin EOF. Select hardware profiles
 and expansion slots before the ROM path, for example:
 
 ```powershell
-.\p65studio-cli.exe --board v11 --pico-slot 15 --interactive ROM.bin
+.\p65studio-cli.exe --board v11-2-1 --pico-slot 15 --interactive ROM.bin
 ```
 
-`--board` accepts `v10` (default) or `v11`; the v11 option `--pico-slot`
+`--board` accepts `v10` (default), `v11` (11-1-1 compatibility), or
+`v11-2-1` (BigBoard 11-2-1); the v11 options `--pico-slot`
 assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
 For V11, `--gal-config PATH` loads a CUPL `.pld` source before emulation;
 without it, the current `GAL/gal.pld` is embedded as the default. The `status`
@@ -71,7 +72,9 @@ and use the returned data to decide what to do next. The existing
 `p65studio-cli ROM.bin INSTRUCTIONS` one-shot interface is unchanged.
 
 The Qt desktop is the sole emulator and Debug Studio. Its board toolbar selects
-BigBoard 10-2-1 or 11-1-1. For V11, **Board → Edit I/O device map...** assigns
+BigBoard 10-2-1 or 11-1-1. The 11-1-1 item is the compatibility label for the
+shared V11 bus used by active 11-2-1/11-2-2 hardware. For V11,
+**Board → Edit I/O device map...** assigns
 the ACIA, onboard VIA, IRQ latch, and PicoVGA to CS0–CS15 within the active I/O
 page; each slot is a 16-byte register window. Duplicate assignments are rejected.
 V10 keeps its fixed hardware map. Use **Board → Load GAL PLD source...** to load

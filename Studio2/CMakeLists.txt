@@ -21,6 +21,18 @@ endif()
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Lua 5.4 REQUIRED)
 
+if(WIN32)
+    find_file(STUDIO2_LUA_DLL
+        NAMES lua.dll
+        HINTS
+            "$ENV{VCPKG_ROOT}/installed/x64-windows/bin"
+            "C:/vcpkg/installed/x64-windows/bin"
+    )
+    if(STUDIO2_LUA_DLL)
+        configure_file("${STUDIO2_LUA_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/lua.dll" COPYONLY)
+    endif()
+endif()
+
 add_library(studio2_core STATIC
     core/src/system_bus.cpp
     core/src/profile_loader.cpp
@@ -102,6 +114,10 @@ if(BUILD_TESTING)
     add_executable(studio2_lua_tests tests/lua_test.cpp)
     target_link_libraries(studio2_lua_tests PRIVATE studio2_core)
     add_test(NAME studio2-lua COMMAND studio2_lua_tests)
+    if(WIN32 AND DEFINED VCPKG_INSTALLED_DIR)
+        set_tests_properties(studio2-lua PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${VCPKG_INSTALLED_DIR}/bin")
+    endif()
     add_executable(studio2_devices_tests tests/devices_test.cpp)
     target_link_libraries(studio2_devices_tests PRIVATE
         studio2_core
@@ -110,6 +126,10 @@ if(BUILD_TESTING)
     add_test(NAME studio2-devices COMMAND studio2_devices_tests)
     set_tests_properties(studio2-devices PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(WIN32 AND DEFINED VCPKG_INSTALLED_DIR)
+        set_tests_properties(studio2-devices PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${VCPKG_INSTALLED_DIR}/bin")
+    endif()
     if(TARGET studio2_native_led_example)
         add_executable(studio2_plugin_tests tests/native_plugin_test.cpp)
         target_link_libraries(studio2_plugin_tests PRIVATE studio2_core)

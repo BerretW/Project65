@@ -1,7 +1,8 @@
 # Project65 — Historical V10.2.1 Reference
 
-> This file preserves V10.2.1 hardware and firmware notes. The active firmware
-> targets BigBoard 11-1-1; use [Firmware/README.md](Firmware/README.md) and the
+> This file preserves V10.2.1 hardware and firmware notes. The active hardware
+> is BigBoard 11-2-1/11-2-2 and the active firmware targets the shared V11
+> address map; use [Firmware/README.md](Firmware/README.md) and the
 > root [README.md](README.md) for its current address map, builds and limits.
 
 Tento soubor obsahuje kompletní přehled hardwaru desky, adresní mapu a seznam bugů.
@@ -287,7 +288,10 @@ PicoVGA okno, nahrávání programů a samostatný sériový terminál. Automati
 zajišťuje `p65studio-cli --interactive ROM.bin`, který přijímá příkazy a vrací
 JSON řádky na stdin/stdout.
 
-V10.2.1 je výchozí profil. V11.1.1 odpovídá `GAL/gal.pld`: interní RAM
+Aktivní hardware je 11-2-1/11-2-2; Eagle soubory jsou v `Eagle/`.
+V11.1.1 je archivovaný Eagle návrh a stejně pojmenovaný emulátorový profil
+(`V11_1_1`) reprezentuje sdílenou adresní mapu 11.x. Profil odpovídá
+`GAL/gal.pld`: interní RAM
 `$0000–$7FFF`, otevřená MMU okna `$8000–$BFFF`, ACIA `$C000`, jediná VIA
 `$C010`, IRQ latch `$C020`, výběry expanzních karet CS3–CS15 od `$C030` a ROM
 od `$C100`. Slot PicoVGA se musí nastavit výslovně; Studio jej neodhaduje.

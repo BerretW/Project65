@@ -19,7 +19,7 @@ void printUsage(std::ostream& out) {
     out << "Usage: p65studio-cli [BOARD OPTIONS] ROM.bin INSTRUCTIONS\n"
            "       p65studio-cli [BOARD OPTIONS] --interactive ROM.bin\n"
            "Options:\n"
-           "  --board v10|v11       Select BigBoard 10-2-1 or 11-1-1 (default: v10)\n"
+           "  --board v10|v11|v11-2-1 Select BigBoard 10-2-1, 11-1-1 or 11-2-1 (default: v10)\n"
            "  --pico-slot CS        Assign PicoVGA to CS3-CS15 (v11 only)\n"
            "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n";
 }
@@ -80,7 +80,9 @@ Arguments parseArguments(int argc, char** argv) {
                 result.revision = p65::BoardRevision::V10_2_1;
             else if (value == "v11" || value == "11-1-1")
                 result.revision = p65::BoardRevision::V11_1_1;
-            else throw std::invalid_argument("Board must be v10 or v11.");
+            else if (value == "v11-2-1" || value == "11-2-1")
+                result.revision = p65::BoardRevision::V11_2_1;
+            else throw std::invalid_argument("Board must be v10, v11, or v11-2-1.");
         } else if (arg == "--pico-slot") result.picoSlot = parseSlot(next("--pico-slot"));
         else if (arg == "--gal-config") result.galConfig = next("--gal-config");
         else if (arg == "--help" || arg == "-h") {
@@ -105,9 +107,9 @@ int main(int argc, char** argv) {
             printUsage(std::cerr);
             return 2;
         }
-        if (hasSlots && args.revision != p65::BoardRevision::V11_1_1)
+        if (hasSlots && !p65::isV11Revision(args.revision))
             throw std::invalid_argument("Expansion slot options require --board v11.");
-        if (hasGalConfig && args.revision != p65::BoardRevision::V11_1_1)
+        if (hasGalConfig && !p65::isV11Revision(args.revision))
             throw std::invalid_argument("--gal-config requires --board v11.");
 
         p65::Machine machine(args.revision);

@@ -44,8 +44,8 @@ Machine& Machine::operator=(Machine&&) noexcept = default;
 void Machine::configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot) {
     Board replacement(revision);
     if (picoSlot && !replacement.assignPicoVgaSlot(*picoSlot))
-        throw std::invalid_argument("PicoVGA slot must be CS3-CS15 on board 11-1-1.");
-    if (revision == BoardRevision::V11_1_1)
+        throw std::invalid_argument("PicoVGA slot must be CS3-CS15 on a V11 board.");
+    if (isV11Revision(revision))
         replacement.loadGalConfig(galConfigSource_);
 
     const auto image = board_.romImage();
@@ -104,7 +104,7 @@ void Machine::loadRom(std::span<const std::uint8_t> bytes) {
     if (!board_.loadRom(bytes)) {
         throw std::invalid_argument(board_.revision() == BoardRevision::V10_2_1
             ? "ROM must contain exactly 8192 bytes for board 10-2-1."
-            : "ROM must contain 8192 or 16384 bytes for board 11-1-1.");
+            : "ROM must contain 8192 or 16384 bytes for board V11.");
     }
 }
 std::span<const std::uint8_t> Machine::romImage() const { return board_.romImage(); }

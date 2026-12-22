@@ -326,7 +326,7 @@ void GalConfiguration::validateV11() const {
             return item.number == wanted.number;
         });
         if (pin == pins_.end() || pin->signal != wanted.signal || pin->inverted != wanted.inverted)
-            throw std::invalid_argument("GAL pinout does not match the BigBoard 11-1-1 wiring.");
+            throw std::invalid_argument("GAL pinout does not match the BigBoard V11 wiring.");
         if (wanted.output && !equations_.contains(wanted.signal))
             throw std::invalid_argument("GAL output equation is missing: " + std::string(wanted.signal) + ".");
         if (!wanted.output && equations_.contains(wanted.signal))
@@ -338,7 +338,7 @@ void GalConfiguration::validateV11() const {
         const bool knownInput = std::any_of(expected.begin(), expected.end(),
             [&pin](const ExpectedPin& item) { return !item.output && pin.signal == item.signal; });
         if (!knownInput)
-            throw std::invalid_argument("BigBoard 11-1-1 does not provide GAL input " + pin.signal + ".");
+            throw std::invalid_argument("BigBoard V11 does not provide GAL input " + pin.signal + ".");
     }
 
     const std::array<bool, 24> pinLevels{};
