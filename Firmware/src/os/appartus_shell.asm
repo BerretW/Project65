@@ -706,7 +706,7 @@ _strcpy_to_osname:
 RDF_RUN = $02
 
 str_banner:
-    .byte "AppartusOS v1.7 IRQ",0
+    .byte "AppartusOS v1.8 IRQ",0
 str_sub:
     .byte "HELP for help.",0
 str_prompt:

@@ -100,7 +100,7 @@ bas_vga_y:     .res 1
 bas_for_var:   .res 1    ; variable index currently being parsed by FOR
 bas_for_stk:   .res 56   ; 8 × 7: var(1)+limit(2)+step(2)+body pointer(2)
 bas_whl_stk:   .res 32   ; 8 × 4: cond_lo+hi(2)+body_lo+hi(2)
-bas_gsb_stk:   .res 16   ; 8 × 2: ret_lo+hi
+bas_gsb_stk:   .res 32   ; 8 × 4: line pointer + statement pointer
 bas_ibuf:      .res 82   ; BASIC line input buffer (80 chars + NUL + 1)
 bas_lnum:      .res 2    ; line number parsed from current input
 bas_inline_jump: .res 1
@@ -122,6 +122,7 @@ bas_auto_digits: .res 5
 bas_auto_digit_count: .res 1
 bas_auto_len:  .res 1
 bas_auto_offset: .res 1
+bas_input_neg: .res 1
 bas_filename:  .res 9
 bas_file_size: .res 2
 bas_file_entry: .res 2
@@ -2622,9 +2623,9 @@ _bas_stmt_input:
 @inp_var:
     LDA (bas_ip)
     CMP #'A'
-    BCC @inp_err
+    jcc @inp_err
     CMP #'Z'+1
-    BCS @inp_err
+    jcs @inp_err
     SEC
     SBC #'A'
     PHA   ; var_id
@@ -2632,6 +2633,11 @@ _bas_stmt_input:
     BNE @inp_rd
     INC bas_ip+1
 @inp_rd:
+    LDA bas_ip
+    PHA
+    LDA bas_ip+1
+    PHA
+@inp_retry:
     LDA #'?'
     JSR _acia_putc
     LDA #' '
@@ -2641,10 +2647,72 @@ _bas_stmt_input:
     STA bas_ip
     LDA #>bas_ibuf
     STA bas_ip+1
+    JSR _bas_skip_spaces
+    STZ bas_input_neg
+    LDA (bas_ip)
+    CMP #'-'
+    BNE @inp_first
+    INC bas_input_neg
+    JSR _bas_skip_ip
+@inp_first:
+    LDA (bas_ip)
+    CMP #'$'
+    BEQ @inp_hex
+    CMP #'0'
+    BCC @inp_invalid
+    CMP #'9'+1
+    BCS @inp_invalid
+    CMP #'0'
+    BNE @inp_parse
+    LDY #1
+    LDA (bas_ip),Y
+    CMP #'B'
+    BNE @inp_parse
+    INY
+    LDA (bas_ip),Y
+    CMP #'0'
+    BCC @inp_invalid
+    CMP #'1'+1
+    BCS @inp_invalid
+    BRA @inp_parse
+@inp_hex:
+    LDY #1
+    LDA (bas_ip),Y
+    CMP #'0'
+    BCC @inp_invalid
+    CMP #'9'+1
+    BCC @inp_parse
+    CMP #'A'
+    BCC @inp_invalid
+    CMP #'F'+1
+    BCS @inp_invalid
+@inp_parse:
     JSR _bas_parse_num      ; → bas_acc
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BNE @inp_invalid
+    LDA bas_input_neg
+    BEQ @inp_done
+    LDA #0
+    SEC
+    SBC bas_acc
+    STA bas_acc
+    LDA #0
+    SBC bas_acc+1
+    STA bas_acc+1
+@inp_done:
+    PLA
+    STA bas_ip+1
+    PLA
+    STA bas_ip
     PLA
     JSR _bas_set_var
     RTS
+@inp_invalid:
+    LDA #<str_syntax
+    LDX #>str_syntax
+    JSR _acia_print_nl
+    JMP @inp_retry
 @inp_err:
     LDA #<str_syntax
     LDX #>str_syntax
@@ -2829,23 +2897,7 @@ _bas_stmt_if:
     LDA bas_gsp
     CMP #BAS_MAX_GSB
     BCS @if_gosub_overflow
-    LDA bas_lp
-    PHA
-    LDA bas_lp+1
-    PHA
-    JSR _bas_next_line
-    LDA bas_gsp
-    ASL
-    TAX
-    LDA bas_lp
-    STA bas_gsb_stk,X
-    LDA bas_lp+1
-    STA bas_gsb_stk+1,X
-    PLA
-    STA bas_lp+1
-    PLA
-    STA bas_lp
-    INC bas_gsp
+    JSR _bas_push_gosub
     JSR _bas_find_line
     BCC @if_jmp
     LDA #<str_undef
@@ -3282,25 +3334,7 @@ _bas_stmt_gosub:
     STA bas_tmp
     LDA bas_acc+1
     STA bas_tmp+1
-    ; Compute and save return address
-    LDA bas_lp
-    PHA
-    LDA bas_lp+1
-    PHA
-    JSR _bas_next_line                  ; bas_lp → return line
-    LDA bas_gsp
-    ASL
-    TAX
-    LDA bas_lp
-    STA bas_gsb_stk,X
-    LDA bas_lp+1
-    STA bas_gsb_stk+1,X
-    PLA
-    STA bas_lp+1
-    PLA
-    STA bas_lp   ; restore for parse_num (doesn't need bas_lp)
-    INC bas_gsp
-    ; Provedeme skok
+    JSR _bas_push_gosub
     JSR _bas_find_line
     BCC @gsb_ok
     LDA #<str_undef
@@ -3317,6 +3351,22 @@ _bas_stmt_gosub:
     CLC
     RTS
 
+_bas_push_gosub:
+    LDA bas_gsp
+    ASL
+    ASL
+    TAX
+    LDA bas_lp
+    STA bas_gsb_stk,X
+    LDA bas_lp+1
+    STA bas_gsb_stk+1,X
+    LDA bas_ip
+    STA bas_gsb_stk+2,X
+    LDA bas_ip+1
+    STA bas_gsb_stk+3,X
+    INC bas_gsp
+    RTS
+
 ; --- RETURN ---
 _bas_stmt_return:
     LDA bas_gsp
@@ -3324,11 +3374,27 @@ _bas_stmt_return:
     DEC bas_gsp
     LDA bas_gsp
     ASL
+    ASL
     TAX
     LDA bas_gsb_stk,X
     STA bas_lp
     LDA bas_gsb_stk+1,X
     STA bas_lp+1
+    LDA bas_gsb_stk+2,X
+    STA bas_ip
+    LDA bas_gsb_stk+3,X
+    STA bas_ip+1
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    CMP #':'
+    BNE @ret_next_line
+    JSR _bas_skip_ip
+    LDA #1
+    STA bas_inline_jump
+    SEC
+    RTS
+@ret_next_line:
+    JSR _bas_next_line
     SEC
     RTS
 @ret_err:

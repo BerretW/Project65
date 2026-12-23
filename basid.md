@@ -237,6 +237,11 @@ Volitelně lze zadat prompt:
 10 INPUT "Zadej cislo: ", A
 ```
 
+`INPUT` přijímá celé číslo se znaménkem v desítkovém, `$` hexadecimálním
+nebo `0b` binárním zápisu. Neplatný vstup včetně desetinného zlomku vypíše
+`?SYNTAX` a požádá o nové zadání. Za `INPUT` může následovat další příkaz
+oddělený dvojtečkou.
+
 ### 4.4 Přiřazení
 
 Podporováno je `LET` i implicitní přiřazení.
@@ -314,6 +319,9 @@ Nepodmíněný skok na jiný řádek.
 
 ### 4.10 GOSUB / RETURN
 
+`RETURN` pokračuje příkazem za `GOSUB` na stejném řádku, případně na
+následujícím řádku. Stejně funguje i `IF ... THEN GOSUB`.
+
 Volání podprogramu.
 
 ```basic
@@ -377,11 +385,13 @@ program od prvního řádku a vynuluje proměnné.
 
 ### 4.15 PicoVGA textové příkazy
 
-PicoVGA na V11 má textový terminál 40×25 a čtyři programovatelné sprity 16×16.
+Standardní PicoVGA na V11 má textový terminál 40×25 a 16 programovatelných
+spritů 16×16.
 Nemá bitmapový režim obrazovky ani zvuk; registry VIC-II/SID proto nelze
 použít beze změny. Sprity se ovládají přes `POKE $C0F0` podle
-[aplikační příručky](PicoVGA-aplikacni-prirucka.pdf); její příklady používají
-základnu `$CF00`, zatímco V11 firmware používá CS15 na `$C0F0`.
+[dokumentace PicoVGA](PicoVGA-dokumentace.md). Experimentální firmware pro
+PGA2350 může podporovat 256 sprite ID; jejich skutečné vykreslení a časování
+je nutné ověřit na hardwaru.
 BASIC nabízí tyto textové příkazy:
 
 ```basic

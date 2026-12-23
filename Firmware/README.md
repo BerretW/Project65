@@ -22,7 +22,7 @@ page:
 - `output/APPARTUS_OS.bin`: shell, BASIC, file I/O and an 8 KiB RAMDisk.
 
 The build scripts clear `output` before building; save any files there that
-you want to keep. AppartusOS 1.7 IRQ defaults to a 4 MHz CPU/VIA clock. To
+you want to keep. AppartusOS 1.8 IRQ defaults to a 4 MHz CPU/VIA clock. To
 match another clock jumper, build with `set P65_CPU_MHZ=2` or
 `set P65_CPU_MHZ=8` before running `build_appartus.bat`. Supported values
 are 2, 4 and 8; an unset variable selects 4 MHz.
@@ -72,7 +72,7 @@ against internal RAM. The loader accepts only zero-based Intel HEX type 02/04
 records; non-zero extended bases are rejected. The MMU windows are deliberately
 not treated as RAM.
 
-## AppartusOS 1.7 IRQ timing
+## AppartusOS 1.8 IRQ timing
 
 AppartusOS reserves the VIA's T1 timer and uses its IRQ1 in free-running mode:
 approximately 200 interrupts per second are divided into a nominal 100 Hz
@@ -130,7 +130,7 @@ For a serial test on the board, see the
 P65 BASIC supports decimal, `$`-hex and `0b`-binary literals, one- and
 two-letter numeric variables, bitwise `AND` / `OR`, `CHR$`, `INT`, `RND`,
 non-blocking `GET A$`, and text output helpers
-`VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`. PicoVGA also supports four
+`VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`. Standard PicoVGA supports 16
 16×16 sprites via its own protocol; C64 VIC-II sprites and SID sound are not
 compatible. The game port and full language
 subset are documented in [`../basid.md`](../basid.md) and demonstrated by
@@ -144,7 +144,14 @@ checks can be run with Python and the built Studio CLI:
 
 ```powershell
 python .\tests\test_sprite_game.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
+python .\tests\test_sprites256.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
 ```
+
+The second test runs the unmodified `sprites256.bas` example and checks every
+sprite packet, including IDs 0–255. Displaying all 256 sprites requires the
+experimental PicoVGA 256-sprite firmware; the standard firmware and Studio's
+sprite model support only 16. The test verifies CPU writes, not physical
+display timing or the rendering of 256 sprites.
 
 ## Firmware contents
 
