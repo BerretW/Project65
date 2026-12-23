@@ -65,6 +65,9 @@ _JPICO_COLOR:   JMP _picovga_color   ; $FF66 A=foreground + 16*background
 _JPICO_CURSOR:  JMP _picovga_cursor  ; $FF69 X=column, Y=row
 
 _JTICK_READ:    JMP _tick_read       ; $FF6C A=low, X=high (10 ms ticks)
+_JSD_COMMAND:   JMP _sd_command      ; $FF6F A=op, X=length, os_ptr=payload
+_JSD_OPEN:      JMP _sd_open         ; $FF72 A=34/43, X=length, os_ptr=path
+_JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND
 .export _JOS_RD_SAVE, _JOS_RD_DEL, _JOS_RD_RUN, _JOS_RD_FREE

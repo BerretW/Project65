@@ -1,16 +1,185 @@
 #include "studio2/profile_loader.hpp"
 #include "studio2/snapshot.hpp"
 #include "studio2/system_bus.hpp"
+#include "p65/machine.hpp"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <charconv>
+#include <cstdint>
+#include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
+
+namespace {
+using json = nlohmann::json;
+
+std::uint64_t unsignedField(const json& request, const char* name, std::uint64_t maximum) {
+    const auto& value = request.at(name);
+    if (!value.is_number_integer() ||
+        (value.is_number_unsigned() ? value.get<std::uint64_t>() > maximum
+                                    : value.get<std::int64_t>() < 0 ||
+                                      static_cast<std::uint64_t>(value.get<std::int64_t>()) > maximum))
+        throw std::invalid_argument(std::string(name) + " is out of range");
+    return value.get<std::uint64_t>();
+}
+
+json registers(const p65::Machine& machine) {
+    const auto r = machine.registers();
+    return {{"pc", r.pc}, {"a", r.a}, {"x", r.x}, {"y", r.y}, {"sp", r.sp},
+            {"p", r.p}, {"cycles", r.cycles}, {"instructions", r.instructions},
+            {"halted", r.halted}, {"waiting", r.waiting}};
+}
+
+int machineInteractive(int argc, char** argv) {
+    if (argc < 4)
+        throw std::invalid_argument("--machine-interactive requires PROFILE.json ROM.bin [--pico-slot 3-15] [--pga-sd-volatile]");
+    const auto profile = studio2::loadProfile(argv[2]);
+    if (!profile.valid)
+        throw std::invalid_argument(profile.error);
+    p65::BoardRevision revision;
+    if (profile.profileId == "project65.bigboard.v10")
+        revision = p65::BoardRevision::V10_2_1;
+    else if (profile.profileId == "project65.bigboard.v11")
+        revision = p65::BoardRevision::V11_1_1;
+    else if (profile.profileId == "project65.bigboard.v11-2-1")
+        revision = p65::BoardRevision::V11_2_1;
+    else
+        throw std::invalid_argument("Unsupported machine profile: " + profile.profileId);
+
+    std::optional<std::uint8_t> picoSlot;
+    bool volatileSd = false;
+    for (int i = 4; i < argc; ++i) {
+        const std::string_view option(argv[i]);
+        if (option == "--pga-sd-volatile" && !volatileSd) {
+            volatileSd = true;
+        } else if (option == "--pico-slot" && !picoSlot && i + 1 < argc) {
+            const std::string_view argument(argv[++i]);
+            unsigned value = 0;
+            const auto result = std::from_chars(argument.data(), argument.data() + argument.size(), value);
+            if (result.ec != std::errc{} || result.ptr != argument.data() + argument.size() ||
+                value < 3 || value > 15 || !p65::isV11Revision(revision))
+                throw std::invalid_argument("PicoVGA slot must be CS3-CS15 on V11");
+            picoSlot = static_cast<std::uint8_t>(value);
+        } else {
+            throw std::invalid_argument("Invalid or duplicate machine option");
+        }
+    }
+    if (volatileSd && !picoSlot)
+        throw std::invalid_argument("--pga-sd-volatile requires --pico-slot");
+
+    std::ifstream rom(argv[3], std::ios::binary | std::ios::ate);
+    if (!rom)
+        throw std::invalid_argument("Cannot open ROM");
+    const auto length = rom.tellg();
+    if (length != 8192 && length != 16384)
+        throw std::invalid_argument("ROM must contain 8192 or 16384 bytes");
+    std::vector<std::uint8_t> image(static_cast<std::size_t>(length));
+    rom.seekg(0);
+    if (!rom.read(reinterpret_cast<char*>(image.data()), length))
+        throw std::runtime_error("Cannot read ROM");
+
+    p65::Machine machine(revision);
+    machine.configureBoard(revision, picoSlot);
+    if (volatileSd) machine.enableVolatilePgaSd();
+    machine.loadRom(image);
+    machine.reset();
+    std::cout << json({{"ok", true}, {"mode", "machine-interactive"},
+                       {"profile", profile.profileId}, {"registers", registers(machine)}}).dump()
+              << std::endl;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        json response;
+        bool quit = false;
+        try {
+            const auto request = json::parse(line);
+            const auto command = request.at("command").get<std::string>();
+            if (command == "machine.status") {
+                response = {{"ok", true}, {"profile", profile.profileId},
+                            {"registers", registers(machine)}};
+            } else if (command == "machine.reset") {
+                machine.reset();
+                response = {{"ok", true}, {"registers", registers(machine)}};
+            } else if (command == "cpu.run") {
+                const auto limit = unsignedField(request, "steps", 10000000);
+                std::uint64_t steps = 0;
+                while (steps < limit && !machine.registers().halted) {
+                    machine.step();
+                    ++steps;
+                }
+                response = {{"ok", true}, {"steps", steps},
+                            {"reason", machine.registers().halted ? "halted" : "limit"},
+                            {"registers", registers(machine)}};
+            } else if (command == "memory.read") {
+                const auto address = unsignedField(request, "address", 65535);
+                const auto count = unsignedField(request, "count", 4096);
+                if (count > 65536 - address)
+                    throw std::invalid_argument("memory range exceeds address space");
+                json values = json::array();
+                for (std::uint64_t i = 0; i < count; ++i) {
+                    const auto value = machine.peek(static_cast<std::uint16_t>(address + i));
+                    values.push_back(value ? json(*value) : json(nullptr));
+                }
+                response = {{"ok", true}, {"values", std::move(values)}};
+            } else if (command == "memory.write") {
+                const auto address = unsignedField(request, "address", 65535);
+                const auto value = unsignedField(request, "value", 255);
+                if (!machine.writeRam(static_cast<std::uint16_t>(address),
+                                      static_cast<std::uint8_t>(value)))
+                    throw std::invalid_argument("address is not writable internal RAM");
+                response = {{"ok", true}};
+            } else if (command == "serial.send") {
+                const auto& values = request.at("bytes");
+                if (!values.is_array() || values.size() > p65::Machine::serialInputLimit)
+                    throw std::invalid_argument("bytes must be an array of at most 65536 bytes");
+                std::vector<std::uint8_t> bytes;
+                bytes.reserve(values.size());
+                for (const auto& value : values) {
+                    if (!value.is_number_integer() ||
+                        (value.is_number_unsigned() ? value.get<std::uint64_t>() > 255
+                                                    : value.get<std::int64_t>() < 0 ||
+                                                      value.get<std::int64_t>() > 255))
+                        throw std::invalid_argument("serial byte must be 0..255");
+                    bytes.push_back(value.get<std::uint8_t>());
+                }
+                machine.sendSerial(bytes);
+                response = {{"ok", true}, {"count", bytes.size()}};
+            } else if (command == "serial.read") {
+                const auto count = unsignedField(request, "count", 65536);
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(count));
+                bytes.resize(machine.receiveSerial(bytes));
+                response = {{"ok", true}, {"bytes", std::move(bytes)}};
+            } else if (command == "quit") {
+                response = {{"ok", true}};
+                quit = true;
+            } else {
+                throw std::invalid_argument("Unknown command");
+            }
+        } catch (const std::exception& error) {
+            response = {{"ok", false}, {"error", error.what()}};
+        }
+        std::cout << response.dump() << std::endl;
+        if (quit)
+            break;
+    }
+    return 0;
+}
+}
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string_view(argv[1]) == "--machine-interactive") {
+        try {
+            return machineInteractive(argc, argv);
+        } catch (const std::exception& error) {
+            std::cerr << json({{"ok", false}, {"error", error.what()}}).dump() << '\n';
+            return 2;
+        }
+    }
     if (argc >= 2 && std::string_view(argv[1]) == "--interactive") {
         if (argc != 3) {
             std::cerr << "{\"ok\":false,\"error\":\"--interactive requires PROFILE.json\"}\n";
@@ -80,7 +249,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && (std::string_view(argv[1]) == "--help" ||
                       std::string_view(argv[1]) == "-h")) {
         std::cout << "p65studio2-cli --profile PROFILE.json\n"
-                     "p65studio2-cli --interactive PROFILE.json\n";
+                     "p65studio2-cli --interactive PROFILE.json\n"
+                     "p65studio2-cli --machine-interactive PROFILE.json ROM.bin [--pico-slot 3-15] [--pga-sd-volatile]\n";
         return 0;
     }
 

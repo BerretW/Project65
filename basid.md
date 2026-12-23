@@ -8,7 +8,7 @@ P65 BASIC je minimalistický line-oriented BASIC pro Project65 SBC.
 
 - aktuální verze interpretu je 1.3
 - pracuje s celými čísly, 16bitovými a znaménkovými
-- používá číselné proměnné A až Z a AA až ZZ a jednoznakové řetězcové proměnné A$ až Z$
+- používá číselné proměnné A až Z a AA až ZZ a řetězcové proměnné A$ až Z$
 - program je ukládán do paměti RAM jako seznam řádků
 - podporuje direktivní příkazy i programové příkazy
 
@@ -31,14 +31,29 @@ Příklady:
 ### 2.2 Proměnné
 
 Číselné proměnné mohou mít jedno nebo dvě písmena (`A` až `Z`, `AA` až `ZZ`).
-Řetězcové proměnné `A$` až `Z$` uchovávají jeden znak a používají se s `GET`,
-porovnáním řetězců a výpisem.
+Řetězcové proměnné `A$` až `Z$` uchovávají až 255 bajtů a podporují
+přiřazení, `INPUT`, `GET`, porovnání a výpis. Dostupná délka závisí na
+volném místě sdíleném s poli.
 
 Příklady:
 
 - `A = 10`
 - `B = A + 5`
 - `SC = 100`
+
+Jednorozměrná číselná pole se vytvářejí příkazem `DIM`; názvy a hodnoty
+skalárních proměnných zůstávají nezávislé:
+
+```basic
+10 DIM D(130),AA(1)
+20 D(0)=1:D(130)=2
+```
+
+Indexy jsou od nuly po uvedenou mez včetně. Pole se při vytvoření vynuluje.
+Pro všechna pole a řetězce je dohromady k dispozici 3584 bajtů v `$5000–$5DFF`;
+každé pole potřebuje dva bajty pro mez a dva bajty na každý prvek.
+Opakované `DIM` stejného pole, neplatný index nebo nedostatek místa vyvolá
+`?RANGE ERROR`. Pole ruší `NEW`, `CLEAR`, úspěšný `LOAD` a spuštění `RUN`.
 
 ### 2.3 Programové řádky
 
@@ -216,7 +231,7 @@ Více položek lze oddělit znakem `;` nebo `,`.
 - `,` vypíše mezery mezi položkami
 - ukončení `;` nebo `,` potlačí nový řádek
 
-Řetězcové proměnné a `CHR$()` lze tisknout jako jednotlivé znaky:
+Řetězcové proměnné a `CHR$()` lze tisknout:
 
 ```basic
 10 GET A$
@@ -235,12 +250,14 @@ Volitelně lze zadat prompt:
 
 ```basic
 10 INPUT "Zadej cislo: ", A
+20 INPUT "Pokracovat (Y/N)";Y$
 ```
 
 `INPUT` přijímá celé číslo se znaménkem v desítkovém, `$` hexadecimálním
 nebo `0b` binárním zápisu. Neplatný vstup včetně desetinného zlomku vypíše
 `?SYNTAX` a požádá o nové zadání. Za `INPUT` může následovat další příkaz
-oddělený dvojtečkou.
+oddělený dvojtečkou. Řetězcový vstup přijme nejvýše 255 znaků; při delším
+vstupu vypíše `?RANGE ERROR` a vyžádá nové zadání.
 
 ### 4.4 Přiřazení
 
@@ -293,6 +310,18 @@ Konec smyčky `FOR`.
 10 FOR A = 1 TO 3
 20 PRINT A
 30 NEXT
+```
+
+### WAIT
+
+`WAIT n` čeká `n` systémových tiků, každý nominálně 10 ms. Přijímá
+celočíselný výraz v rozsahu `0..32767`; `WAIT 0` pokračuje ihned.
+Časovač VIA T1 a přerušení musí zůstat zapnuté.
+
+```basic
+10 PRINT "CEKAM"
+20 WAIT 100
+30 PRINT "HOTOVO"
 ```
 
 ### 4.8 WHILE ... WEND
@@ -436,7 +465,11 @@ Podporované operátory:
 - `-` odčítání / unární negace
 - `*` násobení
 - `/` dělení
+- `^` celočíselná mocnina s nezáporným exponentem (asociativní zprava)
 - `AND` a `OR` bitové operace nad 16bitovými hodnotami
+
+Výsledek mocniny přetéká stejně jako ostatní 16bitové aritmetické operace.
+Záporný exponent vyvolá `?RANGE ERROR`.
 
 ### 5.2 Porovnání
 
@@ -467,12 +500,16 @@ Načte bajt z paměti na dané adrese.
 
 Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
 
-### 5.5 INT / RND / CHR$
+### 5.5 INT / RND / řetězcové funkce
 
 - `INT(výraz)` vrátí celočíselnou část; běžná aritmetika BASICu je celočíselná
 - `RND(1)` vytvoří zlomek pro tvar `INT(RND(1)*N)`, který vrací hodnotu `0..N-1`
 - `RND(N)` pro kladné `N>1` vrací celé číslo `0..N-1`
 - `CHR$(výraz)` vytvoří jeden znak pro `PRINT`, `VPRINT` a řetězcové porovnání
+- `LEN(řetězec)` vrátí délku v bajtech
+- `ASC(řetězec)` vrátí první bajt; prázdný řetězec vyvolá `?RANGE ERROR`
+- `MID$(řetězec,od[,počet])` vrátí část od pozice 1 až 255; vynechaný počet
+  znamená zbytek řetězce. Počet musí být 0 až 255.
 
 ```basic
 10 A=1+INT(RND(1)*38)
@@ -481,6 +518,19 @@ Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
 
 `RND` používá opakovatelný pseudonáhodný generátor se seedem při vstupu do
 BASICu. Plovoucí desetinná aritmetika obecně podporována není.
+
+### 5.6 TICKS()
+
+`TICKS()` vrací aktuální 16bitový počet systémových tiků od spuštění OS.
+Tiky mají nominálně 10 ms a čítač se přetáčí po 65536 ticích. BASIC ukládá
+hodnoty se znaménkem, takže hodnoty `$8000..$FFFF` vypisuje záporně.
+Rozdíl počítadel se počítá modulo 65536; pro kladný znaménkový výsledek měř
+interval kratší než 32768 tiků.
+
+```basic
+10 A=TICKS():WAIT 10:B=TICKS()
+20 PRINT B-A
+```
 
 ## 6. Priorita operátorů
 
@@ -491,7 +541,8 @@ Priorita je následující (od nejnižší po nejvyšší):
 3. porovnání
 4. `+` a `-`
 5. `*` a `/`
-6. unární `-` a primární výrazy
+6. `^`
+7. unární `-` a primární výrazy
 
 ## 7. Chyby a hlášky
 

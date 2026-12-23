@@ -36,6 +36,7 @@
 .setcpu "65C02"
 .smart		on
 .autoimport	on
+.macpack longbranch
 .export _EWOZ
 .include "io.inc65"
 
@@ -54,21 +55,21 @@ ACIA_DAT    = ACIA
 
 IN          = $0200          ;*Input buffer
 
-.segment "ZP"
+.zeropage
 
-XAML        = $24            ;*Index pointers
-XAMH        = $25
-STL         = $26
-STH         = $27
-L           = $28
-H           = $29
-YSAV        = $2A
-MODE        = $2B
-MSGL        = $2C
-MSGH        = $2D
-COUNTER     = $2E
-CRC         = $2F
-CRCCHECK    = $30
+XAML:       .res 1
+XAMH:       .res 1
+STL:        .res 1
+STH:        .res 1
+L:          .res 1
+H:          .res 1
+YSAV:       .res 1
+MODE:       .res 1
+MSGL:       .res 1
+MSGH:       .res 1
+COUNTER:    .res 1
+CRC:        .res 1
+CRCCHECK:   .res 1
 
 
 
@@ -80,8 +81,8 @@ _EWOZ:       CLD ;Clear decimal arithmetic mode.
 CLI
 LDA #$1F        ;* Init ACIA to 19200 Baud.
 STA ACIA_CTRL
-LDA #$0B        ;* No parity, RX IRQ disabled (bit 1 set).
-STA ACIA_CMD    ;* $0B would enable RX IRQ → IRQ storm when EWOZ polls ACIA.
+LDA #$0B        ; No parity, RX IRQ disabled, RTS and DTR asserted.
+STA ACIA_CMD
          LDA #$0D
          JSR ECHO      ;* New line.
          LDA #<MSG1
@@ -138,6 +139,8 @@ BCC BLSKIP      ;Skip delimiter.
 BEQ SETMODE     ;Set BLOCK XAM mode.
 CMP #$BA        ;":"?
 BEQ SETSTOR     ;Yes, set STOR mode.
+         CMP #$D1        ;"Q" returns to the caller.
+BEQ EXITMON
          CMP #$D2        ;"R"?
 BEQ RUN         ;Yes, run user program.
 CMP #$CC        ;* "L"?
@@ -168,11 +171,38 @@ NOTHEX:      CPY YSAV        ;Check if L, H empty (no hex digits).
          BNE NOESCAPE   ;* Branch out of range, had to improvise...
 JMP ESCAPE      ;Yes, generate ESC sequence.
 
+EXITMON:     RTS
 RUN:         JSR ACTRUN      ;* JSR to the Address we want to run.
          JMP   SOFTRESET   ;* When returned for the program, reset EWOZ.
 ACTRUN:      JMP (XAML)      ;Run at current XAM index.
 
-LOADINT:      JSR LOADINTEL   ;* Load the Intel code.
+LOADINT:
+.ifdef EWOZ_APPARTUS
+         LDA #<MSG2
+         STA MSGL
+         LDA #>MSG2
+         STA MSGH
+         JSR SHWMSG
+         JSR _ihex_load
+         CMP #$FF
+         BEQ @cancelled
+         CMP #0
+         BNE @failed
+         LDA #<MSG3
+         LDX #>MSG3
+         BRA @report
+@cancelled:
+         LDA #<MSG5
+         LDX #>MSG5
+         BRA @report
+@failed:
+         LDA #<MSG4
+         LDX #>MSG4
+@report:
+         JSR _acia_print_nl
+.else
+         JSR LOADINTEL   ;* Load the Intel code.
+.endif
          JMP   SOFTRESET   ;* When returned from the program, reset EWOZ.
 
 NOESCAPE:    BIT MODE        ;Test MODE byte.
@@ -180,7 +210,7 @@ BVC NOTSTOR     ;B6=0 for STOR, 1 for XAM and BLOCK XAM
 LDA L           ;LSD's of hex data.
 STA (STL, X)    ;Store at current "store index".
 INC STL         ;Increment store index.
-BNE NEXTITEM    ;Get next item. (no carry).
+jne NEXTITEM    ;Get next item. (no carry).
 INC STH         ;Add carry to 'store index' high order.
 TONEXTITEM:  JMP NEXTITEM    ;Get next command item.
 NOTSTOR:     BMI XAMNEXT     ;B7=0 for XAM, 1 for BLOCK XAM.
@@ -246,6 +276,7 @@ SHWMSG:      LDY #$0
 @DONE:      RTS
 
 
+.ifndef EWOZ_APPARTUS
 ; Load an program in Intel Hex Format.
 LOADINTEL:   LDA #$0D
          JSR ECHO      ;New line.
@@ -365,8 +396,14 @@ AND #$08        ;Test bit 3
 BEQ GETCHAR     ;Wait for character
 LDA ACIA_DAT    ;Load char
          RTS
+.endif
 
 MSG1:      .byte "Welcome to EWOZ 1.0.",0
 MSG2:      .byte "Start Intel Hex code Transfer.",0
 MSG3:      .byte "Intel Hex Imported OK.",0
+.ifdef EWOZ_APPARTUS
+MSG4:      .byte "Intel Hex record or address error.",0
+MSG5:      .byte "Intel Hex cancelled.",0
+.else
 MSG4:      .byte "Intel Hex Imported with checksum error.",0
+.endif

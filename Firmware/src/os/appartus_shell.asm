@@ -7,12 +7,13 @@
 ;   VER              - OS version
 ;   DIR              - list RAMDisk files
 ;   FREE             - show RAMDisk free space
+;   PACK             - compact RAMDisk files
+;   DUMP <start> <end> - display RAM or ROM in hex and ASCII
 ;   FORMAT           - re-initialise RAMDisk (clears all files)
 ;   LOAD             - receive Intel HEX via ACIA to RAM
 ;   SAVE <n> <a> <s> [DATA] - save RAM to RAMDisk, optionally marked as data
 ;   DEL  <name>      - delete file from RAMDisk
 ;   RUN  <name>      - run file from RAMDisk (program may RTS back)
-;   MON              - enter EWOZ/WozMon monitor
 ;   RESET            - soft reset (jump to $FF00)
 ;
 ; Command-line syntax notes:
@@ -31,6 +32,7 @@
 .smart      on
 .autoimport on
 .case       on
+.macpack    longbranch
 
 .include "../io.inc65"
 
@@ -43,7 +45,7 @@
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
-.import _basic_main, _tick_irq
+.import _basic_main, _basic_sd_run, _tick_irq, _rd_pack, _fio_files_open, _sd_list
 
 ; ---------------------------------------------------------------------------
 ; BSS – OS buffers (in RAM, zeroed at startup by crt0)
@@ -54,6 +56,12 @@
 cmd_buf:    .res 64         ; raw input line
 cmd_token:  .res 9          ; current parsed token (8 chars + NUL)
 os_name:    .res 9          ; filename parsed from command line
+dump_end:   .res 2
+dump_bytes: .res 16
+dump_count: .res 1
+dump_done:  .res 1
+cmd_overflow: .res 1
+sd_action: .res 1
 
 ; ---------------------------------------------------------------------------
 ; CODE
@@ -156,7 +164,26 @@ _shell_loop:
     BNE @no_free
     JMP _cmd_free
 @no_free:
-
+    JSR _str_cmp_P
+    .byte "PACK",0
+    BNE @no_pack
+    JMP _cmd_pack
+@no_pack:
+    JSR _str_cmp_P
+    .byte "DUMP",0
+    BNE @no_dump
+    JMP _cmd_dump
+@no_dump:
+    JSR _str_cmp_P
+    .byte "SDDIR",0
+    BNE @no_sddir
+    JMP _cmd_sddir
+@no_sddir:
+    JSR _str_cmp_P
+    .byte "SDRUN",0
+    BNE @no_sdrun
+    JMP _cmd_sdrun
+@no_sdrun:
     ; FORMAT
     JSR _str_cmp_P
     .byte "FORMAT",0
@@ -219,6 +246,72 @@ _shell_loop:
 ; Command handlers
 ; ---------------------------------------------------------------------------
 
+_cmd_sddir:
+    STZ sd_action
+    BRA _cmd_sd_path
+_cmd_sdrun:
+    LDA #1
+    STA sd_action
+    BRA _cmd_sd_path
+_cmd_sd_path:
+    LDA cmd_overflow
+    BNE @error
+    LDX parse_idx
+@spaces:
+    LDA cmd_buf,X
+    CMP #' '
+    BNE @path
+    INX
+    BRA @spaces
+@path:
+    CMP #0
+    BNE @have_path
+    LDA sd_action
+    BNE @error
+    LDA #<str_sd_root
+    STA os_ptr
+    LDA #>str_sd_root
+    STA os_ptr+1
+    LDX #1
+    BRA @list
+@have_path:
+    CMP #'/'
+    BNE @error
+    TXA
+    CLC
+    ADC #<cmd_buf
+    STA os_ptr
+    LDA #>cmd_buf
+    ADC #0
+    STA os_ptr+1
+    LDY #0
+@length:
+    LDA (os_ptr),Y
+    BEQ @length_done
+    CMP #' '
+    BEQ @error
+    INY
+    BRA @length
+@length_done:
+    TYA
+    TAX
+@list:
+    LDA sd_action
+    BEQ @directory
+    JSR _basic_sd_run
+    BRA @result
+@directory:
+    JSR _sd_list
+@result:
+    STZ $C0FE
+    BCC @done
+@error:
+    LDA #<str_sd_error
+    LDX #>str_sd_error
+    JSR _acia_print_nl
+@done:
+    JMP _shell_loop
+
 _cmd_help:
     LDA #<str_help
     LDX #>str_help
@@ -238,6 +331,147 @@ _cmd_dir:
 _cmd_free:
     JSR _rd_free
     JMP _shell_loop
+
+_cmd_pack:
+    JSR _tok_next
+    LDA cmd_token
+    BNE @bad_args
+    JSR _fio_files_open
+    BCS @open
+    JSR _rd_pack
+    BCS @invalid
+    LDA #<str_packed
+    LDX #>str_packed
+    JSR _acia_print_nl
+    JMP _shell_loop
+@bad_args:
+    LDA #<str_bad_args
+    LDX #>str_bad_args
+    BRA @error
+@open:
+    LDA #<str_pack_open
+    LDX #>str_pack_open
+    BRA @error
+@invalid:
+    LDA #<str_pack_invalid
+    LDX #>str_pack_invalid
+@error:
+    JSR _acia_print_nl
+    JMP _shell_loop
+
+; DUMP start end, inclusive; only internal RAM and ROM are read.
+_cmd_dump:
+    JSR _dump_arg
+    jcs @bad
+    STA rd_src
+    STX rd_src+1
+    JSR _dump_arg
+    jcs @bad
+    STA dump_end
+    STX dump_end+1
+    JSR _tok_next
+    LDA cmd_token
+    jne @bad
+    LDA rd_src+1
+    CMP #$80
+    BCC @ram
+    CMP #$C1
+    jcc @bad
+    LDA dump_end+1
+    CMP #$C1
+    jcc @bad
+    BRA @order
+@ram:
+    LDA dump_end+1
+    CMP #$80
+    jcs @bad
+@order:
+    LDA dump_end
+    CMP rd_src
+    LDA dump_end+1
+    SBC rd_src+1
+    BCC @bad
+    STZ dump_done
+@row:
+    LDA rd_src+1
+    JSR _print_byte
+    LDA rd_src
+    JSR _print_byte
+    LDA #':'
+    JSR _acia_putc
+    STZ dump_count
+@byte:
+    LDA #' '
+    JSR _acia_putc
+    LDA (rd_src)
+    LDX dump_count
+    STA dump_bytes,X
+    JSR _print_byte
+    INC dump_count
+    LDA rd_src
+    CMP dump_end
+    BNE @advance
+    LDA rd_src+1
+    CMP dump_end+1
+    BNE @advance
+    INC dump_done
+    BRA @ascii
+@advance:
+    INC rd_src
+    BNE @advanced
+    INC rd_src+1
+@advanced:
+    LDA dump_count
+    CMP #16
+    BNE @byte
+@ascii:
+    LDA #' '
+    JSR _acia_putc
+    LDA #'|'
+    JSR _acia_putc
+    LDX #0
+@ascii_byte:
+    LDA dump_bytes,X
+    CMP #$20
+    BCC @dot
+    CMP #$7F
+    BCC @print
+@dot:
+    LDA #'.'
+@print:
+    JSR _acia_putc
+    INX
+    CPX dump_count
+    BNE @ascii_byte
+    LDA #'|'
+    JSR _acia_putc
+    JSR _acia_put_newline
+    LDA dump_done
+    BEQ @row
+    JMP _shell_loop
+@bad:
+    LDA #<str_dump_error
+    LDX #>str_dump_error
+    JSR _acia_print_nl
+    JMP _shell_loop
+
+_dump_arg:
+    JSR _tok_next
+    LDX #0
+@check:
+    LDA cmd_token,X
+    BEQ @end
+    CPX #4
+    BCS @bad
+    INX
+    BRA @check
+@end:
+    CPX #0
+    BEQ @bad
+    JMP _parse_hex4
+@bad:
+    SEC
+    RTS
 
 _cmd_format:
     LDA #<str_fmt_confirm
@@ -434,6 +668,7 @@ _cmd_reset:
 ; ---------------------------------------------------------------------------
 
 _getline:
+    STZ cmd_overflow
     LDY #0
 @loop:
     JSR _acia_getc
@@ -446,7 +681,7 @@ _getline:
     CMP #$08                ; BS
     BEQ @backspace
     CPY #63                 ; buffer full?
-    BEQ @loop
+    BEQ @too_long
     ; Convert to uppercase
     CMP #'a'
     BCC @store
@@ -457,6 +692,10 @@ _getline:
     STA cmd_buf,Y
     JSR _acia_putc
     INY
+    BRA @loop
+@too_long:
+    LDA #1
+    STA cmd_overflow
     BRA @loop
 @backspace:
     CPY #0
@@ -711,16 +950,28 @@ str_sub:
     .byte "HELP for help.",0
 str_prompt:
     .byte "> ",0
+str_sd_root:
+    .byte "/",0
+str_sd_error:
+    .byte "?SD ERROR",0
 str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
-    .byte "HELP VER DIR FREE FORMAT LOAD",13,10
+    .byte "HELP VER DIR SDDIR SDRUN FREE PACK DUMP FORMAT LOAD",13,10
     .byte "SAVE DEL RUN BASIC RESET",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10,0
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
 str_cancelled:
     .byte "Cancel.",0
+str_packed:
+    .byte "RAMDisk packed.",0
+str_pack_open:
+    .byte "?CLOSE FILES FIRST",0
+str_pack_invalid:
+    .byte "?INVALID RAMDISK",0
+str_dump_error:
+    .byte "?DUMP RANGE",0
 str_load_wait:
     .byte "Send iHEX for internal RAM $0000-$7FFF (ESC=abort)...",0
 str_load_ok:

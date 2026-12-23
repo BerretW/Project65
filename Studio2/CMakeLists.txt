@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Project65Studio2 VERSION 0.1.0 LANGUAGES CXX)
+project(Project65Studio2 VERSION 0.1.0 LANGUAGES C CXX)
 
 include(CTest)
 
@@ -83,10 +83,13 @@ configure_file(
 )
 
 add_library(studio2_project65_devices STATIC
+    devices/native/third_party/fatfs/ff.c
     devices/native/src/board.cpp
     devices/native/src/disassembler.cpp
     devices/native/src/gal.cpp
     devices/native/src/machine.cpp
+    devices/native/src/pga_fat_volume.cpp
+    devices/native/src/pga_sd_service.cpp
     devices/native/src/w65c02.cpp
 )
 target_include_directories(studio2_project65_devices
@@ -94,6 +97,7 @@ target_include_directories(studio2_project65_devices
         devices/native/include
     PRIVATE
         devices/native/src
+        devices/native/third_party/fatfs
         "${CMAKE_CURRENT_BINARY_DIR}/generated/p65"
 )
 
@@ -126,6 +130,26 @@ if(BUILD_TESTING)
     add_test(NAME studio2-devices COMMAND studio2_devices_tests)
     set_tests_properties(studio2-devices PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_executable(studio2_sd_service_tests tests/sd_service_test.cpp)
+    target_include_directories(studio2_sd_service_tests PRIVATE devices/native/src)
+    target_link_libraries(studio2_sd_service_tests PRIVATE studio2_project65_devices)
+    add_test(NAME studio2-sd-service COMMAND studio2_sd_service_tests)
+    add_executable(studio2_firmware_sd_tests tests/firmware_sd_test.cpp)
+    target_include_directories(studio2_firmware_sd_tests PRIVATE
+        devices/native/src devices/native/third_party/fatfs)
+    target_link_libraries(studio2_firmware_sd_tests PRIVATE studio2_project65_devices)
+    if(STUDIO2_BUILD_CLI)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME studio2-machine-cli
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_machine_cli.py"
+                    "$<TARGET_FILE:p65studio2-cli>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/boards/BigBoard-V11-2-1/machine.json")
+        else()
+            message(STATUS "Python3 not found; studio2-machine-cli test is unavailable")
+        endif()
+    endif()
     if(WIN32 AND DEFINED VCPKG_INSTALLED_DIR)
         set_tests_properties(studio2-devices PROPERTIES
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${VCPKG_INSTALLED_DIR}/bin")

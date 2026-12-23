@@ -26,6 +26,8 @@ you want to keep. AppartusOS 1.8 IRQ defaults to a 4 MHz CPU/VIA clock. To
 match another clock jumper, build with `set P65_CPU_MHZ=2` or
 `set P65_CPU_MHZ=8` before running `build_appartus.bat`. Supported values
 are 2, 4 and 8; an unset variable selects 4 MHz.
+AppartusOS also uses the space between its fixed jump table and the interrupt
+vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 
 JP10 statically selects the flash address bits A14-A16. With all three grounded,
 these images target bank 0. The 39SF010 has 128 KiB total, but only one 16 KiB
@@ -60,8 +62,9 @@ continue to use the matching `P65_CPU_MHZ` setting. Studio retains the
 `V11_1_1`/`11-1-1` compatibility profile name for the unchanged V11 bus model;
 it does not emulate the 11.2 display, joystick or DMA additions.
 
-PicoVGA is assigned to CS15, with its registers at `$C0F0-$C0F7`. Both builds
-initialize it during startup, and EWOZ mirrors output to the display. AppartusOS
+PicoVGA is assigned to CS15, with its base registers at `$C0F0-$C0F7`;
+PGA2350 A5 adds registers through `$C0FF`. Both builds
+initialize it during startup, and the minimal build's EWOZ mirrors output to the display. AppartusOS
 keeps its serial shell on ACIA and additionally exposes the write-only `PICO`
 file device and PicoVGA jump-table calls.
 
@@ -125,6 +128,59 @@ Use the ROM's configured `--mhz` value for non-default builds.
 For a serial test on the board, see the
 [`irq_tick_test` example](../tools/irq_tick_test/README.md).
 
+## Shell utilities
+
+- `PACK` compacts live RAMDisk files and reclaims gaps left by deletes or
+  BASIC file replacements. Close all open RAMDisk file descriptors first.
+  The command validates directory extents before moving data and rejects
+  corrupt or overlapping entries without modifying the disk.
+- `DUMP start end` displays an inclusive range in hex and ASCII, 16 bytes per
+  row. Both arguments are one to four hexadecimal digits. Only internal RAM
+  `$0000-$7FFF` or ROM `$C100-$FFFF` may be read, avoiding I/O side effects.
+- AppartusOS does not include WozMon. It remains available in the minimal build.
+
+The RAMDisk remains volatile. `PACK` is not a backup and cannot recover data
+from overlapping or otherwise invalid entries.
+
+## PicoVGA SD card
+
+The following shell commands use the PGA2350 API A5 SD interface. `DIR`,
+`SAVE`, `RUN` and other existing commands still address the RAMDisk.
+
+- `SDDIR` lists the SD root; `SDDIR /GAMES` lists that directory. Entries are
+  prefixed `F` or `D`. Navigate by specifying absolute paths.
+- `SDRUN /GAMES/HELLO.BAS` loads and runs a numbered ASCII BASIC source file.
+  CR, LF and CRLF line endings are accepted; a line may contain at most 80
+  characters including its number. As with interactive BASIC input, lowercase
+  letters, including those in strings, are converted to uppercase. After the
+  program ends, `BYE` returns from BASIC to the shell. Loading replaces the
+  BASIC program in memory; a failed load can leave it partially replaced.
+
+The shell accepts at most 63 characters per command including its path; paths
+must be absolute, contain no spaces and follow the PicoVGA FAT 8.3 rules.
+The routines mount the card only if its SD service is idle and unowned, then
+unmount it after use. Errors are reported as `?SD ERROR`. A timed-out operation
+is not cancelled; do not remove or reuse the card while it may still be busy.
+Once it finishes, an assembly program can call `OS_SD_IO` with A=1 to attempt
+cleanup; a reset may be needed if recovery fails. Back up the card before testing.
+
+AppartusOS does not currently load bitmap images from SD. Image loading is
+deferred until a future PicoVGA firmware can read and display the image itself.
+
+### SD calls for assembly programs
+
+`src/kernel_api.inc` defines `OS_SD_COMMAND`, `OS_SD_OPEN` and `OS_SD_IO` in
+the fixed jump table. `OS_SD_OPEN` opens an absolute file or directory path;
+`OS_SD_IO` reads up to 128 file bytes into an OS-owned buffer or closes the
+session. `OS_SD_COMMAND` exposes the underlying packet protocol, including
+directory iteration and metadata. The include documents arguments, error
+returns, result acknowledgement and buffer lifetime. These routines are
+exclusive and non-reentrant; do not mix another SD owner or unacknowledged
+commands into a session. The OS zero-page ABI `$40–$53` is fixed by the linker.
+
+SD operations have been tested with a software device model; this does not
+establish real-hardware bus timing or reliability.
+
 ## AppartusOS BASIC
 
 P65 BASIC supports decimal, `$`-hex and `0b`-binary literals, one- and
@@ -139,12 +195,18 @@ Real-hardware validation (user-confirmed): BASIC programs upload quickly, and
 `space_defender.bas` runs on BigBoard 11-1-1 with PicoVGA on CS15. This confirms
 the tested game path, not arbitrary PicoVGA write timing or workloads.
 
+`WAIT n` waits for `n` nominal 10 ms ticks (`0..32767`); `TICKS()` reads the
+16-bit tick counter. BASIC values are signed, so tick values `$8000-$FFFF`
+appear negative. Subtraction wraps modulo 65536. The timer must remain enabled
+and its hardware timing has not been measured on the board.
+
 After building AppartusOS, the sprite game and BASIC variable regression
 checks can be run with Python and the built Studio CLI:
 
 ```powershell
 python .\tests\test_sprite_game.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
 python .\tests\test_sprites256.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
+python .\tests\test_os_extensions.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --tick-listing .\lst\appartus_tick.lst
 ```
 
 The second test runs the unmodified `sprites256.bas` example and checks every

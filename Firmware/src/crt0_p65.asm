@@ -9,7 +9,7 @@
 ;   2. Nastav cc65 softwarovy zasobnik na __STACKSTART__
 ;   3. copydata  - inicializovana data z ROM -> RAM
 ;   4. zerobss   - nuluj BSS
-;   5. callmain  - zavolej _main() pres cc65 konvenci (argc=0, argv=0)
+;   5. zavolej _main() (Appartus) nebo callmain (argc=0, argv=0)
 ;   6. Po navratu soft reset
 
 .setcpu     "65C02"
@@ -17,11 +17,20 @@
 .autoimport on
 .case       on
 
-.import     copydata, zerobss, callmain
+.import     copydata, zerobss
+.ifdef P65_NO_LIB_CRT0
+.import     _main
+.else
+.import     callmain
+.endif
 .importzp   c_sp
 .import     __STACKSTART__
 
 .export     _init
+.ifdef P65_NO_LIB_CRT0
+; The custom startup satisfies cc65's marker without linking its unused crt0.
+.export     __STARTUP__ : absolute = 1
+.endif
 
 .segment    "STARTUP"
 
@@ -42,8 +51,12 @@ _init:
         ; Nuluj BSS segment
         jsr     zerobss
 
-        ; Zavolej _main() pres cc65 callmain (nastavi argc=0, argv=0)
+        ; Appartus main has no arguments; other builds use cc65's callmain.
+.ifdef P65_NO_LIB_CRT0
+        jsr     _main
+.else
         jsr     callmain
+.endif
 
         ; Po navratu z main - soft restart (nemel by nastat)
         jmp     _init

@@ -45,6 +45,7 @@
 .export     _fclose
 .export     _fgetc
 .export     _fputc
+.export     _fio_files_open
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -161,6 +162,23 @@ _fio_init:
     STA fd_table + 2 * FD_ENTRY_SZ + FD_DEV
     LDA #FD_W
     STA fd_table + 2 * FD_ENTRY_SZ + FD_FLAGS
+    RTS
+
+; C=1 if a RAMDisk file descriptor is open.
+_fio_files_open:
+    LDX #3
+@scan:
+    JSR _fd_setptr
+    LDA (fio_ptr)
+    CMP #FDT_FILE
+    BEQ @open
+    INX
+    CPX #FD_MAX
+    BNE @scan
+    CLC
+    RTS
+@open:
+    SEC
     RTS
 
 ; ---------------------------------------------------------------------------

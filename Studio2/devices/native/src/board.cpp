@@ -318,7 +318,19 @@ void BoardPicoVga::reset() {
     characters.fill(' '); attributes.fill(2); sprites = {};
     address = 0; x = y = 0; color = 2; control = 5; colorMemory = false;
     opcode_.reset(); spriteEvent_.reset(); packet_.clear(); started_ = std::chrono::steady_clock::now();
+    sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
+    if (sd_) sd_->reset();
 }
+void BoardPicoVga::enablePgaSd(std::uint32_t sectorCount) {
+    attachPgaSd(std::make_unique<PgaSdService>(sectorCount));
+}
+void BoardPicoVga::attachPgaSd(std::unique_ptr<PgaSdService> service) {
+    if (!service) throw std::invalid_argument("PGA SD service is required");
+    sd_ = std::move(service);
+    sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
+    opcode_.reset(); packet_.clear();
+}
+void BoardPicoVga::tick() { if (sd_) sd_->poll(); }
 bool BoardPicoVga::cursorVisible() const {
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - started_).count();
@@ -327,6 +339,7 @@ bool BoardPicoVga::cursorVisible() const {
 void BoardPicoVga::setSpriteProtocol(bool enabled) {
     if (spriteProtocol != enabled) {
         spriteProtocol = enabled; opcode_.reset(); spriteEvent_.reset(); packet_.clear(); sprites = {};
+        sdEscape_ = false;
     }
 }
 bool BoardPicoVga::editCell(std::size_t i, std::uint8_t ch, std::uint8_t attr) {
@@ -346,6 +359,16 @@ void BoardPicoVga::right() { if (++x == 40) { x = 0; nextRow(); } }
 void BoardPicoVga::left() { if (x) --x; else if (y) { x = 39; --y; } }
 void BoardPicoVga::advance() { if (++address >= cells) address = 0; }
 std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
+    if (sd_ && (reg & 15) >= 8) {
+        switch (reg & 15) {
+        case 14:
+            if (responseBank_ == 0) return 255;
+            if (responseBank_ >= 4 && responseBank_ <= 6) return sd_->response(responseBank_);
+            return 0xff;
+        case 15: return 0xa5;
+        default: return 0xff;
+        }
+    }
     switch (reg & 7) {
     case 0: {
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started_).count();
@@ -358,9 +381,15 @@ std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
     }
 }
 std::uint8_t BoardPicoVga::read(std::uint16_t reg) {
-    auto value = peek(reg); if ((reg & 7) == 3) advance(); return value;
+    auto value = peek(reg);
+    if ((!sd_ || (reg & 15) < 8) && (reg & 7) == 3) advance();
+    return value;
 }
 void BoardPicoVga::write(std::uint16_t reg, std::uint8_t value) {
+    if (sd_ && (reg & 15) >= 8) {
+        if ((reg & 15) == 14 && value <= 8) responseBank_ = value;
+        return;
+    }
     switch (reg & 7) {
     case 0: put(value); break;
     case 1: address = (address & 0x300) | value; break;
@@ -417,6 +446,27 @@ bool BoardPicoVga::receiveSprite(std::uint8_t v) {
     return true;
 }
 void BoardPicoVga::put(std::uint8_t v) {
+    if (sd_) {
+        if (sdDecoder_.active()) {
+            sdDecoder_.receive(v, *sd_);
+            return;
+        }
+        if (sdEscape_) {
+            sdEscape_ = false;
+            if (v == 10) { sdDecoder_.begin(); return; }
+            if (spriteProtocol) {
+                receiveSprite(0x1b);
+                receiveSprite(v);
+                return;
+            }
+        } else if (opcode_) {
+            receiveSprite(v);
+            return;
+        } else if (v == 0x1b) {
+            sdEscape_ = true;
+            return;
+        }
+    }
     if (spriteProtocol && receiveSprite(v)) return;
     switch (v) {
     case 0x08: case 0x14: { left(); auto i = std::size_t(y)*40+x; characters[i]=' '; attributes[i]=color&0x77; break; }
@@ -802,6 +852,7 @@ bool Board::setIrqLine(std::uint8_t line, bool asserted) {
     return true;
 }
 BoardLines Board::tick(std::uint32_t cycles) {
+    pico_.tick();
     const bool acia = acia_.tick(cycles);
     const bool irqVia = via2_.tick(cycles), nmiVia = via1_.tick(cycles);
     setIrqLine(0,acia); setIrqLine(1,irqVia);

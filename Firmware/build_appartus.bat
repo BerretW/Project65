@@ -2,7 +2,7 @@
 REM ============================================================
 REM  AppartusOS V11 - build script
 REM
-REM  Obsah: ACIA + EWOZ + ihex + AppartusOS shell + RAMDisk
+REM  Obsah: ACIA + ihex + AppartusOS shell + RAMDisk
 REM  Vystup: output/APPARTUS_OS.bin (16 KiB 39SF010 bank image, firmware at $C100)
 REM
 REM  Pozadavky: cc65 (cc65, ca65, ld65) na PATH
@@ -39,7 +39,7 @@ if errorlevel 1 ( echo CHYBA: cc65 main_appartus.c & cd .. & exit /b 1 )
 REM ----------------------------------------------------------
 REM  Assembler - spolecne moduly
 REM ----------------------------------------------------------
-ca65 --cpu 65c02 crt0_p65.asm       -o ..\output\crt0_p65.o       -l ..\lst\crt0_p65.lst
+ca65 --cpu 65c02 -D P65_NO_LIB_CRT0=1 crt0_p65.asm -o ..\output\crt0_p65.o -l ..\lst\crt0_p65.lst
 if errorlevel 1 ( echo CHYBA: ca65 crt0_p65.asm & cd .. & exit /b 1 )
 
 ca65 --cpu 65c02 main_appartus.s    -o ..\output\main_appartus.o   -l ..\lst\main_appartus.lst
@@ -90,6 +90,9 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & cd .. & exit /b 1 )
 ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% os\appartus_tick.asm -o ..\output\appartus_tick.o -l ..\lst\appartus_tick.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_tick.asm & cd .. & exit /b 1 )
 
+ca65 --cpu 65c02 os\appartus_sd.asm -o ..\output\appartus_sd.o -l ..\lst\appartus_sd.lst
+if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & cd .. & exit /b 1 )
+
 ca65 --cpu 65c02 os\appartus_jmptbl_ext.asm  -o ..\output\appartus_jmptbl_ext.o -l ..\lst\appartus_jmptbl_ext.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & cd .. & exit /b 1 )
 
@@ -131,6 +134,7 @@ ld65 -C ..\config\appartus_os.cfg ^
      appartus_fileio.o ^
      appartus_shell.o ^
      appartus_tick.o ^
+     appartus_sd.o ^
      appartus_basic.o ^
      %CC65_LIB% ^
      -o APPARTUS_OS.bin

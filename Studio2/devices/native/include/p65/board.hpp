@@ -1,12 +1,14 @@
 #pragma once
 
 #include "p65/gal.hpp"
+#include "p65/pga_sd_service.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -132,6 +134,10 @@ struct BoardPicoVga {
     bool colorMemory = false, spriteProtocol = true;
     BoardPicoVga();
     void reset();
+    void enablePgaSd(std::uint32_t sectorCount);
+    void attachPgaSd(std::unique_ptr<PgaSdService> service);
+    PgaSdService* sdService() { return sd_.get(); }
+    void tick();
     bool cursorVisible() const;
     void setSpriteProtocol(bool enabled);
     bool editCell(std::size_t index, std::uint8_t character, std::uint8_t attribute);
@@ -144,6 +150,10 @@ private:
     std::optional<std::uint8_t> opcode_;
     std::optional<BoardSpriteCommand> spriteEvent_;
     std::vector<std::uint8_t> packet_;
+    std::unique_ptr<PgaSdService> sd_;
+    PgaSdPacketDecoder sdDecoder_;
+    bool sdEscape_ = false;
+    std::uint8_t responseBank_ = 0;
     void clear();
     void nextRow();
     void right();

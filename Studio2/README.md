@@ -68,6 +68,45 @@ p65studio2-cli --interactive Studio2/boards/BigBoard-V11/machine.json
 {"command":"quit"}
 ```
 
+`--interactive` above operates on an empty generic bus, not a running machine.
+To run firmware and exchange bytes with its ACIA, use the separate mode:
+
+```text
+p65studio2-cli --machine-interactive Studio2/boards/BigBoard-V11-2-1/machine.json ROM.bin --pico-slot 15
+{"command":"cpu.run","steps":500000}
+{"command":"serial.send","bytes":[66,65,83,73,67,13]}
+{"command":"cpu.run","steps":1000000}
+{"command":"serial.read","count":65536}
+{"command":"quit"}
+```
+
+This mode supports the built-in V10, V11 and V11-2-1 profile IDs; it selects
+the corresponding native board, not arbitrary devices described in a profile.
+PicoVGA on V11 is optional and must be assigned explicitly using CS3–CS15.
+The ROM must match the selected board. Commands and responses are JSON lines:
+
+| Command | Fields | Effect |
+|---|---|---|
+| `machine.status` | — | Report registers, cycles and halt/wait state |
+| `machine.reset` | — | Reset CPU and video using the loaded ROM |
+| `cpu.run` | `steps` 0–10000000 | Run up to that many steps; report `limit` or `halted` |
+| `memory.read` | `address`, `count` 0–4096 | Inspect bytes without I/O read side effects; unmapped bytes are `null` |
+| `memory.write` | `address`, `value` | Write one byte to internal RAM |
+| `serial.send` | `bytes` | Queue up to 65536 byte values for ACIA input |
+| `serial.read` | `count` 0–65536 | Consume up to that many ACIA output bytes |
+| `quit` | — | Exit the session |
+
+Addresses are decimal 0–65535 and byte values are 0–255. Invalid requests
+return `{"ok":false,"error":"..."}` without terminating the session. A reset
+does not promise to clear RAM or serial queues.
+
+For SD protocol experiments, add `--pga-sd-volatile` together with
+`--pico-slot`. This selects an experimental PGA2350 A5 SD model with a freshly
+formatted 64 MiB in-memory card. All card contents are lost when the process
+exits; there is no host-directory synchronization. Reset releases SD ownership
+but retains the in-memory sectors. The model does not implement the complete
+PGA2350 graphics, sprite-register, or audio interfaces.
+
 Studio2 also provides the dedicated profile
 `boards/BigBoard-V11-2-1/machine.json`. It models the 4 MHz W65C02 V11 bus
 and keeps the 11.1.1 profile as `boards/BigBoard-V11/machine.json` for

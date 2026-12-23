@@ -1,0 +1,203 @@
+"""Integration tests for RAMDisk packing, DUMP and BASIC timing."""
+
+import argparse
+import re
+from pathlib import Path
+
+from test_sprite_game import Studio
+
+
+def boot(cli, rom):
+    studio = Studio(cli, rom)
+    studio.command("run 500000")
+    assert "> " in studio.read_serial()
+    return studio
+
+
+def shell(studio, command, expected):
+    studio.send(command + "\r")
+    studio.command("run 1000000")
+    output = studio.read_serial()
+    assert expected in output, (command, output)
+    return output
+
+
+def memory(studio, address, count):
+    return bytes(studio.command(f"read {address:x} {count}")["bytes"])
+
+
+def disk(studio):
+    return memory(studio, 0x6000, 4096) + memory(studio, 0x7000, 4096)
+
+
+def test_pack(cli, rom):
+    studio = boot(cli, rom)
+    try:
+        shell(studio, "PACK", "RAMDisk packed.")
+        assert int.from_bytes(memory(studio, 0x6005, 2), "little") == 0x6110
+        payload = bytes((i * 13 + 7) & 255 for i in range(700))
+        studio.command("write 3000 " + payload.hex())
+        for command in (
+            "SAVE A 3000 0011 DATA",
+            "SAVE B 3011 0140 DATA",
+            "SAVE C 3151 0101 DATA",
+        ):
+            shell(studio, command, "Saved.")
+        shell(studio, "DEL A", "Deleted.")
+        shell(studio, "SAVE D 3252 000B DATA", "Saved.")
+        before = disk(studio)
+        assert int.from_bytes(before[5:7], "little") == 0x6110 + 17 + 320 + 257 + 11
+        shell(studio, "PACK EXTRA", "?")
+        assert disk(studio) == before
+        shell(studio, "PACK", "RAMDisk packed.")
+        after = disk(studio)
+        assert int.from_bytes(after[5:7], "little") == 0x6110 + 320 + 257 + 11
+        assert after[0x110:0x110 + 588] == payload[17:605]
+        # D reused directory slot 0, although its data was allocated last.
+        assert int.from_bytes(after[0x1D:0x1F], "little") == 0x6110 + 320 + 257
+        assert int.from_bytes(after[0x2D:0x2F], "little") == 0x6110
+        assert int.from_bytes(after[0x3D:0x3F], "little") == 0x6110 + 320
+        shell(studio, "PACK", "RAMDisk packed.")
+        assert disk(studio) == after
+        shell(studio, "SAVE E 3000 0003 DATA", "Saved.")
+        assert memory(studio, 0x6110 + 588, 3) == payload[:3]
+
+        # A corrupt overlapping extent must be rejected before any bytes move.
+        studio.command("write 602d 1061")
+        studio.command("write 603d 1161")
+        corrupt = disk(studio)
+        shell(studio, "PACK", "?INVALID RAMDISK")
+        assert disk(studio) == corrupt
+        # Also reject an out-of-range free pointer and a zero-size entry.
+        studio.command("write 602d 1061")
+        studio.command("write 603d 5062")
+        for address, invalid, valid in (
+            (0x6005, "0180", "5f63"),
+            (0x602A, "0000", "4001"),
+        ):
+            studio.command(f"write {address:x} {invalid}")
+            corrupt = disk(studio)
+            shell(studio, "PACK", "?INVALID RAMDISK")
+            assert disk(studio) == corrupt
+            studio.command(f"write {address:x} {valid}")
+    finally:
+        studio.close()
+
+
+def test_open_file(cli, rom):
+    studio = boot(cli, rom)
+    try:
+        studio.command("write 3000 414243")
+        shell(studio, "SAVE LIVE 3000 0003 DATA", "Saved.")
+        # LDA #<name; LDX #>name; JSR OS_FOPEN; RTS; name.
+        studio.command("write 3000 a908a2302054ff604c49564500")
+        shell(studio, "SAVE OPENER 3000 000D", "Saved.")
+        studio.command("write 3100 a2052057ff60")
+        shell(studio, "SAVE CLOSER 3100 0006", "Saved.")
+        shell(studio, "RUN OPENER", "Done.")
+        before = disk(studio)
+        shell(studio, "PACK", "?CLOSE FILES FIRST")
+        assert disk(studio) == before
+        shell(studio, "RUN CLOSER", "Done.")
+        shell(studio, "PACK", "RAMDisk packed.")
+    finally:
+        studio.close()
+
+
+def test_full_disk(cli, rom):
+    studio = boot(cli, rom)
+    try:
+        studio.command("write 3000 " + ("a5" * 7920))
+        shell(studio, "SAVE FULL 3000 1EF0 DATA", "Saved.")
+        assert int.from_bytes(memory(studio, 0x6005, 2), "little") == 0x8000
+        shell(studio, "PACK", "RAMDisk packed.")
+        assert memory(studio, 0x6110, 4096) == bytes([0xA5]) * 4096
+        assert memory(studio, 0x7110, 3824) == bytes([0xA5]) * 3824
+        shell(studio, "SAVE MORE 3000 0001 DATA", "?RAMDisk full")
+        shell(studio, "DEL FULL", "Deleted.")
+        shell(studio, "PACK", "RAMDisk packed.")
+        assert int.from_bytes(memory(studio, 0x6005, 2), "little") == 0x6110
+    finally:
+        studio.close()
+
+
+def test_dump(cli, rom):
+    studio = boot(cli, rom)
+    try:
+        studio.command("write 3000 4142434445464748494a4b4c4d4e4f5051525354")
+        output = shell(studio, "DUMP 3000 3013", "3010: 51 52 53 54 |QRST|")
+        assert "3000: 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 |ABCDEFGHIJKLMNOP|" in output
+        for command in ("DUMP C000 C000", "DUMP 7FFF C100", "DUMP 3001 3000",
+                        "DUMP 10000 10001", "DUMP 3000", "DUMP 3000 3001 EXTRA"):
+            shell(studio, command, "?DUMP RANGE")
+        shell(studio, "DUMP FFFF FFFF", "FFFF:")
+        shell(studio, "MON", "?Cmd: MON")
+        shell(studio, "LOAD", "Send iHEX")
+        shell(studio, ":01310000418D\n:00000001FF", "iHEX OK.")
+        assert memory(studio, 0x3100, 1) == b"A"
+        shell(studio, "LOAD", "Send iHEX")
+        shell(studio, ":01C0000041FE\n:00000001FF", "?iHEX record or address.")
+        shell(studio, "LOAD", "Send iHEX")
+        studio.send("\x1b")
+        studio.command("run 1000000")
+        assert "Cancel." in studio.read_serial()
+        shell(studio, "VER", "AppartusOS")
+    finally:
+        studio.close()
+
+
+def tick_address(map_path, listing_path):
+    mapping = map_path.read_text(encoding="utf-8")
+    listing = listing_path.read_text(encoding="utf-8")
+    bss = re.search(r"^BSS\s+([0-9A-Fa-f]+)", mapping, re.MULTILINE)
+    module = re.search(r"^appartus_tick\.o:\s*\n(?:.*\n)*?\s+BSS\s+Offs=([0-9A-Fa-f]+)",
+                       mapping, re.MULTILINE)
+    tick = re.search(r"^([0-9A-Fa-f]+)r.*tick_count:\s*\.res", listing, re.MULTILINE)
+    if not (bss and module and tick):
+        raise RuntimeError("Cannot locate tick count")
+    return sum(int(item.group(1), 16) for item in (bss, module, tick))
+
+
+def test_basic_timer(cli, rom, tick):
+    studio = Studio(cli, rom)
+    try:
+        studio.enter_basic()
+        studio.send("10 A=TICKS():WAIT 5:B=TICKS():PRINT B-A:END\r")
+        studio.command("run 500000")
+        studio.read_serial()
+        studio.command(f"write {tick:x} fcff")
+        studio.send("RUN\r")
+        studio.command("run 1000000")
+        output = studio.read_serial()
+        match = re.search(r"\r\n(\d+)\r\nReady\.", output)
+        assert match and 5 <= int(match.group(1)) <= 10, output
+        assert int.from_bytes(memory(studio, tick, 2), "little") < 1000
+        studio.send("NEW\r10 WAIT 0:PRINT 123:END\rRUN\r")
+        studio.command("run 500000")
+        output = studio.read_serial()
+        assert "\r\n123\r\nReady." in output, output
+        studio.send("NEW\r10 WAIT -1:PRINT 999\rRUN\r")
+        studio.command("run 500000")
+        output = studio.read_serial()
+        assert "?RANGE ERROR" in output and "\r\n999\r\n" not in output, output
+        studio.send("NEW\r10 A=TICKS(1):PRINT 999\rRUN\r")
+        studio.command("run 500000")
+        output = studio.read_serial()
+        assert "?SYNTAX ERROR" in output and "\r\n999\r\n" not in output, output
+    finally:
+        studio.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--rom", type=Path, required=True)
+    parser.add_argument("--map", type=Path, required=True)
+    parser.add_argument("--tick-listing", type=Path, required=True)
+    args = parser.parse_args()
+    test_pack(args.cli, args.rom)
+    test_open_file(args.cli, args.rom)
+    test_full_disk(args.cli, args.rom)
+    test_dump(args.cli, args.rom)
+    test_basic_timer(args.cli, args.rom, tick_address(args.map, args.tick_listing))
+    print("AppartusOS extension checks passed.")

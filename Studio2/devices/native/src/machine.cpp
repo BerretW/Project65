@@ -1,6 +1,7 @@
 #include "p65/machine.hpp"
 #include "p65/w65c02.hpp"
 #include "picovga_font.hpp"
+#include "pga_fat_volume.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -42,6 +43,8 @@ Machine::Machine(Machine&&) noexcept = default;
 Machine& Machine::operator=(Machine&&) noexcept = default;
 
 void Machine::configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot) {
+    if (board_.picoVga().sdService())
+        throw std::logic_error("Cannot reconfigure a machine with a volatile SD card attached.");
     Board replacement(revision);
     if (picoSlot && !replacement.assignPicoVgaSlot(*picoSlot))
         throw std::invalid_argument("PicoVGA slot must be CS3-CS15 on a V11 board.");
@@ -220,6 +223,25 @@ std::optional<WatchHit> Machine::watchHit() const { return watchHit_; }
 
 void Machine::enableVideoLog(bool enabled) { board_.enableVideoLog(enabled); }
 void Machine::enableSpriteProtocol(bool enabled) { board_.picoVga().setSpriteProtocol(enabled); }
+void Machine::enableVolatilePgaSd(std::uint32_t sectorCount) {
+    if (!isV11Revision(board_.revision()) || !board_.picoVgaSlot())
+        throw std::invalid_argument("PGA2350 requires a configured V11 PicoVGA slot.");
+    if (board_.picoVga().sdService())
+        throw std::logic_error("A volatile SD card is already attached.");
+    auto service = std::make_unique<PgaSdService>(sectorCount);
+    {
+        PgaFatVolume volume(service->image());
+        const auto result = volume.format();
+        if (result != 0)
+            throw std::runtime_error("Cannot format volatile SD card (FatFs error " +
+                                     std::to_string(result) + ").");
+        bool unsupported = false;
+        const auto mountResult = volume.mount(unsupported);
+        if (mountResult != 0 || unsupported)
+            throw std::runtime_error("Volatile SD card is not FAT16 or FAT32.");
+    }
+    board_.picoVga().attachPgaSd(std::move(service));
+}
 void Machine::clearVideoLog() { board_.clearVideoLog(); }
 std::vector<VideoWrite> Machine::videoLog(std::size_t limit) const {
     const auto& log = board_.videoLog();

@@ -113,6 +113,27 @@ PICO_CURSOR   = $FF69   ; X=column 0-39, Y=row 0-24
 ; A=low, X=high; Y and interrupt state preserved.
 OS_TICK_READ  = $FF6C
 
+; Submit one PicoVGA A5 SD command. A=opcode, X=payload length (0..130),
+; OS_ZP_OSPTR points to the payload. On success C=0, A=0; the terminal result
+; remains available until the caller sends ACK (opcode 0). On error C=1:
+; A=1 device unavailable, 2 invalid argument, 3 wrong state, 4 timeout,
+; 5 SD operation error, 6 rejected packet. For error 5, read bank 5 and
+; diagnostic metadata before ACK. Timeout does not cancel the operation.
+; Clobbers A, X, Y and the selected response bank; not reentrant.
+OS_SD_COMMAND = $FF6F
+
+; Exclusive, non-reentrant read session. OS_SD_OPEN: A=34 (file) or 43
+; (directory), X=path length, OS_ZP_OSPTR=absolute path; C=0 on success.
+; OS_SD_IO: A=0 reads up to 128 file bytes, returning C=0, X=count and
+; OS_ZP_OSPTR=buffer (X=0 at EOF); A=1 closes the session. C=1 means error.
+; Buffer contents are valid until the next SD call. These routines own and
+; unmount only a card that was idle and unowned on entry. They clobber A, X,
+; Y and the selected response bank. If a timeout leaves an operation busy,
+; wait until it finishes and call OS_SD_IO with A=1 to attempt cleanup;
+; cleanup may return C=1 even when it successfully releases the card.
+OS_SD_OPEN    = $FF72
+OS_SD_IO      = $FF75
+
 ; ============================================================
 ; Part 3 – OS zero page variable addresses
 ; (read/write these to pass arguments to OS routines)

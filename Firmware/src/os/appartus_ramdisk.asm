@@ -32,11 +32,13 @@
 ;   _rd_del     - Delete entry by rd_idx
 ;   _rd_run     - Copy+run file by rd_idx
 ;   _rd_free    - Print free/total space to ACIA
+;   _rd_pack    - Validate and compact RAMDisk data
 
 .setcpu     "65C02"
 .smart      on
 .autoimport on
 .case       on
+.macpack    longbranch
 
 .include "../io.inc65"
 
@@ -47,9 +49,19 @@
 .export _rd_init, _rd_check, _rd_find
 .export _rd_list, _rd_save, _rd_del, _rd_run, _rd_free
 .export _rd_memcpy
+.export _rd_pack
 
 .segment "BSS"
 range_end_lo: .res 1
+save_size:    .res 2
+pack_cursor:  .res 2
+pack_dest:    .res 2
+pack_best:    .res 2
+pack_size:    .res 2
+pack_index:   .res 1
+pack_done:    .res 1
+pack_total:   .res 1
+pack_pass:    .res 1
 
 ; ---------------------------------------------------------------------------
 ; RAMDisk constants
@@ -475,15 +487,18 @@ _rd_save:
     STA rd_dst
     LDA RD_FREE_HI
     STA rd_dst+1
+    LDA rd_size_lo
+    STA save_size
+    LDA rd_size_hi
+    STA save_size+1
     JSR _rd_memcpy
-
-    ; Advance free_ptr by size
+    ; memcpy consumes the size; retain it to advance the free pointer.
     LDA RD_FREE_LO
     CLC
-    ADC rd_size_lo
+    ADC save_size
     STA RD_FREE_LO
     LDA RD_FREE_HI
-    ADC rd_size_hi
+    ADC save_size+1
     STA RD_FREE_HI
 
     ; Increment num_files
@@ -633,6 +648,164 @@ _rd_free:
     LDA #<str_nofmt
     LDX #>str_nofmt
     JSR _acia_print_nl
+    RTS
+
+; Validate all extents before moving files in ascending storage order.
+; C=1 means the header or directory is inconsistent; no data was moved.
+_rd_pack:
+    JSR _rd_check
+    jcs @error
+    LDA RD_FREE_HI
+    CMP #>RD_DATA
+    jcc @error
+    BNE @check_upper
+    LDA RD_FREE_LO
+    CMP #<RD_DATA
+    jcc @error
+@check_upper:
+    LDA RD_FREE_HI
+    CMP #>RD_END_EXCL
+    BCC @start
+    jne @error
+    LDA RD_FREE_LO
+    jne @error
+@start:
+    STZ pack_pass
+@pass:
+    LDA #<RD_DATA
+    STA pack_cursor
+    STA pack_dest
+    LDA #>RD_DATA
+    STA pack_cursor+1
+    STA pack_dest+1
+    STZ pack_done
+@find:
+    LDA #$FF
+    STA pack_index
+    STZ pack_total
+    STZ rd_idx
+@scan:
+    JSR _rd_ptr_from_idx
+    LDY #RDE_FLAGS
+    LDA (rd_ptr),Y
+    AND #RDF_VALID
+    BEQ @next
+    INC pack_total
+    LDY #RDE_STOR_LO
+    LDA (rd_ptr),Y
+    STA rd_src
+    INY
+    LDA (rd_ptr),Y
+    STA rd_src+1
+    CMP pack_cursor+1
+    BCC @next
+    BNE @candidate
+    LDA rd_src
+    CMP pack_cursor
+    BCC @next
+@candidate:
+    LDA pack_index
+    CMP #$FF
+    BEQ @best
+    LDA rd_src+1
+    CMP pack_best+1
+    BCC @best
+    BNE @next
+    LDA rd_src
+    CMP pack_best
+    BCS @next
+@best:
+    LDA rd_src
+    STA pack_best
+    LDA rd_src+1
+    STA pack_best+1
+    LDA rd_idx
+    STA pack_index
+@next:
+    INC rd_idx
+    LDA rd_idx
+    CMP #RD_MAX_FILES
+    BNE @scan
+    LDA pack_total
+    CMP RD_NUM
+    jne @error
+    LDA pack_index
+    CMP #$FF
+    jeq @pass_done
+    STA rd_idx
+    JSR _rd_ptr_from_idx
+    LDY #RDE_SIZE_LO
+    LDA (rd_ptr),Y
+    STA pack_size
+    INY
+    LDA (rd_ptr),Y
+    STA pack_size+1
+    ORA pack_size
+    jeq @error
+    CLC
+    LDA pack_best
+    ADC pack_size
+    STA pack_cursor
+    LDA pack_best+1
+    ADC pack_size+1
+    STA pack_cursor+1
+    BCS @error
+    CMP RD_FREE_HI
+    BCC @extent_ok
+    BNE @error
+    LDA pack_cursor
+    CMP RD_FREE_LO
+    BCC @extent_ok
+    BNE @error
+@extent_ok:
+    LDA pack_pass
+    BEQ @advance
+    LDA pack_best
+    STA rd_src
+    LDA pack_best+1
+    STA rd_src+1
+    LDA pack_dest
+    STA rd_dst
+    LDA pack_dest+1
+    STA rd_dst+1
+    LDY #RDE_STOR_LO
+    LDA pack_dest
+    STA (rd_ptr),Y
+    INY
+    LDA pack_dest+1
+    STA (rd_ptr),Y
+    LDA pack_size
+    STA rd_size_lo
+    LDA pack_size+1
+    STA rd_size_hi
+    JSR _rd_memcpy
+@advance:
+    CLC
+    LDA pack_dest
+    ADC pack_size
+    STA pack_dest
+    LDA pack_dest+1
+    ADC pack_size+1
+    STA pack_dest+1
+    INC pack_done
+    JMP @find
+@pass_done:
+    LDA pack_done
+    CMP pack_total
+    BNE @error
+    LDA pack_pass
+    BNE @finish
+    INC pack_pass
+    JMP @pass
+@finish:
+    LDA pack_dest
+    STA RD_FREE_LO
+    LDA pack_dest+1
+    STA RD_FREE_HI
+    CLC
+    RTS
+@error:
+    SEC
     RTS
 
 ; ---------------------------------------------------------------------------

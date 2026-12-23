@@ -137,7 +137,8 @@ Output: `Firmware/output/MIN_ROM.bin` (16 KB 39SF010 bank image; firmware at `$C
 
 ### AppartusOS Build
 
-Full OS: ACIA + EWOZ/WozMon monitor + Intel HEX loader + interactive shell + RAM-disk FS.
+Full OS: ACIA + Intel HEX loader + interactive shell + BASIC + RAM-disk FS.
+WozMon remains available in the minimal build.
 
 ```bat
 cd Firmware
@@ -153,8 +154,8 @@ limitations are documented in the [firmware guide](Firmware/README.md).
 
 ### PicoVGA output
 
-Both builds initialize the PicoVGA text adapter at boot and mirror EWOZ
-characters to it. AppartusOS also offers the write-only `PICO` VFS device and the
+Both builds initialize the PicoVGA text adapter at boot. The minimal build mirrors
+EWOZ characters to it. AppartusOS offers the write-only `PICO` VFS device and the
 `PICO_PUTC`, `PICO_CLEAR`, `PICO_COLOR` and `PICO_CURSOR` jump-table calls.
 Their calling conventions and register constants are in
 [`kernel_api.inc`](Firmware/src/kernel_api.inc); the card's register and
