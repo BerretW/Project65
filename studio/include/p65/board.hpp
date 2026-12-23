@@ -1,11 +1,13 @@
 #pragma once
 
 #include "p65/gal.hpp"
+#include "p65/pga_sd_service.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -93,7 +95,7 @@ private:
 
 struct BoardPicoSprite {
     std::uint16_t x = 0;
-    std::uint8_t y = 0, color = 0;
+    std::uint8_t y = 0, color = 0, palette = 0;
     bool enabled = false, multicolor = false;
     std::array<std::uint8_t, 128> bitmap{};
 };
@@ -112,26 +114,69 @@ struct BoardSpriteCommand {
 };
 struct BoardPicoVga {
     static constexpr std::size_t cells = 1000;
-    static constexpr std::size_t spriteCount = 16;
+    static constexpr std::size_t spriteCount = 256;
+    static constexpr std::size_t pgaTileMapBytes = 64 * 64 * 2;
+    static constexpr std::size_t pgaTilesetBytes = 256 * 32;
+    static constexpr std::size_t pgaBitmapBytes = 640 * 480;
     std::array<std::uint8_t, cells> characters{}, attributes{};
-    std::array<BoardPicoSprite, spriteCount> sprites{};
+    std::vector<BoardPicoSprite> sprites = std::vector<BoardPicoSprite>(spriteCount);
     std::uint16_t address = 0;
     std::uint8_t x = 0, y = 0, color = 2, control = 5;
     bool colorMemory = false, spriteProtocol = true;
     BoardPicoVga();
     void reset();
+    void enablePgaSd(std::uint32_t sectorCount);
+    void attachPgaSd(std::unique_ptr<PgaSdService> service);
+    PgaSdService* sdService() { return sd_.get(); }
+    void tick();
     bool cursorVisible() const;
     void setSpriteProtocol(bool enabled);
     bool editCell(std::size_t index, std::uint8_t character, std::uint8_t attribute);
+    bool pgaGraphicsEnabled() const { return pgaGraphicsEnabled_; }
+    std::uint8_t pgaMode() const { return pgaConfig_[0]; }
+    std::uint8_t pgaLayerMask() const { return pgaConfig_[1]; }
+    std::uint8_t pgaHudTransparent() const { return pgaConfig_[2]; }
+    std::uint8_t pgaTextPalette() const { return pgaTextPalette_; }
+    std::uint16_t pgaScrollX(std::size_t layer) const { return pgaScrollX_[layer & 1]; }
+    std::uint16_t pgaScrollY(std::size_t layer) const { return pgaScrollY_[layer & 1]; }
+    std::uint16_t pgaPaletteColor(std::uint8_t palette, std::uint8_t index) const {
+        return pgaPalette_[palette & 15][index & 15];
+    }
+    std::uint8_t pgaTileMapByte(std::size_t layer, std::size_t offset) const;
+    std::uint8_t pgaTilesetByte(std::size_t offset) const;
+    std::uint8_t pgaBitmapByte(std::size_t offset) const;
+    std::uint8_t pgaSpritePalette(std::size_t id) const { return spritePalettes_[id & 0xff]; }
+    std::uint8_t pgaStatus() const { return pgaStatus_; }
     std::uint8_t peek(std::uint16_t reg) const;
     std::uint8_t read(std::uint16_t reg);
     void write(std::uint16_t reg, std::uint8_t value);
     std::optional<BoardSpriteCommand> takeSpriteEvent();
 private:
+    enum class ExtendedPacketState : std::uint8_t { Idle, Opcode, Length, Payload, PalettePayload };
     std::chrono::steady_clock::time_point started_;
     std::optional<std::uint8_t> opcode_;
     std::optional<BoardSpriteCommand> spriteEvent_;
     std::vector<std::uint8_t> packet_;
+    std::unique_ptr<PgaSdService> sd_;
+    PgaSdPacketDecoder sdDecoder_;
+    bool sdEscape_ = false;
+    std::uint8_t responseBank_ = 0;
+    std::vector<std::uint8_t> pgaTileMaps_ = std::vector<std::uint8_t>(2 * pgaTileMapBytes);
+    std::vector<std::uint8_t> pgaTileset_ = std::vector<std::uint8_t>(pgaTilesetBytes);
+    std::vector<std::uint8_t> pgaBitmap_ = std::vector<std::uint8_t>(pgaBitmapBytes);
+    std::array<std::uint8_t, spriteCount> spritePalettes_{};
+    std::array<std::array<std::uint16_t, 16>, 16> pgaPalette_{};
+    std::array<std::uint16_t, 2> pgaStagedScrollX_{}, pgaStagedScrollY_{};
+    std::array<std::uint16_t, 2> pgaScrollX_{}, pgaScrollY_{};
+    std::array<std::uint8_t, 4> pgaStagedConfig_{}, pgaConfig_{};
+    std::array<std::uint8_t, 128> pgaPacket_{};
+    std::array<std::uint8_t, 4> pgaPalettePacket_{};
+    std::uint32_t pgaCursor_ = 0;
+    std::uint8_t pgaTarget_ = 0, pgaGroup_ = 0, pgaOpcode_ = 0, pgaPacketLength_ = 0;
+    std::uint8_t pgaPacketPosition_ = 0, pgaPalettePosition_ = 0, pgaStatus_ = 0, pgaResult_ = 0;
+    std::uint8_t pgaResponseBank_ = 0, pgaTextPalette_ = 0;
+    bool pgaGraphicsEnabled_ = false, pgaEscapePending_ = false;
+    ExtendedPacketState pgaPacketState_ = ExtendedPacketState::Idle;
     void clear();
     void nextRow();
     void right();
@@ -139,6 +184,11 @@ private:
     void advance();
     void put(std::uint8_t value);
     bool receiveSprite(std::uint8_t value);
+    void receiveExtendedByte(std::uint8_t value);
+    void applyExtendedPacket();
+    std::uint8_t* pgaTarget(std::uint8_t target, std::size_t& size);
+    const std::uint8_t* pgaTarget(std::uint8_t target, std::size_t& size) const;
+    void initializePgaPalette();
     std::uint8_t attribute() const;
 };
 

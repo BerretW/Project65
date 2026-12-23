@@ -34,6 +34,7 @@ public:
     std::uint8_t read(std::span<std::uint8_t> data, std::uint16_t& count, bool& eof);
     std::uint8_t write(std::span<const std::uint8_t> data, std::uint16_t& count);
     std::uint8_t seek(std::uint32_t offset);
+    std::uint8_t unlink(std::string_view path);
     std::uint32_t fileSize() const;
     std::uint32_t filePosition() const;
     std::uint8_t stat(std::string_view path, PgaFatEntry& entry);

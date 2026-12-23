@@ -32,7 +32,7 @@ signals:
 
 private:
     enum class Stage { Idle, BinDelay, BinWrite, HexPrompt, HexWrite, HexResult,
-                       HexShell, HexDirectory, HexSave, BasicRecord, BasicRecordAck,
+                       HexShell, HexDirectory, HexSave, RamStart, Record, RecordAck,
                        BasicPrompt, BasicCharacter, BasicLine };
     void refreshPorts();
     void changeMode();

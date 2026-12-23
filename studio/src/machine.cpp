@@ -1,9 +1,11 @@
 #include "p65/machine.hpp"
 #include "p65/w65c02.hpp"
 #include "picovga_font.hpp"
+#include "pga_fat_volume.hpp"
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 
 namespace p65 {
 namespace {
@@ -190,6 +192,25 @@ std::optional<WatchHit> Machine::watchHit() const { return watchHit_; }
 
 void Machine::enableVideoLog(bool enabled) { board_.enableVideoLog(enabled); }
 void Machine::enableSpriteProtocol(bool enabled) { board_.picoVga().setSpriteProtocol(enabled); }
+void Machine::enableVolatilePgaSd(std::uint32_t sectorCount) {
+    if (!isV11Revision(board_.revision()) || !board_.picoVgaSlot())
+        throw std::invalid_argument("PGA2350 requires a configured V11 PicoVGA slot.");
+    if (board_.picoVga().sdService())
+        throw std::logic_error("A volatile SD card is already attached.");
+    auto service = std::make_unique<PgaSdService>(sectorCount);
+    {
+        PgaFatVolume volume(service->image());
+        const auto result = volume.format();
+        if (result != 0)
+            throw std::runtime_error("Cannot format volatile SD card (FatFs error " +
+                                     std::to_string(result) + ").");
+        bool unsupported = false;
+        const auto mountResult = volume.mount(unsupported);
+        if (mountResult != 0 || unsupported)
+            throw std::runtime_error("Volatile SD card is not FAT16 or FAT32.");
+    }
+    board_.picoVga().attachPgaSd(std::move(service));
+}
 void Machine::clearVideoLog() { board_.clearVideoLog(); }
 std::vector<VideoWrite> Machine::videoLog(std::size_t limit) const {
     const auto& log = board_.videoLog();
@@ -289,55 +310,164 @@ void Machine::renderVideo(std::span<std::uint32_t> pixels) const {
     if (pixels.size() != width * height)
         throw std::invalid_argument("PicoVGA frame must contain 320 x 240 pixels.");
     const auto& pico = board_.picoVga();
-    std::fill(pixels.begin(), pixels.end(), colors[(pico.color >> 4) & 7]);
-    const bool cursorOn = (pico.control & 1) && pico.cursorVisible();
-    for (std::size_t y = 0; y < 25; ++y) {
-        for (std::size_t x = 0; x < 40; ++x) {
-            const auto index = y * 40 + x;
-            const auto character = pico.characters[index];
-            std::array<std::uint8_t, 8> glyph{};
-            if (character >= 0x20 && character <= 0x7e) {
-                for (std::size_t row = 0; row < glyph.size(); ++row)
-                    glyph[row] = reverseBits(detail::basicFont[character][row]);
-            } else if (character == 0x7f) {
-                glyph.fill(0xff);
-            } else if (character >= 0xa0) {
-                glyph = detail::graphicsFont[character - 0xa0];
-            }
+    const bool pga = pico.pgaGraphicsEnabled();
+    const auto pgaColor = [&pico](std::uint8_t palette, std::uint8_t index) {
+        const auto color = pico.pgaPaletteColor(palette, index);
+        const auto red = ((color >> 8) & 7) * 255 / 7;
+        const auto green = ((color >> 4) & 7) * 255 / 7;
+        const auto blue = (color & 7) * 255 / 7;
+        return static_cast<std::uint32_t>((red << 16) | (green << 8) | blue);
+    };
+    std::fill(pixels.begin(), pixels.end(),
+        pga ? pgaColor(pico.pgaTextPalette(), 0) : colors[(pico.color >> 4) & 7]);
 
-            const auto attribute = pico.attributes[index];
-            const bool inverse = ((attribute & 8) != 0)
-                ^ (cursorOn && pico.x == x && pico.y == y);
-            const auto foreground = colors[attribute & 7];
-            const auto background = colors[(attribute >> 4) & 7];
-            for (std::size_t gy = 0; gy < 8; ++gy) {
-                const auto start = (border + y * 8 + gy) * width + x * 8;
-                for (std::size_t gx = 0; gx < 8; ++gx) {
-                    pixels[start + gx] = (((glyph[gy] & (0x80 >> gx)) != 0) ^ inverse)
-                        ? foreground : background;
+    if (pga) {
+        const auto mask = pico.pgaLayerMask();
+        if (pico.pgaMode() == 1 || pico.pgaMode() == 2) {
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                const auto offset = i * (pico.pgaMode() == 1 ? 2 : 1);
+                if (pico.pgaMode() == 1) {
+                    const auto greenBlue = pico.pgaBitmapByte(offset);
+                    const auto red = pico.pgaBitmapByte(offset + 1);
+                    const auto r = (red & 7) * 255 / 7;
+                    const auto g = ((greenBlue >> 4) & 7) * 255 / 7;
+                    const auto b = (greenBlue & 7) * 255 / 7;
+                    if (mask & 1) pixels[i] = (r << 16) | (g << 8) | b;
+                } else if (mask & 1) {
+                    const auto sourceOffset = (i / width * 2) * 640 + (i % width) * 2;
+                    const auto packed = pico.pgaBitmapByte(sourceOffset);
+                    const auto r = ((packed >> 5) & 7) * 255 / 7;
+                    const auto g = ((packed >> 2) & 7) * 255 / 7;
+                    constexpr std::array<std::uint8_t, 4> blueLevels{0, 2, 5, 7};
+                    const auto b = blueLevels[packed & 3] * 255 / 7;
+                    pixels[i] = (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+
+        const auto drawTileLayer = [&](std::size_t layer, std::uint8_t layerBit) {
+            if ((mask & layerBit) == 0) return;
+            const auto scrollX = pico.pgaScrollX(layer);
+            const auto scrollY = pico.pgaScrollY(layer);
+            for (std::size_t y = 0; y < height; ++y) {
+                const auto mapY = (y + scrollY) & 511;
+                for (std::size_t x = 0; x < width; ++x) {
+                    const auto mapX = (x + scrollX) & 511;
+                    const auto cell = (mapY / 8) * 64 + mapX / 8;
+                    const auto mapOffset = cell * 2;
+                    const auto tile = pico.pgaTileMapByte(layer, mapOffset);
+                    if (tile == 0) continue;
+                    const auto palette = pico.pgaTileMapByte(layer, mapOffset + 1) & 15;
+                    const auto tileByte = static_cast<std::size_t>(tile) * 32
+                        + (mapY & 7) * 4 + ((mapX & 7) / 2);
+                    const auto packed = pico.pgaTilesetByte(tileByte);
+                    const auto colorIndex = static_cast<std::uint8_t>(
+                        (mapX & 1) == 0 ? packed >> 4 : packed & 15);
+                    pixels[y * width + x] = pgaColor(palette, colorIndex);
+                }
+            }
+        };
+        drawTileLayer(0, 2);
+        drawTileLayer(1, 4);
+    }
+
+    const auto drawText = [&] {
+        const bool textEnabled = !pga || (pico.pgaLayerMask() & 32) != 0;
+        const bool cursorOn = (pico.control & 1) && pico.cursorVisible();
+        if (textEnabled) {
+            if (pga && !pico.pgaHudTransparent()) {
+                const auto background = pgaColor(pico.pgaTextPalette(), 0);
+                for (std::size_t y = 0; y < height; ++y) {
+                    if (y >= border && y < border + 25 * 8) continue;
+                    std::fill_n(pixels.begin() + y * width, width, background);
+                }
+            }
+            for (std::size_t y = 0; y < 25; ++y) {
+                for (std::size_t x = 0; x < 40; ++x) {
+                    const auto index = y * 40 + x;
+                    const auto character = pico.characters[index];
+                    std::array<std::uint8_t, 8> glyph{};
+                    if (character >= 0x20 && character <= 0x7e) {
+                        for (std::size_t row = 0; row < glyph.size(); ++row)
+                            glyph[row] = reverseBits(detail::basicFont[character][row]);
+                    } else if (character == 0x7f) {
+                        glyph.fill(0xff);
+                    } else if (character >= 0xa0) {
+                        glyph = detail::graphicsFont[character - 0xa0];
+                    }
+
+                    const auto attribute = pico.attributes[index];
+                    const bool inverse = !pga && (((attribute & 8) != 0)
+                        ^ (cursorOn && pico.x == x && pico.y == y));
+                    const auto foreground = pga ? pgaColor(pico.pgaTextPalette(), attribute & 15)
+                        : colors[attribute & 7];
+                    const auto background = pga ? pgaColor(pico.pgaTextPalette(), (attribute >> 4) & 15)
+                        : colors[(attribute >> 4) & 7];
+                    for (std::size_t gy = 0; gy < 8; ++gy) {
+                        const auto start = (border + y * 8 + gy) * width + x * 8;
+                        for (std::size_t gx = 0; gx < 8; ++gx) {
+                            const bool foregroundPixel = (((glyph[gy] & (0x80 >> gx)) != 0) ^ inverse);
+                            if (pga && pico.pgaHudTransparent() && !foregroundPixel) continue;
+                            pixels[start + gx] = foregroundPixel ? foreground : background;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    if (!pga) drawText();
+
+    if (!pga || (pico.pgaLayerMask() & 8)) {
+        for (std::size_t id = 0; id < 128; ++id) {
+            const auto& sprite = pico.sprites[id];
+            if (!sprite.enabled) continue;
+            for (std::size_t sy = 0; sy < 16; ++sy) {
+                for (std::size_t sx = 0; sx < 16; ++sx) {
+                    const auto x = static_cast<std::size_t>(sprite.x) + sx;
+                    const auto y = static_cast<std::size_t>(sprite.y) + sy;
+                    if (x >= width || y >= height) continue;
+                    std::uint8_t color = sprite.color;
+                    if (sprite.multicolor) {
+                        const auto byte = sprite.bitmap[sy * 8 + sx / 2];
+                        const auto index = static_cast<std::uint8_t>(sx % 2 == 0 ? byte >> 4 : byte & 15);
+                        if (pga) {
+                            if (index == 0) continue;
+                            color = index;
+                        } else {
+                            if (index < 1 || index > 8) continue;
+                            color = index - 1;
+                        }
+                    } else if ((sprite.bitmap[sy * 2 + sx / 8] & (0x80 >> (sx % 8))) == 0) {
+                        continue;
+                    }
+                    pixels[y * width + x] = pga ? pgaColor(sprite.palette, color)
+                        : colors[color & 7];
                 }
             }
         }
     }
-
-    for (const auto& sprite : pico.sprites) {
-        if (!sprite.enabled) continue;
-        for (std::size_t sy = 0; sy < 16; ++sy) {
-            for (std::size_t sx = 0; sx < 16; ++sx) {
-                const auto x = static_cast<std::size_t>(sprite.x) + sx;
-                const auto y = static_cast<std::size_t>(sprite.y) + sy;
-                if (x >= width || y >= height) continue;
-                std::uint8_t color = sprite.color;
-                if (sprite.multicolor) {
-                    const auto byte = sprite.bitmap[sy * 8 + sx / 2];
-                    const auto index = static_cast<std::uint8_t>(sx % 2 == 0 ? byte >> 4 : byte & 15);
-                    if (index < 1 || index > 8) continue;
-                    color = index - 1;
-                } else if ((sprite.bitmap[sy * 2 + sx / 8] & (0x80 >> (sx % 8))) == 0) {
-                    continue;
+    if (pga && (pico.pgaLayerMask() & 16)) {
+        for (std::size_t id = 128; id < pico.sprites.size(); ++id) {
+            const auto& sprite = pico.sprites[id];
+            if (!sprite.enabled) continue;
+            for (std::size_t sy = 0; sy < 16; ++sy) {
+                for (std::size_t sx = 0; sx < 16; ++sx) {
+                    const auto x = static_cast<std::size_t>(sprite.x) + sx;
+                    const auto y = static_cast<std::size_t>(sprite.y) + sy;
+                    if (x >= width || y >= height) continue;
+                    std::uint8_t color = sprite.color;
+                    if (sprite.multicolor) {
+                        const auto byte = sprite.bitmap[sy * 8 + sx / 2];
+                        color = static_cast<std::uint8_t>(sx % 2 == 0 ? byte >> 4 : byte & 15);
+                        if (color == 0) continue;
+                    } else if ((sprite.bitmap[sy * 2 + sx / 8] & (0x80 >> (sx % 8))) == 0) {
+                        continue;
+                    }
+                    pixels[y * width + x] = pgaColor(sprite.palette, color);
                 }
-                pixels[y * width + x] = colors[color & 7];
             }
+
+            if (pga) drawText();
         }
     }
 }

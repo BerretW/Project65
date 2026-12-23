@@ -44,10 +44,16 @@ if not exist "%WINDEPLOYQT%" (
     echo ERROR: windeployqt.exe was not found at "%WINDEPLOYQT%".
     exit /b 1
 )
-"%WINDEPLOYQT%" --release --no-translations "%OUTPUT%\p65studio.exe"
+"%WINDEPLOYQT%" --release --compiler-runtime --force --no-translations "%OUTPUT%\p65studio.exe"
 if errorlevel 1 (
     echo ERROR: Qt deployment failed.
     exit /b 1
+)
+
+for /f "delims=" %%I in ('powershell -NoProfile -Command "Get-ChildItem -LiteralPath 'C:\Program Files\Microsoft Visual Studio' -Directory -Recurse -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName"') do set "VC_REDIST=%%I"
+if defined VC_REDIST (
+    copy /y "%VC_REDIST%\msvcp140*.dll" "%OUTPUT%\" >nul
+    copy /y "%VC_REDIST%\vcruntime140*.dll" "%OUTPUT%\" >nul
 )
 
 echo.

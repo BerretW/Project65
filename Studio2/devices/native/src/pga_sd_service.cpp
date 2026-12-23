@@ -9,6 +9,7 @@ namespace p65 {
 namespace {
 constexpr std::uint8_t malformed = 1, wrongOwner = 2, rangeError = 3, incomplete = 4;
 constexpr std::uint8_t invalidPath = 5, invalidHandle = 6, ioError = 7, fatError = 8;
+constexpr std::uint8_t isDirectory = 12;
 
 std::uint16_t word(std::span<const std::uint8_t> bytes) {
     return static_cast<std::uint16_t>(bytes[0] | (std::uint16_t{bytes[1]} << 8));
@@ -348,6 +349,18 @@ std::uint8_t PgaSdService::execute() {
         if (owner_ != Owner::File) return wrongOwner;
         if (!volume_->directoryOpen()) return invalidHandle;
         return fatStatus(volume_->closeDirectory());
+    case 46: {
+        if (owner_ != Owner::File) return wrongOwner;
+        if (!validPath(payload, false)) return invalidPath;
+        if (volume_->fileOpen() || volume_->directoryOpen()) return invalidHandle;
+        const auto path = std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size());
+        PgaFatEntry entry;
+        const auto result = fatStatus(volume_->stat(path, entry));
+        if (result) return result;
+        if (entry.attributes & 0x10) return isDirectory;
+        uploading_ = false;
+        return fatStatus(volume_->unlink(path));
+    }
     default:
         return malformed;
     }

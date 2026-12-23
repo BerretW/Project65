@@ -5,7 +5,7 @@
 
 .importzp os_ptr
 .import _acia_putc
-.export _sd_command, _sd_list, _sd_open, _sd_io, _sd_fill, _sd_close, _sd_cleanup, sd_buffer
+.export _sd_command, _sd_list, _sd_open, _sd_mount, _sd_ack, _sd_io, _sd_fill, _sd_close, _sd_cleanup, sd_buffer
 
 PICO_DATA = $C0F0
 PICO_RESPONSE = $C0FE
@@ -215,6 +215,18 @@ _sd_open:
 :
     STA sd_open_op
     STX sd_path_len
+    JSR _sd_mount
+    jcs _sd_failed
+    LDX sd_path_len
+    LDA sd_open_op
+    JSR _sd_command
+    BCS _sd_cleanup
+    JSR _sd_ack
+    BCS _sd_cleanup
+    CLC
+    RTS
+
+_sd_mount:
     LDA sd_mounted
     jne _sd_failed
     LDA PICO_API
@@ -230,15 +242,9 @@ _sd_open:
     INC sd_mounted
     LDA #32
     JSR _sd_empty
-    BCS _sd_cleanup
+    jcs _sd_cleanup
     JSR _sd_ack
-    BCS _sd_cleanup
-    LDX sd_path_len
-    LDA sd_open_op
-    JSR _sd_command
-    BCS _sd_cleanup
-    JSR _sd_ack
-    BCS _sd_cleanup
+    jcs _sd_cleanup
     CLC
     RTS
 

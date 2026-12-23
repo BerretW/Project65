@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Project65Studio VERSION 0.1.0 LANGUAGES CXX)
+project(Project65Studio VERSION 0.1.0 LANGUAGES C CXX)
 
 option(P65_BUILD_GUI "Build the Qt 6 desktop debugger" ON)
 option(P65_CPU_ONLY "Build the standalone C++ CPU and its tests only" OFF)
@@ -25,8 +25,20 @@ file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated/p65")
 configure_file(src/gal_default.hpp.in
     "${CMAKE_CURRENT_BINARY_DIR}/generated/p65/gal_default.hpp" @ONLY)
 
-add_library(EmulatorCore STATIC src/board.cpp src/gal.cpp src/machine.cpp src/disassembler.cpp src/intel_hex.cpp src/prg.cpp src/srecord.cpp)
-target_include_directories(EmulatorCore PUBLIC include PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated/p65")
+add_library(EmulatorCore STATIC
+    src/board.cpp src/gal.cpp src/machine.cpp src/disassembler.cpp
+    src/intel_hex.cpp src/prg.cpp src/srecord.cpp
+    ../Studio2/devices/native/src/pga_fat_volume.cpp
+    ../Studio2/devices/native/src/pga_sd_service.cpp
+    ../Studio2/devices/native/third_party/fatfs/ff.c
+)
+target_include_directories(EmulatorCore
+    PUBLIC include ../Studio2/devices/native/include
+    PRIVATE src
+        ../Studio2/devices/native/src
+        ../Studio2/devices/native/third_party/fatfs
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/p65"
+)
 target_link_libraries(EmulatorCore PUBLIC p65cpu)
 
 add_executable(p65studio-cli src/cli.cpp src/cli_session.cpp)
@@ -41,6 +53,10 @@ endif()
 
 if(BUILD_TESTING)
     add_executable(p65board-tests tests/board_test.cpp)
+    target_include_directories(p65board-tests PRIVATE
+        ../Studio2/devices/native/src
+        ../Studio2/devices/native/third_party/fatfs
+    )
     target_link_libraries(p65board-tests PRIVATE EmulatorCore)
     add_test(NAME board COMMAND p65board-tests)
     add_executable(p65core-tests tests/machine_test.cpp)

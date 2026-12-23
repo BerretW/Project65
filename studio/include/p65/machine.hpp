@@ -94,6 +94,7 @@ public:
     std::optional<WatchHit> watchHit() const;
     void enableVideoLog(bool enabled);
     void enableSpriteProtocol(bool enabled);
+    void enableVolatilePgaSd(std::uint32_t sectorCount = 131072);
     void clearVideoLog();
     std::vector<VideoWrite> videoLog(std::size_t limit) const;
     std::vector<SpriteCommand> spriteLog(std::size_t limit) const;

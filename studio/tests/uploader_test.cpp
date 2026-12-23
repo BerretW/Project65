@@ -66,6 +66,8 @@ int main(int argc, char** argv) {
                     response = device == Device::Hex ? "iHEX OK.\r\n> " : "?iHEX chksum.\r\n> ";
                 else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
                 else if (data == "SAVE PROGRAM1 3000 0001\r") response = "Saved.\r\n> ";
+                else if (data == "GO 1800\r") response = "Starting RAM.\r\n";
+                else if (data.startsWith(':')) response = ".";
             } else if (device == Device::BasicFast || device == Device::BasicFastError || device == Device::BasicFull) {
                 if (data == "LOAD\r") response = "Send iHEX for internal RAM $0000-$7FFF (ESC=abort)...\r\n";
                 else if (data.startsWith(":00000001FF")) response = "\r\niHEX OK.\r\n> ";
@@ -160,6 +162,19 @@ int main(int argc, char** argv) {
         require(sent.size() == 8193 && sent.front() == 'w' && sent.mid(1) == QByteArray(8192, '\x5a'),
                 "binary upload exact bytes");
         require(result.contains("not confirmed"), "binary is not falsely acknowledged");
+        done = false; sent.clear(); device = Device::Hex;
+        const auto largeBin = fixture(directory, "shmup.bin", QByteArray(8193, '\x5A'));
+        require(uploader.startUpload(largeBin), "start large flat binary");
+        require(waitFor([&] { return done; }) && success, "large binary uploaded through Intel HEX");
+        require(sent.startsWith("LOAD\r:10180000") && !sent.contains("DIR\r") && !sent.contains("SAVE ")
+                && sent.endsWith("GO 1800\r"), "large binary starts in RAM without a disk copy");
+        const auto game = fixture(directory, "game.hex", sent.mid(5, sent.indexOf("GO ") - 5));
+        done = false; sent.clear();
+        require(uploader.startUpload(game) && waitFor([&] { return done; }) && success
+                && sent.endsWith("GO 1800\r"), "large HEX uses the same direct start");
+        done = false; sent.clear();
+        const auto tooBig = fixture(directory, "overflow.bin", QByteArray(0x4601, 'A'));
+        require(!uploader.startUpload(tooBig) && sent.isEmpty(), "protect the OS stack from oversized BIN");
         done = false; sent.clear();
         require(uploader.startUpload(bin), "start binary before input failure");
         uploader.emulatorInputFailed("input queue full");

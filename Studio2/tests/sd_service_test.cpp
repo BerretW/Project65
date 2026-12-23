@@ -34,7 +34,11 @@ void done(PgaSdService& sd) {
 }
 
 void error(PgaSdService& sd, std::uint8_t code) {
-    check((sd.response(4) & 3) == 3 && sd.response(5) == code, "unexpected error");
+    if ((sd.response(4) & 3) != 3 || sd.response(5) != code)
+        throw std::runtime_error("unexpected error (status " +
+            std::to_string(sd.response(4) & 3) + ", code " +
+            std::to_string(sd.response(5)) + ", expected " +
+            std::to_string(code) + ")");
 }
 
 void ack(PgaSdService& sd) {
@@ -301,6 +305,10 @@ void testFileCommands() {
     run(sd, 37, {4, 0}); done(sd);
     submit(sd, 1, {3, 0}); check(sd.response(6) == 67, "append did not survive remount");
     ack(sd);
+    run(sd, 41); done(sd); ack(sd);
+    run(sd, 46, path); done(sd); ack(sd);
+    run(sd, 34, path); error(sd, 8);
+    submit(sd, 3, {5}); check(sd.response(6) == 4, "REMOVE left the file present"); ack(sd);
     sd.reset();
     check(sd.response(4) == 0, "reset did not release FILE ownership");
 }

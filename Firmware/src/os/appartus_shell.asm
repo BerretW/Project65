@@ -14,6 +14,7 @@
 ;   SAVE <n> <a> <s> [DATA] - save RAM to RAMDisk, optionally marked as data
 ;   DEL  <name>      - delete file from RAMDisk
 ;   RUN  <name>      - run file from RAMDisk (program may RTS back)
+;   GO <hex>         - call a program in working RAM without a disk copy
 ;   RESET            - soft reset (jump to $FF00)
 ;
 ; Command-line syntax notes:
@@ -46,7 +47,7 @@
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
-.import _basic_main, _basic_sd_run, _tick_irq, _sd_list
+.import _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save, _basic_sd_repl, _tick_irq, _sd_list
 .if P65_ENABLE_PACK
 .import _rd_pack, _fio_files_open
 .endif
@@ -190,6 +191,16 @@ _shell_loop:
     BNE @no_sdrun
     JMP _cmd_sdrun
 @no_sdrun:
+    JSR _str_cmp_P
+    .byte "SDLOAD",0
+    BNE @no_sdload
+    JMP _cmd_sdload
+@no_sdload:
+    JSR _str_cmp_P
+    .byte "SDSAVE",0
+    BNE @no_sdsave
+    JMP _cmd_sdsave
+@no_sdsave:
     ; FORMAT
     JSR _str_cmp_P
     .byte "FORMAT",0
@@ -224,6 +235,11 @@ _shell_loop:
     BNE @no_run
     JMP _cmd_run
 @no_run:
+    JSR _str_cmp_P
+    .byte "GO",0
+    BNE @no_go
+    JMP _cmd_go
+@no_go:
 
     ; BASIC
     JSR _str_cmp_P
@@ -257,6 +273,14 @@ _cmd_sddir:
     BRA _cmd_sd_path
 _cmd_sdrun:
     LDA #1
+    STA sd_action
+    BRA _cmd_sd_path
+_cmd_sdload:
+    LDA #2
+    STA sd_action
+    BRA _cmd_sd_path
+_cmd_sdsave:
+    LDA #3
     STA sd_action
     BRA _cmd_sd_path
 _cmd_sd_path:
@@ -303,7 +327,22 @@ _cmd_sd_path:
     TAX
 @list:
     LDA sd_action
+    CMP #0
     BEQ @directory
+    CMP #1
+    BEQ @run
+    CMP #2
+    BEQ @load
+    JSR _basic_sd_save
+    JMP _shell_loop
+@load:
+    JSR _basic_sd_load
+    BCS @error
+    LDA #<str_sd_loaded
+    LDX #>str_sd_loaded
+    JSR _acia_print_nl
+    JMP _basic_sd_repl
+@run:
     JSR _basic_sd_run
     BRA @result
 @directory:
@@ -369,11 +408,11 @@ _cmd_pack:
 
 ; DUMP start end, inclusive; only internal RAM and ROM are read.
 _cmd_dump:
-    JSR _dump_arg
+    JSR _hex_arg
     jcs @bad
     STA rd_src
     STX rd_src+1
-    JSR _dump_arg
+    JSR _hex_arg
     jcs @bad
     STA dump_end
     STX dump_end+1
@@ -463,7 +502,7 @@ _cmd_dump:
     JSR _acia_print_nl
     JMP _shell_loop
 
-_dump_arg:
+_hex_arg:
     JSR _tok_next
     LDX #0
 @check:
@@ -621,6 +660,38 @@ _cmd_del:
     LDX #>str_notfound
     JSR _acia_print_nl
     JMP _shell_loop
+@bad:
+    LDA #<str_bad_args
+    LDX #>str_bad_args
+    JSR _acia_print_nl
+    JMP _shell_loop
+
+.import __BSS_RUN__, __BSS_SIZE__
+.assert __BSS_RUN__ + __BSS_SIZE__ <= $1800, lderror, "OS overlaps GO program area"
+_cmd_go:
+    LDA cmd_overflow
+    BNE @bad
+    JSR _hex_arg
+    BCS @bad
+    CPX #$18
+    BCC @bad
+    CPX #$5E
+    BCS @bad
+    STA os_ptr
+    STX os_ptr+1
+    JSR _tok_next
+    LDA cmd_token
+    BNE @bad
+    LDA #<str_start
+    LDX #>str_start
+    JSR _acia_print_nl
+    JSR @call
+    LDA #<str_prog_ret
+    LDX #>str_prog_ret
+    JSR _acia_print_nl
+    JMP _shell_loop
+@call:
+    JMP (os_ptr)
 @bad:
     LDA #<str_bad_args
     LDX #>str_bad_args
@@ -965,12 +1036,13 @@ str_sd_error:
 str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
-    .byte "HELP VER DIR SDDIR SDRUN FREE "
+    .byte "HELP VER DIR SDDIR SDRUN SDLOAD SDSAVE FREE "
 .if P65_ENABLE_PACK
     .byte "PACK "
 .endif
     .byte "DUMP FORMAT LOAD",13,10
-    .byte "SAVE DEL RUN BASIC RESET",13,10
+    .byte "SAVE DEL RUN GO <1800-5DFF> BASIC RESET",13,10
+    .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10,0
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
@@ -1004,6 +1076,8 @@ str_run_err:
     .byte "?Run error.",0
 str_prog_ret:
     .byte "Done.",0
+str_start:
+    .byte "Starting RAM.",0
 str_bad_args:
     .byte "?Args.",0
 str_unknown:

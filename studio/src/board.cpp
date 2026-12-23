@@ -309,11 +309,45 @@ bool BoardAcia::tick(std::uint32_t cycles) {
 }
 
 BoardPicoVga::BoardPicoVga() { reset(); }
+void BoardPicoVga::initializePgaPalette() {
+    static constexpr std::array<std::uint16_t, 8> colors{
+        0x000, 0x700, 0x070, 0x770, 0x007, 0x707, 0x077, 0x777};
+    for (auto& palette : pgaPalette_) {
+        std::copy(colors.begin(), colors.end(), palette.begin());
+        for (std::uint16_t shade = 0; shade < 8; ++shade) {
+            const auto level = static_cast<std::uint16_t>(shade);
+            palette[shade + 8] = static_cast<std::uint16_t>((level << 8) | (level << 4) | level);
+        }
+    }
+}
 void BoardPicoVga::reset() {
-    characters.fill(' '); attributes.fill(2); sprites = {};
+    characters.fill(' '); attributes.fill(2);
+    std::fill(sprites.begin(), sprites.end(), BoardPicoSprite{});
     address = 0; x = y = 0; color = 2; control = 5; colorMemory = false;
     opcode_.reset(); spriteEvent_.reset(); packet_.clear(); started_ = std::chrono::steady_clock::now();
+    sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
+    initializePgaPalette();
+    spritePalettes_.fill(0);
+    pgaStagedScrollX_.fill(0); pgaStagedScrollY_.fill(0);
+    pgaScrollX_.fill(0); pgaScrollY_.fill(0);
+    pgaStagedConfig_.fill(0); pgaConfig_.fill(0);
+    pgaCursor_ = 0; pgaTarget_ = pgaGroup_ = pgaOpcode_ = pgaPacketLength_ = 0;
+    pgaPacketPosition_ = pgaPalettePosition_ = pgaStatus_ = pgaResult_ = 0;
+    pgaResponseBank_ = pgaTextPalette_ = 0;
+    pgaGraphicsEnabled_ = pgaEscapePending_ = false;
+    pgaPacketState_ = ExtendedPacketState::Idle;
+    if (sd_) sd_->reset();
 }
+void BoardPicoVga::enablePgaSd(std::uint32_t sectorCount) {
+    attachPgaSd(std::make_unique<PgaSdService>(sectorCount));
+}
+void BoardPicoVga::attachPgaSd(std::unique_ptr<PgaSdService> service) {
+    if (!service) throw std::invalid_argument("PGA SD service is required");
+    sd_ = std::move(service);
+    sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
+    opcode_.reset(); packet_.clear();
+}
+void BoardPicoVga::tick() { if (sd_) sd_->poll(); }
 bool BoardPicoVga::cursorVisible() const {
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - started_).count();
@@ -321,12 +355,50 @@ bool BoardPicoVga::cursorVisible() const {
 }
 void BoardPicoVga::setSpriteProtocol(bool enabled) {
     if (spriteProtocol != enabled) {
-        spriteProtocol = enabled; opcode_.reset(); spriteEvent_.reset(); packet_.clear(); sprites = {};
+        spriteProtocol = enabled; opcode_.reset(); spriteEvent_.reset(); packet_.clear();
+        std::fill(sprites.begin(), sprites.end(), BoardPicoSprite{});
+        sdEscape_ = false;
     }
 }
 bool BoardPicoVga::editCell(std::size_t i, std::uint8_t ch, std::uint8_t attr) {
     if (i >= cells) return false;
     characters[i] = ch; attributes[i] = attr; return true;
+}
+std::uint8_t BoardPicoVga::pgaTileMapByte(std::size_t layer, std::size_t offset) const {
+    return layer < 2 && offset < pgaTileMapBytes
+        ? pgaTileMaps_[layer * pgaTileMapBytes + offset] : 0xff;
+}
+std::uint8_t BoardPicoVga::pgaTilesetByte(std::size_t offset) const {
+    return offset < pgaTileset_.size() ? pgaTileset_[offset] : 0xff;
+}
+std::uint8_t BoardPicoVga::pgaBitmapByte(std::size_t offset) const {
+    return offset < pgaBitmap_.size() ? pgaBitmap_[offset] : 0xff;
+}
+std::uint8_t* BoardPicoVga::pgaTarget(std::uint8_t target, std::size_t& size) {
+    switch (target) {
+    case 0:
+        size = pgaStagedConfig_[0] == 1 ? 320 * 240 * 2
+            : pgaStagedConfig_[0] == 2 ? pgaBitmap_.size() : 0;
+        return pgaBitmap_.data();
+    case 1: case 2:
+        size = pgaTileMapBytes;
+        return pgaTileMaps_.data() + (target - 1) * pgaTileMapBytes;
+    case 3: size = pgaTileset_.size(); return pgaTileset_.data();
+    default: size = 0; return nullptr;
+    }
+}
+const std::uint8_t* BoardPicoVga::pgaTarget(std::uint8_t target, std::size_t& size) const {
+    switch (target) {
+    case 0:
+        size = pgaStagedConfig_[0] == 1 ? 320 * 240 * 2
+            : pgaStagedConfig_[0] == 2 ? pgaBitmap_.size() : 0;
+        return pgaBitmap_.data();
+    case 1: case 2:
+        size = pgaTileMapBytes;
+        return pgaTileMaps_.data() + (target - 1) * pgaTileMapBytes;
+    case 3: size = pgaTileset_.size(); return pgaTileset_.data();
+    default: size = 0; return nullptr;
+    }
 }
 std::uint8_t BoardPicoVga::attribute() const { return (color & 0x77) | ((control & 2) ? 8 : 0); }
 void BoardPicoVga::clear() { characters.fill(' '); attributes.fill(color & 0x77); x = y = 0; }
@@ -341,7 +413,20 @@ void BoardPicoVga::right() { if (++x == 40) { x = 0; nextRow(); } }
 void BoardPicoVga::left() { if (x) --x; else if (y) { x = 39; --y; } }
 void BoardPicoVga::advance() { if (++address >= cells) address = 0; }
 std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
-    switch (reg & 7) {
+    const auto index = reg & 15;
+    if (index == 14) {
+        if (sd_ && responseBank_ >= 4 && responseBank_ <= 6) return sd_->response(responseBank_);
+        switch (sd_ ? responseBank_ : pgaResponseBank_) {
+        case 0: return 255;
+        case 1: return pgaStatus_;
+        case 2: return pgaResult_;
+        case 3: return 0;
+        default: return 0xff;
+        }
+    }
+    if (index == 15) return sd_ ? 0xa5 : 0xa4;
+    if (sd_ && index >= 8) return 0xff;
+    switch (index & 7) {
     case 0: {
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started_).count();
         return static_cast<std::uint8_t>(0x80 | (us % 16667 >= 15238 ? 1 : 0));
@@ -353,10 +438,26 @@ std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
     }
 }
 std::uint8_t BoardPicoVga::read(std::uint16_t reg) {
-    auto value = peek(reg); if ((reg & 7) == 3) advance(); return value;
+    auto value = peek(reg);
+    if ((!sd_ || (reg & 15) < 8) && (reg & 7) == 3) advance();
+    return value;
 }
 void BoardPicoVga::write(std::uint16_t reg, std::uint8_t value) {
-    switch (reg & 7) {
+    const auto index = reg & 15;
+    if (index == 14) {
+        if (sd_) {
+            if (value <= 8) responseBank_ = value;
+        } else if (value <= 3) {
+            pgaResponseBank_ = value;
+        }
+        return;
+    }
+    if (index == 15) {
+        if (value < 16) pgaTextPalette_ = value;
+        return;
+    }
+    if (sd_ && index >= 8) return;
+    switch (index & 7) {
     case 0: put(value); break;
     case 1: address = (address & 0x300) | value; break;
     case 2: address = (address & 0xff) | ((value & 3) << 8); colorMemory = value & 0x80; break;
@@ -387,7 +488,7 @@ bool BoardPicoVga::receiveSprite(std::uint8_t v) {
     const std::size_t size = op == 1 ? 38 : op == 2 ? 5 : 133;
     if (packet_.size() == size) {
         const auto px = std::uint16_t(packet_[1] | (packet_[2] << 8));
-        const bool valid = packet_[0] < sprites.size() && packet_[2] <= 1
+        const bool valid = packet_[2] <= 1
             && px < 320 && packet_[3] < 240;
         BoardSpriteCommand e;
         e.opcode = op; e.sprite = packet_[0]; e.x = px; e.y = packet_[3];
@@ -399,8 +500,9 @@ bool BoardPicoVga::receiveSprite(std::uint8_t v) {
         spriteEvent_ = e;
         if (valid) {
             auto& s = sprites[packet_[0]]; s.x = px; s.y = packet_[3];
+            s.palette = spritePalettes_[packet_[0]];
             if (op == 1) {
-                s.multicolor = false; s.color = packet_[4] & 7;
+                s.multicolor = false; s.color = packet_[4] & 15;
                 std::copy_n(packet_.begin() + 5, 32, s.bitmap.begin()); s.enabled = packet_[37] != 0;
             } else if (op == 2) s.enabled = packet_[4] != 0;
             else {
@@ -412,7 +514,212 @@ bool BoardPicoVga::receiveSprite(std::uint8_t v) {
     }
     return true;
 }
+void BoardPicoVga::receiveExtendedByte(std::uint8_t value) {
+    if (pgaPacketState_ == ExtendedPacketState::Opcode) {
+        pgaOpcode_ = value;
+        pgaPacketState_ = ExtendedPacketState::Length;
+        return;
+    }
+    if (pgaPacketState_ == ExtendedPacketState::Length) {
+        pgaPacketLength_ = value;
+        pgaPacketPosition_ = 0;
+        if (value == 0) {
+            applyExtendedPacket();
+            pgaPacketState_ = ExtendedPacketState::Idle;
+        } else {
+            pgaPacketState_ = ExtendedPacketState::Payload;
+        }
+        return;
+    }
+    if (pgaPacketState_ == ExtendedPacketState::PalettePayload) {
+        const auto expected = pgaOpcode_ == 6 ? 4 : 2;
+        if (pgaPalettePosition_ < pgaPalettePacket_.size())
+            pgaPalettePacket_[pgaPalettePosition_] = value;
+        ++pgaPalettePosition_;
+        if (pgaPalettePosition_ == expected) {
+            if (pgaOpcode_ == 6 && pgaPalettePacket_[0] < 16 && pgaPalettePacket_[1] < 16
+                && (pgaPalettePacket_[2] & 0x88) == 0 && (pgaPalettePacket_[3] & 0xf8) == 0) {
+                pgaPalette_[pgaPalettePacket_[0]][pgaPalettePacket_[1]]
+                    = static_cast<std::uint16_t>((pgaPalettePacket_[3] << 8) | pgaPalettePacket_[2]);
+            } else if (pgaOpcode_ == 7 && pgaPalettePacket_[1] < 16) {
+                spritePalettes_[pgaPalettePacket_[0]] = pgaPalettePacket_[1];
+                sprites[pgaPalettePacket_[0]].palette = pgaPalettePacket_[1];
+            } else {
+                pgaStatus_ = 2;
+            }
+            pgaPacketState_ = ExtendedPacketState::Idle;
+        }
+        return;
+    }
+    if (pgaPacketPosition_ < pgaPacket_.size())
+        pgaPacket_[pgaPacketPosition_] = value;
+    ++pgaPacketPosition_;
+    if (pgaPacketPosition_ == pgaPacketLength_) {
+        applyExtendedPacket();
+        pgaPacketState_ = ExtendedPacketState::Idle;
+    }
+}
+void BoardPicoVga::applyExtendedPacket() {
+    pgaStatus_ = 0;
+    if (pgaGroup_ != 8) return;
+    const auto length = pgaPacketLength_;
+    const auto byteAt = [this](std::size_t index) { return pgaPacket_[index]; };
+    switch (pgaOpcode_) {
+    case 0:
+        if (length != 3 || byteAt(0) > 2 || byteAt(1) > 63 || byteAt(2) > 1) {
+            pgaStatus_ = 2;
+            return;
+        }
+        std::copy_n(pgaPacket_.begin(), 3, pgaStagedConfig_.begin());
+        break;
+    case 1:
+        if (length != 5 || byteAt(0) > 1) {
+            pgaStatus_ = 2;
+            return;
+        }
+        {
+            const auto scrollX = static_cast<std::uint16_t>(byteAt(1) | (byteAt(2) << 8));
+            const auto scrollY = static_cast<std::uint16_t>(byteAt(3) | (byteAt(4) << 8));
+            if (scrollX > 511 || scrollY > 511) {
+                pgaStatus_ = 2;
+                return;
+            }
+            pgaStagedScrollX_[byteAt(0)] = scrollX;
+            pgaStagedScrollY_[byteAt(0)] = scrollY;
+        }
+        break;
+    case 2:
+        if (length != 0) {
+            pgaStatus_ = 2;
+            return;
+        }
+        pgaConfig_ = pgaStagedConfig_;
+        pgaScrollX_ = pgaStagedScrollX_;
+        pgaScrollY_ = pgaStagedScrollY_;
+        pgaGraphicsEnabled_ = true;
+        break;
+    case 3:
+        if (length != 4 || byteAt(0) > 3) {
+            pgaStatus_ = 2;
+            return;
+        }
+        pgaTarget_ = byteAt(0);
+        pgaCursor_ = static_cast<std::uint32_t>(byteAt(1))
+            | (static_cast<std::uint32_t>(byteAt(2)) << 8)
+            | (static_cast<std::uint32_t>(byteAt(3)) << 16);
+        {
+            std::size_t size = 0;
+            pgaTarget(pgaTarget_, size);
+            if (pgaCursor_ > size) pgaStatus_ = 2;
+        }
+        break;
+    case 4: {
+        if (length == 0 || length > 128) {
+            pgaStatus_ = 2;
+            return;
+        }
+        std::size_t size = 0;
+        auto* target = pgaTarget(pgaTarget_, size);
+        if (!target || (pgaTarget_ == 0 && pgaStagedConfig_[0] == 0)
+            || pgaCursor_ > size || length > size - pgaCursor_
+            || ((pgaTarget_ == 0 && pgaStagedConfig_[0] == 1) && ((pgaCursor_ | length) & 1))
+            || ((pgaTarget_ == 1 || pgaTarget_ == 2) && ((pgaCursor_ | length) & 1))) {
+            pgaStatus_ = 2;
+            return;
+        }
+        std::copy_n(pgaPacket_.begin(), length, target + pgaCursor_);
+        pgaCursor_ += length;
+        break;
+    }
+    case 5: {
+        if (length != 0) {
+            pgaStatus_ = 2;
+            return;
+        }
+        std::size_t size = 0;
+        const auto* target = pgaTarget(pgaTarget_, size);
+        if (!target || (pgaTarget_ == 0 && pgaStagedConfig_[0] == 0)
+            || pgaCursor_ >= size) {
+            pgaStatus_ = 2;
+            return;
+        }
+        pgaResult_ = target[pgaCursor_++];
+        break;
+    }
+    case 6:
+    case 7: {
+        const auto expected = pgaOpcode_ == 6 ? 6 : 10;
+        if (length != expected && length != expected - 1) {
+            pgaStatus_ = 2;
+            return;
+        }
+        const auto x = static_cast<std::uint16_t>(byteAt(0) | (byteAt(1) << 8));
+        const auto y = static_cast<std::uint16_t>(byteAt(2) | (byteAt(3) << 8));
+        const auto width = pgaOpcode_ == 6 ? 1 : static_cast<std::uint16_t>(byteAt(4) | (byteAt(5) << 8));
+        const auto height = pgaOpcode_ == 6 ? 1 : static_cast<std::uint16_t>(byteAt(6) | (byteAt(7) << 8));
+        const auto colorOffset = pgaOpcode_ == 6 ? 4 : 8;
+        const auto colorLength = length - colorOffset;
+        const auto colorMode = pgaStagedConfig_[0];
+        const auto maxWidth = colorMode == 2 ? 640u : 320u;
+        const auto maxHeight = colorMode == 2 ? 480u : 240u;
+        if (width == 0 || height == 0 || x >= maxWidth || y >= maxHeight
+            || width > maxWidth - x || height > maxHeight - y
+            || (colorMode == 0) || colorLength != (colorMode == 1 ? 2 : 1)) {
+            pgaStatus_ = 2;
+            return;
+        }
+        for (std::uint16_t row = 0; row < height; ++row) {
+            for (std::uint16_t column = 0; column < width; ++column) {
+                const auto offset = colorMode == 2
+                    ? static_cast<std::size_t>(y + row) * 640 + x + column
+                    : (static_cast<std::size_t>(y + row) * 320 + x + column) * 2;
+                pgaBitmap_[offset] = byteAt(colorOffset);
+                if (colorLength == 2) pgaBitmap_[offset + 1] = byteAt(colorOffset + 1);
+            }
+        }
+        break;
+    }
+    default:
+        pgaStatus_ = 2;
+        break;
+    }
+}
 void BoardPicoVga::put(std::uint8_t v) {
+    if (sd_ && sdDecoder_.active()) {
+        sdDecoder_.receive(v, *sd_);
+        return;
+    }
+    if (pgaPacketState_ != ExtendedPacketState::Idle) {
+        receiveExtendedByte(v);
+        return;
+    }
+    if (pgaEscapePending_) {
+        pgaEscapePending_ = false;
+        if (v == 8 || v == 9 || v == 10) {
+            if (v == 10 && sd_) {
+                sdDecoder_.begin();
+                return;
+            }
+            pgaGroup_ = v;
+            pgaPacketState_ = ExtendedPacketState::Opcode;
+            return;
+        }
+        if (v == 6 || v == 7) {
+            pgaOpcode_ = v;
+            pgaPalettePosition_ = 0;
+            pgaPalettePacket_.fill(0);
+            pgaPacketState_ = ExtendedPacketState::PalettePayload;
+            return;
+        }
+        if (spriteProtocol) {
+            receiveSprite(0x1b);
+            receiveSprite(v);
+            return;
+        }
+    } else if (v == 0x1b) {
+        pgaEscapePending_ = true;
+        return;
+    }
     if (spriteProtocol && receiveSprite(v)) return;
     switch (v) {
     case 0x08: case 0x14: { left(); auto i = std::size_t(y)*40+x; characters[i]=' '; attributes[i]=color&0x77; break; }
@@ -653,6 +960,7 @@ bool Board::setIrqLine(std::uint8_t line, bool asserted) {
     return true;
 }
 BoardLines Board::tick(std::uint32_t cycles) {
+    pico_.tick();
     const bool acia = acia_.tick(cycles);
     const bool irqVia = via2_.tick(cycles), nmiVia = via1_.tick(cycles);
     setIrqLine(0,acia); setIrqLine(1,irqVia);

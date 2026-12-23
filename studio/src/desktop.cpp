@@ -541,6 +541,19 @@ public slots:
         }
     }
 
+    void enableVolatilePgaSd() {
+        running_ = false;
+        runUntil_.reset();
+        timer_->setInterval(4);
+        try {
+            machine_.enableVolatilePgaSd();
+            emit status("Volatile SD image enabled; board reconfiguration discards its contents");
+            publish();
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
     void loadGalConfig(const QByteArray& source) {
         running_ = false;
         runUntil_.reset();
@@ -1767,7 +1780,24 @@ public:
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
             [updateIoMapAction](int) { updateIoMapAction(); });
         updateIoMapAction();
-        connect(editIoMap, &QAction::triggered, this, [this] {
+        auto* enableSd = boardMenu->addAction("Enable volatile SD card...");
+        enableSd->setObjectName("enableVolatilePgaSd");
+        const auto updateSdAction = [this, boardProfile, enableSd] {
+            const int revision = boardProfile->currentData().toInt();
+            enableSd->setEnabled((revision == 1 || revision == 2) && ioSlots_[3] >= 3);
+        };
+        connect(boardProfile, &QComboBox::currentIndexChanged, this,
+            [updateSdAction](int) { updateSdAction(); });
+        updateSdAction();
+        connect(enableSd, &QAction::triggered, this, [this] {
+            const auto answer = QMessageBox::question(this, "Enable volatile SD card",
+                "Create a blank FAT16 SD image in memory? It is not synchronized with host files "
+                "and is discarded when the board is reconfigured.",
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (answer == QMessageBox::Yes)
+                emit pgaSdRequested();
+        });
+        connect(editIoMap, &QAction::triggered, this, [this, updateSdAction] {
             auto* dialog = new QDialog(this);
             dialog->setObjectName("ioDeviceMapDialog");
             dialog->setWindowTitle("Edit I/O device map");
@@ -1800,7 +1830,7 @@ public:
             buttons->setObjectName("ioMapButtons");
             layout->addWidget(buttons);
             connect(buttons, &QDialogButtonBox::accepted, dialog,
-                [this, dialog, selectors] {
+                [this, dialog, selectors, updateSdAction] {
                     std::set<int> assigned;
                     std::array<int, 4> selectedSlots{};
                     for (std::size_t i = 0; i < selectors.size(); ++i) {
@@ -1812,6 +1842,7 @@ public:
                         }
                     }
                     ioSlots_ = selectedSlots;
+                    updateSdAction();
                     emit ioDeviceMapRequested(
                         ioSlots_[0], ioSlots_[1], ioSlots_[2], ioSlots_[3]);
                     dialog->accept();
@@ -2135,6 +2166,7 @@ public:
         connect(this, &MainWindow::boardSettingsRequested, worker, &EmulatorWorker::configureBoard);
         connect(this, &MainWindow::ioDeviceMapRequested,
             worker, &EmulatorWorker::configureIoDeviceMap);
+        connect(this, &MainWindow::pgaSdRequested, worker, &EmulatorWorker::enableVolatilePgaSd);
         connect(viaPinout_, &ViaPinout::portInputRequested, worker, &EmulatorWorker::setViaPortInput);
         connect(viaPinout_, &ViaPinout::controlInputRequested, worker, &EmulatorWorker::setViaControlInput);
         connect(this, &MainWindow::serialRequested, uploader, &Uploader::sendTerminal);
@@ -2482,6 +2514,7 @@ signals:
     void loadRequested(const QByteArray& bytes);
     void boardSettingsRequested(int revision, int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
     void ioDeviceMapRequested(int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
+    void pgaSdRequested();
     void galConfigRequested(const QByteArray& source);
     void serialRequested(const QByteArray& bytes);
     void selectMemoryRequested(quint16 address);
@@ -2542,7 +2575,7 @@ private:
     }
     QThread thread_;
     QSettings settings_;
-    std::array<int, 4> ioSlots_{0, 1, 2, 3};
+    std::array<int, 4> ioSlots_{0, 1, 2, 15};
     VideoWindow video_;
     QWidget* terminal_ = nullptr;
     QPlainTextEdit* registers_ = nullptr;
@@ -2758,8 +2791,8 @@ int main(int argc, char** argv) {
         || loadGalAction->isEnabled()) return 135;
     if (!waitFor([&] { return viaSelector->count() == 2; })) return 149;
     boardProfile->setCurrentIndex(1);
-    if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3")
-                               && io->toPlainText().contains("$C030")
+    if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS15")
+                               && io->toPlainText().contains("$C0F0")
                                && viaSelector->count() == 1
                                && viaSelector->currentData().toInt() == 1
                                && viaDetail->text().contains("$C010")

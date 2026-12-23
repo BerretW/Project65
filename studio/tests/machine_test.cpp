@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -400,7 +401,7 @@ int main() {
             for (const auto byte : std::array<std::uint8_t, 6>{0x1b, 3, 15, 0, 0, 5}) appendWrite(byte);
             for (int i = 0; i < 128; ++i) appendWrite(static_cast<std::uint8_t>(i));
             appendWrite(1);
-            for (const auto byte : std::array<std::uint8_t, 7>{0x1b, 2, 16, 0, 0, 20, 1}) appendWrite(byte);
+            for (const auto byte : std::array<std::uint8_t, 7>{0x1b, 2, 16, 64, 1, 20, 1}) appendWrite(byte);
             spriteRom[0x1ffc] = 0; spriteRom[0x1ffd] = 0xe0;
             spriteMachine.loadRom(spriteRom);
             spriteMachine.reset();
@@ -417,10 +418,10 @@ int main() {
                     && commands[2].bitmap[127] == 127, "multicolor sprite bitmap");
             require(commands[3].opcode == 3 && commands[3].sprite == 15
                     && commands[3].status == p65::SpriteStatus::Applied,
-                    "sixteenth PicoVGA sprite");
+                    "legacy sprite IDs remain supported");
             require(commands[4].sprite == 16
                     && commands[4].status == p65::SpriteStatus::InvalidParameters,
-                    "reject sprite index above hardware capacity");
+                    "reject sprite coordinates outside the display");
         }
         const auto videoMemory = machine.videoMemory();
         require(videoMemory.characters[0] == 0x42 && videoMemory.attributes[0] == 2,
@@ -462,6 +463,48 @@ int main() {
         try { machine.renderVideo(std::span<std::uint32_t>(pixels.data(), 3)); }
         catch (const std::invalid_argument&) { badFrame = true; }
         require(badFrame, "reject incorrectly sized video frame");
+        {
+            auto pgaMachine = std::make_unique<p65::Machine>(p65::BoardRevision::V11_1_1);
+            pgaMachine->configureBoard(p65::BoardRevision::V11_1_1, 3);
+            std::array<std::uint8_t, 8192> pgaRom{};
+            std::size_t pgaOffset = 0;
+            const auto emitByteWrite = [&](std::uint8_t value) {
+                pgaRom[pgaOffset++] = 0xa9;
+                pgaRom[pgaOffset++] = value;
+                pgaRom[pgaOffset++] = 0x8d;
+                pgaRom[pgaOffset++] = 0x30;
+                pgaRom[pgaOffset++] = 0xc0;
+            };
+            const auto sendPacket = [&](std::initializer_list<std::uint8_t> bytes) {
+                for (const auto value : bytes) emitByteWrite(value);
+            };
+            sendPacket({27, 8, 0, 3, 1, 2, 0});
+            sendPacket({27, 8, 3, 4, 1, 0, 0, 0});
+            sendPacket({27, 8, 4, 2, 1, 0});
+            sendPacket({27, 8, 3, 4, 3, 32, 0, 0});
+            sendPacket({27, 8, 4, 32, 0x10});
+            for (int i = 1; i < 32; ++i) emitByteWrite(0);
+            sendPacket({27, 8, 3, 4, 1, 0, 0, 0});
+            sendPacket({27, 8, 4, 2, 1, 0});
+            sendPacket({27, 6, 0, 1, 0x70, 0});
+            sendPacket({27, 8, 2, 0});
+            sendPacket({27, 8, 0, 3, 1, 18, 0});
+            sendPacket({27, 8, 2, 0});
+            sendPacket({27, 1, 255, 2, 0, 0, 1, 0x80});
+            for (int i = 1; i < 32; ++i) emitByteWrite(0);
+            emitByteWrite(1);
+            pgaRom[pgaOffset++] = 0xdb;
+            pgaRom[0x1ffc] = 0;
+            pgaRom[0x1ffd] = 0xe0;
+            pgaMachine->loadRom(pgaRom);
+            pgaMachine->reset();
+            for (std::size_t i = 0; i < pgaOffset; ++i) pgaMachine->step();
+            require(pgaMachine->peek(0xc03f) == 0xa4, "PGA2350 graphics API ID");
+            pgaMachine->renderVideo(pixels);
+            require(pixels[0] == 0x00ff00 && pixels[1] == 0,
+                    "A4 tilemap, 4bpp tileset and palette rendering");
+            require(pixels[2] == 0x00ff00, "A4 renders sprite ID 255 in its top layer");
+        }
         bool rejected = false;
         try { machine.loadRom(std::span<const std::uint8_t>(rom.data(), 3)); }
         catch (const std::invalid_argument&) { rejected = true; }

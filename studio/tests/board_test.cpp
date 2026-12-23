@@ -1,6 +1,10 @@
 #include "p65/board.hpp"
+#include "p65/machine.hpp"
+#include "pga_fat_volume.hpp"
 #include <array>
+#include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -110,6 +114,38 @@ void editableIoDeviceMap() {
     auto outOfRange = map;
     outOfRange.picoVgaSlot = 16;
     require(!board.assignIoDeviceMap(outOfRange), "reject chip selects outside CS0-CS15");
+}
+void volatilePgaSd() {
+    p65::Machine machine(p65::BoardRevision::V11_1_1);
+    bool rejected = false;
+    try { machine.enableVolatilePgaSd(); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "volatile SD requires a mapped V11 PicoVGA");
+    machine.configureBoard(p65::BoardRevision::V11_1_1, 15);
+    machine.enableVolatilePgaSd();
+    require(machine.peek(0xc0ff) == 0xa5, "volatile SD API ID");
+
+    bool duplicateRejected = false;
+    try { machine.enableVolatilePgaSd(); }
+    catch (const std::logic_error&) { duplicateRejected = true; }
+    require(duplicateRejected, "volatile SD cannot be attached twice");
+
+    p65::Board board(p65::BoardRevision::V11_1_1);
+    require(board.assignPicoVgaSlot(15), "map PicoVGA for SD command test");
+    auto service = std::make_unique<p65::PgaSdService>(131072);
+    {
+        p65::PgaFatVolume volume(service->image());
+        require(volume.format() == 0, "format SD command test image");
+    }
+    board.picoVga().attachPgaSd(std::move(service));
+    board.write(0xc0fe, 4);
+    require(board.read(0xc0fe) == 0, "volatile SD starts idle");
+    for (const auto byte : {0x1b, 10, 32, 0})
+        board.write(0xc0f0, static_cast<std::uint8_t>(byte));
+    board.tick(1);
+    const auto status = board.read(0xc0fe);
+    require(status == 10, ("PicoVGA SD mount command response: " +
+        std::to_string(status)).c_str());
 }
 void peripherals() {
     p65::Board b;
@@ -275,6 +311,13 @@ void videoAndPicoVga() {
     require(b.assignPicoVgaSlot(3) && b.picoVgaSlot() == 3, "PicoVGA slot assignment");
     require(!b.assignPicoVgaSlot(2) && !b.assignPicoVgaSlot(16)
         && b.picoVgaSlot() == 3, "reject invalid PicoVGA slots");
+    require(b.peek(0xc03f) == 0xa4 && b.peek(0xc03e) == 255,
+        "PGA2350 API ID and maximum sprite bank");
+    for (const auto value : {27, 8, 3, 4, 0, 0, 0, 0, 27, 8, 4, 1, 0xaa})
+        b.write(0xc030, static_cast<std::uint8_t>(value));
+    b.write(0xc03e, 1);
+    require(b.peek(0xc03e) == 2, "reject bitmap writes until a bitmap mode is prepared");
+    b.write(0xc03e, 0);
     require(!b.peek(0xc040) && !b.peek(0xc041), "unemulated cards remain open bus");
     b.enableVideoLog(true); b.tick(7);
     b.write(0xc038, 'A'); require(b.picoVga().characters[0] == 'A', "Pico mirror");
@@ -303,4 +346,18 @@ void cpuIntegration() {
     require(board.picoVga().characters[0] == 'Z', "CPU bus integration");
 }
 }
-int main() { mapsAndRom(); programmableGalMap(); editableIoDeviceMap(); peripherals(); viaBehavior(); videoAndPicoVga(); cpuIntegration(); }
+int main() {
+    try {
+        mapsAndRom();
+        programmableGalMap();
+        editableIoDeviceMap();
+        volatilePgaSd();
+        peripherals();
+        viaBehavior();
+        videoAndPicoVga();
+        cpuIntegration();
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

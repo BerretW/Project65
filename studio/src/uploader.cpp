@@ -24,11 +24,17 @@
 #include <stdexcept>
 #include <string_view>
 
+namespace {
+constexpr int ramDiskCapacity = 0x1ef0;
+constexpr int gameBase = 0x1800;
+constexpr int gameEnd = 0x5e00;
+}
+
 Uploader::Uploader(QWidget* parent) : QWidget(parent),
     mode_(new QComboBox), basicMode_(new QComboBox), ports_(new QComboBox), host_(new QLineEdit("127.0.0.1")),
     port_(new QLineEdit("6551")), connect_(new QPushButton("Connect")),
     upload_(new QPushButton("Upload program...")), cancel_(new QPushButton("Cancel upload")),
-    autoRun_(new QCheckBox("Save and run contiguous HEX in RAMDisk")),
+    autoRun_(new QCheckBox("Run after LOAD (RAMDisk up to 7920 bytes, GO for larger games)")),
     status_(new QLabel),
     progress_(new QProgressBar), serial_(new QSerialPort(this)),
     tcp_(new QTcpSocket(this)), timer_(new QTimer(this)), pump_(new QTimer(this)) {
@@ -229,9 +235,23 @@ bool Uploader::startUpload(const QString& path) {
         payload_.append("\r\n");
     };
     if (path.endsWith(".bin", Qt::CaseInsensitive)) {
-        if (bytes.size() != 8192) { emit message("Bootloader binary must be exactly 8192 bytes."); return false; }
-        payload_ = bytes;
-        stage_ = Stage::BinDelay;
+        if (bytes.size() == 8192) {
+            payload_ = bytes;
+            stage_ = Stage::BinDelay;
+        } else if (bytes.size() > 0 && bytes.size() <= gameEnd - gameBase) {
+            programAddress_ = gameBase;
+            programSize_ = static_cast<int>(bytes.size());
+            for (qsizetype pos = 0; pos < bytes.size(); pos += 16) {
+                const auto count = std::min<qsizetype>(16, bytes.size() - pos);
+                record(static_cast<std::uint16_t>(gameBase + pos),
+                       reinterpret_cast<const std::uint8_t*>(bytes.constData() + pos),
+                       static_cast<std::size_t>(count));
+            }
+            payload_.append(":00000001FF");
+            stage_ = Stage::HexPrompt;
+        } else {
+            emit message("Game BIN must contain 1–17920 bytes linked at $1800. Exactly 8192 bytes selects the raw bootloader."); return false;
+        }
     } else if (path.endsWith(".hex", Qt::CaseInsensitive) || path.endsWith(".ihex", Qt::CaseInsensitive)) {
         try {
             auto image = p65::parseIntelHex(
@@ -255,7 +275,12 @@ bool Uploader::startUpload(const QString& path) {
                 if (segment.address != end) { end = -1; break; }
                 end += static_cast<int>(segment.bytes.size());
             }
-            if (!image.entry && begin >= 0x0200 && end > begin && end <= 0x6000) {
+            if (autoRun_->isChecked() && end - begin > ramDiskCapacity
+                && (begin < gameBase || end > gameEnd)) {
+                emit message("Large game overlaps reserved memory. Rebuild for $1800–$5DFF.");
+                return false;
+            }
+            if ((!image.entry || *image.entry == begin) && begin >= 0x0200 && end > begin && end <= 0x6000) {
                 programAddress_ = begin;
                 programSize_ = end - begin;
             }
@@ -265,7 +290,7 @@ bool Uploader::startUpload(const QString& path) {
                     record(static_cast<std::uint16_t>(segment.address + offset), segment.bytes.data() + offset, count);
                 }
             }
-            payload_.append(":00000001FF\r\n");
+            payload_.append(":00000001FF");
         } catch (const std::invalid_argument& e) { emit message(QString::fromUtf8(e.what())); return false; }
         stage_ = Stage::HexPrompt;
     } else if (path.endsWith(".bas", Qt::CaseInsensitive)) {
@@ -308,7 +333,7 @@ bool Uploader::startUpload(const QString& path) {
             }
             program.append('\0');
             program.append('\0');
-            if (program.size() > 0x1ef0) {
+            if (program.size() > ramDiskCapacity) {
                 emit message("BASIC program exceeds the 7920-byte RAMDisk data capacity."); return false;
             }
             programAddress_ = 0x2000;
@@ -348,22 +373,22 @@ void Uploader::process() {
     if (stage_ == Stage::HexPrompt) {
         if (pending_.contains("?Cmd:")) { finish(false, "AppartusOS rejected LOAD."); return; }
         if (!consume("(ESC=abort)...")) return;
-        stage_ = basicUpload_ ? Stage::BasicRecord : Stage::HexWrite;
+        stage_ = basicUpload_ || programSize_ > ramDiskCapacity ? Stage::Record : Stage::HexWrite;
     }
-    if (stage_ == Stage::BasicRecordAck) {
+    if (stage_ == Stage::RecordAck) {
         if (pending_.contains('X')) {
             finish(false, "AppartusOS reported an Intel HEX record error; send ESC or reset the target."); return;
         }
         if (!consume(".")) return;
-        stage_ = Stage::BasicRecord;
+        stage_ = Stage::Record;
     }
-    if (stage_ == Stage::BasicRecord) {
+    if (stage_ == Stage::Record) {
         const auto end = payload_.indexOf('\n', offset_);
         const auto next = end < 0 ? payload_.size() : end + 1;
         const auto line = payload_.mid(offset_, next - offset_);
         offset_ = next;
         progress();
-        stage_ = offset_ == payload_.size() ? Stage::HexResult : Stage::BasicRecordAck;
+        stage_ = offset_ == payload_.size() ? Stage::HexResult : Stage::RecordAck;
         send(line);
         return;
     }
@@ -379,7 +404,7 @@ void Uploader::process() {
         stage_ = Stage::HexResult;
     }
     if (stage_ == Stage::HexResult) {
-        if (pending_.contains("?iHEX chksum.")) { finish(false, "AppartusOS reported an Intel HEX checksum error."); return; }
+        if (pending_.contains("?iHEX")) { finish(false, "AppartusOS reported an Intel HEX checksum or address error."); return; }
         if (!consume("iHEX OK.")) return;
         stage_ = Stage::HexShell;
     }
@@ -390,8 +415,18 @@ void Uploader::process() {
             return;
         }
         pending_.clear();
+        if (programSize_ > ramDiskCapacity) {
+            stage_ = Stage::RamStart;
+            send(QString("GO %1\r").arg(programAddress_, 4, 16, QLatin1Char('0')).toUpper().toLatin1());
+            return;
+        }
         stage_ = Stage::HexDirectory;
         send("DIR\r");
+        return;
+    }
+    if (stage_ == Stage::RamStart) {
+        if (consume("Starting RAM.")) finish(true, "Running from RAM; no RAMDisk file created.");
+        else if (pending_.contains("> ")) finish(false, "GO rejected. Load AppartusOS with GO support.");
         return;
     }
     if (stage_ == Stage::HexDirectory) {

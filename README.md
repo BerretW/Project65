@@ -119,6 +119,10 @@ $C100–$FFFF   Banked ROM
 
 ## Firmware
 
+Pro herní a aplikační vývoj je připravený samostatný
+[návod pro vývojáře Project65](Firmware/GAME_DEVELOPER_GUIDE.md) s limity RAM,
+adresní mapou, jump table a postupem nahrání hry.
+
 ### Prerequisites
 
 - [cc65](https://cc65.github.io/) toolchain (`cc65`, `ca65`, `ld65`) on `PATH`
@@ -241,8 +245,8 @@ Widgets, Network and SerialPort. Build and launch:
 
 In the Studio toolbar, select BigBoard 10-2-1 or 11-1-1. The 11-1-1 menu name
 is the compatibility label for the shared V11 profile used with 11-2-1/11-2-2.
-For V11, assign
-PicoVGA explicitly to CS15 to match the current firmware; the Studio does not
+For V11, the Studio defaults PicoVGA to CS15 to match the current firmware;
+verify this in **Board → Edit I/O device map...** if the map was changed. The Studio does not
 emulate TMS9918A or SAA1099, and their unassigned chip-selects remain open bus.
 The v11 profile models 32 KiB internal RAM, open-bus MMU windows at
 `$8000–$BFFF`, ACIA at `$C000`, VIA at `$C010`, IRQ latch at `$C020`,

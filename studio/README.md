@@ -14,6 +14,10 @@ and expansion slots before the ROM path, for example:
 `--board` accepts `v10` (default), `v11` (11-1-1 compatibility), or
 `v11-2-1` (BigBoard 11-2-1); the v11 options `--pico-slot`
 assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
+Add `--pga-sd-volatile` with a V11 board and `--pico-slot` to attach a blank,
+formatted in-memory SD image to PicoVGA. Its files survive CPU reset but are
+lost when the process exits or the board is reconfigured. Host-directory
+synchronization is not implemented.
 For V11, `--gal-config PATH` loads a CUPL `.pld` source before emulation;
 without it, the current `GAL/gal.pld` is embedded as the default. The `status`
 response also reports the active GAL configuration name.
@@ -76,7 +80,11 @@ BigBoard 10-2-1 or 11-1-1. The 11-1-1 item is the compatibility label for the
 shared V11 bus used by active 11-2-1/11-2-2 hardware. For V11,
 **Board → Edit I/O device map...** assigns
 the ACIA, onboard VIA, IRQ latch, and PicoVGA to CS0–CS15 within the active I/O
-page; each slot is a 16-byte register window. Duplicate assignments are rejected.
+page; PicoVGA defaults to CS15 to match the current firmware. Each slot is a
+16-byte register window. Duplicate assignments are rejected.
+With PicoVGA mapped, **Board → Enable volatile SD card...** attaches a blank
+in-memory FAT image for firmware SD commands. It is not synchronized with host
+files and is discarded when the board is reconfigured or Studio exits.
 V10 keeps its fixed hardware map. Use **Board → Load GAL PLD source...** to load
 an edited V11 decoder without rebuilding the Studio. The source must retain the
 BigBoard 11-1-1 physical pin
@@ -190,13 +198,21 @@ server or bridge, not another Project65 emulator. The host input queue is
 limited to 65536 bytes; writes that do not fit are rejected with an error.
 **Upload program** supports the uploader's 8192-byte bootloader BIN (`w`,
 then use **Start $6000**), AppartusOS Intel HEX (`LOAD`), and numbered BASIC
-source. BIN has no target acknowledgement;
+source. The raw bootloader BIN has no target acknowledgement;
 queued bytes do not prove receipt. HEX is validated before sending and
 normalized to 16-bit data records; writes to I/O or ROM (`$C000–$FFFF`)
 require confirmation because they can change device state or persistent memory.
-On successful LOAD, the checked **Save and run** option sends
-DIR/SAVE/RUN only for a contiguous `$0200–$5FFF` image without a start record;
-it creates a RAMDisk file and leaves it there. Uncheck it to load only.
+Other flat BIN files must be linked at `$1800` (maximum 17,920 bytes).
+Studio converts them to Intel HEX for AppartusOS. For an exactly 8192-byte
+AppartusOS game, select its HEX instead to avoid the raw bootloader protocol.
+
+**Run after LOAD** applies to contiguous images with no start record or a
+start record matching the first address. Up to 7920 bytes, Studio uses
+DIR/SAVE/RUN as before for `$0200–$5FFF` images. Larger games must fit
+`$1800–$5DFF`; Studio waits for each record acknowledgement and sends
+`GO` with the first address. Use the updated AppartusOS ROM. These games
+replace BASIC workspace, not RAMDisk files, and do not appear in `DIR`.
+Uncheck the option to load only. Save BASIC work before uploading.
 BASIC offers two modes. **BASIC: convert to RAMDisk from shell** converts the
 source on the host, transfers Intel HEX records at the AppartusOS shell prompt,
 and saves a uniquely named RAMDisk file. Enter `BASIC` and use `LOAD name`
@@ -230,6 +246,9 @@ and PicoVGA chip-select.
 The VIA models ports, handshake/control lines, timers, interrupts and shift
 register; host-side board APIs can drive its input pins. The Studio does not
 emulate the PS/2 keyboard microcontroller or the TMS9918A/SAA1099 cards.
+The PGA2350 A4 video model supports its 256-color palette tables, RGB333/RGB332
+bitmap, two scrolling tilemaps, 256 sprites and terminal/HUD layer. Its A5 audio
+packet group is not synthesized or played by Studio.
 
 ## Requirements
 

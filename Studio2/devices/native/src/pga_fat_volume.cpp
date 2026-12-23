@@ -195,6 +195,11 @@ std::uint8_t PgaFatVolume::seek(std::uint32_t offset) {
     return f_lseek(&state_->file, offset);
 }
 
+std::uint8_t PgaFatVolume::unlink(std::string_view path) {
+    std::lock_guard lock(fatMutex);
+    return f_unlink(state_->path(path).c_str());
+}
+
 std::uint32_t PgaFatVolume::fileSize() const { return f_size(&state_->file); }
 std::uint32_t PgaFatVolume::filePosition() const { return f_tell(&state_->file); }
 bool PgaFatVolume::fileOpen() const { return state_->fileOpen; }

@@ -38,9 +38,9 @@
 .importzp   rd_ptr, rd_idx, rd_tmp, rd_src, rd_dst
 .importzp   rd_size_lo, rd_size_hi
 .import     _rd_find, _rd_save, _rd_memcpy
-.import     _acia_scan, _tick_read
+.import     _acia_scan, _acia_getc, _tick_read
 .import     _picovga_putc, _picovga_clear, _picovga_color, _picovga_cursor
-.import     _sd_open, _sd_fill, _sd_close, _sd_cleanup, sd_buffer
+.import     _sd_open, _sd_mount, _sd_fill, _sd_close, _sd_cleanup, _sd_command, sd_buffer
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -189,12 +189,20 @@ bas_ren_dry:   .res 1
 bas_sd_count:  .res 1
 bas_sd_index:  .res 1
 bas_sd_len:    .res 1
+bas_sd_path_len: .res 1
+bas_sd_write_len: .res 1
+bas_sd_char: .res 1
+bas_sd_output_active: .res 1
+bas_sd_output_error: .res 1
+bas_sd_path: .res 97
+bas_sd_upload: .res 130
+bas_sd_param: .res 2
 
 ; ---------------------------------------------------------------------------
 ; CODE
 ; ---------------------------------------------------------------------------
 .segment "CODE"
-.export _basic_main, _basic_sd_run
+.export _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save, _basic_sd_repl, str_sd_loaded
 
 ; ============================================================
 ; _basic_main — entry from OS shell
@@ -233,6 +241,37 @@ _basic_sd_run:
     JSR _sd_open
     jcs @failed
     JSR _bas_init
+    JSR _basic_sd_read
+    BCS @failed
+    JSR _sd_close
+    BCS @failed
+    JSR _bas_run
+    JMP _bas_repl
+@failed:
+    SEC
+    RTS
+
+; Load a numbered ASCII BASIC program without running it.
+; os_ptr/X = path/length. Returns C=1 on load failure.
+_basic_sd_load:
+    LDA #34
+    JSR _sd_open
+    BCS @failed
+    JSR _bas_new
+    JSR _basic_sd_read
+    BCS @failed
+    JSR _sd_close
+    BCS @failed
+    CLC
+    RTS
+@failed:
+    SEC
+    RTS
+
+_basic_sd_repl:
+    JMP _bas_repl
+
+_basic_sd_read:
     STZ bas_sd_len
 @refill:
     JSR _sd_fill
@@ -273,10 +312,11 @@ _basic_sd_run:
     JSR @store_line
     BCS @bad
 @execute:
-    JSR _sd_close
-    BCS @failed
-    JSR _bas_run
-    JMP _bas_repl
+    CLC
+    RTS
+@failed:
+    SEC
+    RTS
 @line:
     LDA bas_sd_len
     BEQ @byte
@@ -284,7 +324,6 @@ _basic_sd_run:
     BCC @byte
 @bad:
     JSR _sd_cleanup
-@failed:
     SEC
     RTS
 @store_line:
@@ -301,6 +340,328 @@ _basic_sd_run:
     CLC
     RTS
 @invalid:
+    SEC
+    RTS
+
+_bas_sd_load:
+    JSR _bas_parse_sd_path
+    BCS @bad_path
+    LDA #<bas_sd_path
+    STA os_ptr
+    LDA #>bas_sd_path
+    STA os_ptr+1
+    LDX bas_sd_path_len
+    JSR _basic_sd_load
+    BCS @sd_error
+    LDA #<str_sd_loaded
+    LDX #>str_sd_loaded
+    JSR _acia_print_nl
+    CLC
+    RTS
+@bad_path:
+    LDA #<str_sd_path
+    LDX #>str_sd_path
+    JSR _acia_print_nl
+    CLC
+    RTS
+@sd_error:
+    LDA #<str_sd_error
+    LDX #>str_sd_error
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_sd_save:
+    JSR _bas_parse_sd_path
+    BCS @bad_path
+    LDA #<bas_sd_path
+    STA os_ptr
+    LDA #>bas_sd_path
+    STA os_ptr+1
+    LDX bas_sd_path_len
+    JSR _basic_sd_save
+    CLC
+    RTS
+@bad_path:
+    LDA #<str_sd_path
+    LDX #>str_sd_path
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_parse_sd_path:
+    JSR _bas_skip_spaces
+    STZ bas_tmp
+    LDA (bas_ip)
+    CMP #'"'
+    BNE @start
+    INC bas_tmp
+    JSR _bas_skip_ip
+@start:
+    STZ bas_sd_path_len
+    LDA (bas_ip)
+    CMP #'/'
+    BNE @bad
+@char:
+    LDA (bas_ip)
+    BEQ @end
+    CMP #' '
+    BEQ @end
+    LDA bas_tmp
+    BEQ @copy
+    LDA (bas_ip)
+    CMP #'"'
+    BEQ @quoted_end
+@copy:
+    LDA (bas_ip)
+    CMP #$21
+    BCC @bad
+    CMP #$7F
+    BCS @bad
+    LDX bas_sd_path_len
+    CPX #96
+    BCS @bad
+    STA bas_sd_path,X
+    INC bas_sd_path_len
+    JSR _bas_skip_ip
+    BRA @char
+@quoted_end:
+    JSR _bas_skip_ip
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BNE @bad
+    BRA @finish
+@end:
+    LDA bas_tmp
+    BNE @bad
+    JSR _bas_skip_spaces
+    LDA (bas_ip)
+    BNE @bad
+@finish:
+    LDX bas_sd_path_len
+    BEQ @bad
+    STZ bas_sd_path,X
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+; os_ptr/X contains the absolute path; replacement requires an explicit Y.
+_basic_sd_save:
+    CPX #0
+    jeq @error
+    CPX #97
+    jcs @error
+    STX bas_sd_path_len
+    LDY #0
+@path_copy:
+    CPY bas_sd_path_len
+    BEQ @path_done
+    LDA (os_ptr),Y
+    STA bas_sd_path,Y
+    INY
+    BRA @path_copy
+@path_done:
+    LDA #0
+    STA bas_sd_path,Y
+    STZ bas_sd_output_active
+    STZ bas_sd_output_error
+
+    LDA bas_ep+1
+    CMP #>BAS_START
+    jcc @error
+    CMP #>BAS_MAXEND
+    jcs @error
+    LDY #0
+    LDA (bas_ep),Y
+    jne @error
+    INY
+    LDA (bas_ep),Y
+    jne @error
+
+    JSR _sd_mount
+    jcs @error
+@create:
+    LDA #<bas_sd_path
+    STA os_ptr
+    LDA #>bas_sd_path
+    STA os_ptr+1
+    LDX bas_sd_path_len
+    LDA #35
+    JSR _sd_command
+    BCC @created
+    CMP #5
+    jne @cleanup_error
+    JSR _bas_sd_fresult
+    jcs @cleanup_error
+    CMP #8
+    jne @cleanup_error
+    JSR _sd_ack
+    jcs @cleanup_error
+    LDA #<str_sd_overwrite
+    LDX #>str_sd_overwrite
+    JSR _acia_puts
+    JSR _bas_getline
+    LDA bas_ibuf
+    CMP #'Y'
+    BNE @cancel
+    LDA #<bas_sd_path
+    STA os_ptr
+    LDA #>bas_sd_path
+    STA os_ptr+1
+    LDX bas_sd_path_len
+    LDA #46
+    JSR _sd_command
+    BCS @cleanup_error
+    JSR _sd_ack
+    BCS @cleanup_error
+    BRA @create
+@created:
+    JSR _sd_ack
+    BCS @cleanup_error
+    STZ bas_sd_count
+    LDA #1
+    STA bas_sd_output_active
+    JSR _bas_list
+    STZ bas_sd_output_active
+    LDA bas_sd_output_error
+    BNE @cleanup_error
+    JSR _bas_sd_flush
+    BCS @cleanup_error
+    LDX #0
+    LDA #40
+    JSR _sd_command
+    BCS @cleanup_error
+    JSR _sd_ack
+    BCS @cleanup_error
+    LDX #0
+    LDA #41
+    JSR _sd_command
+    BCS @cleanup_error
+    JSR _sd_ack
+    BCS @cleanup_error
+    JSR _sd_close
+    BCS @error
+    LDA #<str_sd_saved
+    LDX #>str_sd_saved
+    JSR _acia_print_nl
+    CLC
+    RTS
+@cancel:
+    JSR _sd_close
+    BCS @error
+    LDA #<str_sd_cancelled
+    LDX #>str_sd_cancelled
+    JSR _acia_print_nl
+    CLC
+    RTS
+@cleanup_error:
+    JSR _sd_cleanup
+@error:
+    STZ bas_sd_output_active
+    LDA #<str_sd_error
+    LDX #>str_sd_error
+    JSR _acia_print_nl
+    CLC
+    RTS
+
+_bas_sd_fresult:
+    LDA #5
+    STA bas_sd_param
+    LDA #<bas_sd_param
+    STA os_ptr
+    LDA #>bas_sd_param
+    STA os_ptr+1
+    LDA #3
+    LDX #1
+    JSR _sd_command
+    BCS @done
+    LDA #6
+    STA $C0FE
+    LDA $C0FE
+    CLC
+@done:
+    RTS
+
+_bas_sd_putc:
+    STA bas_sd_char
+    PHX
+    LDA bas_sd_output_error
+    BNE @discard
+    LDX bas_sd_count
+    LDA bas_sd_char
+    STA sd_buffer,X
+    INC bas_sd_count
+    LDA bas_sd_count
+    CMP #128
+    BNE @ok
+    JSR _bas_sd_flush
+    PLX
+    RTS
+@discard:
+    PLX
+    CLC
+    RTS
+@ok:
+    PLX
+    CLC
+    RTS
+
+_bas_sd_flush:
+    LDA bas_sd_count
+    BEQ @ok
+    STA bas_sd_write_len
+    LDX #0
+    LDA #24
+    JSR _sd_command
+    BCS @error
+    JSR _sd_ack
+    BCS @error
+    LDX #0
+    STZ bas_sd_upload
+    STZ bas_sd_upload+1
+@copy:
+    CPX bas_sd_write_len
+    BEQ @upload
+    LDA sd_buffer,X
+    STA bas_sd_upload+2,X
+    INX
+    BRA @copy
+@upload:
+    LDA #<bas_sd_upload
+    STA os_ptr
+    LDA #>bas_sd_upload
+    STA os_ptr+1
+    LDA bas_sd_write_len
+    CLC
+    ADC #2
+    TAX
+    LDA #25
+    JSR _sd_command
+    BCS @error
+    JSR _sd_ack
+    BCS @error
+    LDA bas_sd_write_len
+    STA bas_sd_param
+    STZ bas_sd_param+1
+    LDA #<bas_sd_param
+    STA os_ptr
+    LDA #>bas_sd_param
+    STA os_ptr+1
+    LDX #2
+    LDA #38
+    JSR _sd_command
+    BCS @error
+    JSR _sd_ack
+    BCS @error
+    STZ bas_sd_count
+@ok:
+    CLC
+    RTS
+@error:
+    LDA #1
+    STA bas_sd_output_error
     SEC
     RTS
 
@@ -548,19 +909,19 @@ _bas_list:
     STA bas_acc+1
     JSR _bas_print_uint
     LDA #' '
-    JSR _acia_putc
+    JSR _bas_output_putc
     ; Print text (bas_lp+2)
     JSR _bas_line_to_ip
 @lchar:
     LDA (bas_ip)
     BEQ @lnl
-    JSR _acia_putc
+    JSR _bas_output_putc
     INC bas_ip
     BNE @lchar
     INC bas_ip+1
     BRA @lchar
 @lnl:
-    JSR _acia_put_newline
+    JSR _bas_output_newline
     JSR _bas_next_line
     BRA @ll
 @ldone: RTS
@@ -823,6 +1184,8 @@ _bas_exec_direct:
     .word kw_run, _bas_run
     .word kw_load, _bas_load
     .word kw_save, _bas_save
+    .word kw_sdload, _bas_sd_load
+    .word kw_sdsave, _bas_sd_save
     .word kw_clear, @clear
 .if P65_ENABLE_AUTO
     .word kw_auto, _bas_auto
@@ -2863,6 +3226,11 @@ _bas_string_set:
 
 _bas_output_putc:
     PHA
+    LDA bas_sd_output_active
+    BEQ @not_sd
+    PLA
+    JMP _bas_sd_putc
+@not_sd:
     LDA bas_print_vga
     BEQ @serial
     PLA
@@ -2872,6 +3240,13 @@ _bas_output_putc:
     JMP _acia_putc
 
 _bas_output_newline:
+    LDA bas_sd_output_active
+    BEQ @not_sd
+    LDA #$0D
+    JSR _bas_sd_putc
+    LDA #$0A
+    JMP _bas_sd_putc
+@not_sd:
     LDA bas_print_vga
     BEQ @serial
     LDA #$0D
@@ -5493,7 +5868,7 @@ BRA @dl_copy
 .segment "RODATA"
 
 str_bas_banner: .byte "P65 BASIC v1.3",0
-str_bas_hint:   .byte "NEW LIST RUN LOAD SAVE CLEAR "
+str_bas_hint:   .byte "NEW LIST RUN LOAD SAVE SDLOAD SDSAVE CLEAR "
 .if P65_ENABLE_AUTO
                 .byte "AUTO "
 .endif
@@ -5507,6 +5882,12 @@ str_ok:         .byte "OK",0
 str_ready:      .byte "Ready.",0
 str_saved:      .byte "Saved.",0
 str_loaded:     .byte "Loaded.",0
+str_sd_loaded:  .byte "Loaded from SD.",0
+str_sd_saved:   .byte "Saved to SD.",0
+str_sd_overwrite: .byte "File exists. Replace? (Y/N): ",0
+str_sd_cancelled: .byte "Cancelled.",0
+str_sd_error:   .byte "?SD ERROR",0
+str_sd_path:    .byte "?SD PATH (ABSOLUTE 8.3)",0
 str_file_args:  .byte "?FILE NAME (1-8 CHARS)",0
 str_file_error: .byte "?BAD FILE OR RAMDISK FULL",0
 str_file_missing: .byte "?FILE NOT FOUND",0
@@ -5534,6 +5915,8 @@ kw_gosub:       .byte "GOSUB",0
 str_divz:       .byte "?DIV/0",0
 str_pfull:      .byte "?PROG FULL",0
 str_range:      .byte "?RANGE ERROR",0
+kw_sdload:      .byte "SDLOAD",0
+kw_sdsave:      .byte "SDSAVE",0
 
 .segment "ROMTAIL"
 kw_new:    .byte "NEW",0

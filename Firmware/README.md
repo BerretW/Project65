@@ -4,6 +4,8 @@ The active firmware targets BigBoard 11-2-1/11-2-2 (with the V11 hardware map
 shared with 11-1-1). The previous firmware tree,
 including V10-specific tests, builds and release artifacts, is preserved in
 [`../archive/Firmware_v10_2_1/`](../archive/Firmware_v10_2_1/).
+For a shareable application and game programming reference, see the
+[Project65 developer guide](GAME_DEVELOPER_GUIDE.md).
 
 ## Builds
 
@@ -98,6 +100,19 @@ against internal RAM. The loader accepts only zero-based Intel HEX type 02/04
 records; non-zero extended bases are rejected. The MMU windows are deliberately
 not treated as RAM.
 
+### Running a game larger than the RAMDisk
+
+At the AppartusOS prompt, use `LOAD` to receive Intel HEX, then `GO 1800`
+to call the entry point at `$1800` (hex, no `$` prefix). `GO` accepts
+`$1800–$5DFF` and returns to the shell on `RTS`. It does not validate the
+code at that address. Use it only after a successful transfer.
+
+Keep the image and working data inside this 17,920-byte window, above OS
+variables and below the reserved software stack. This reuses BASIC program
+and array memory: save BASIC work before uploading. `LOAD` itself is not
+restricted to the game window. No copy is made in the 7,920-byte RAMDisk
+data area, so `DIR` does not list the game. See the [SHMUP demo](examples/README_SHMUP.md).
+
 ## AppartusOS 1.8 IRQ timing
 
 AppartusOS reserves the VIA's T1 timer and uses its IRQ1 in free-running mode:
@@ -178,6 +193,15 @@ The following shell commands use the PGA2350 API A5/A6 SD interface. `DIR`,
   letters, including those in strings, are converted to uppercase. After the
   program ends, `BYE` returns from BASIC to the shell. Loading replaces the
   BASIC program in memory; a failed load can leave it partially replaced.
+- `SDLOAD /GAMES/HELLO.BAS` loads the same kind of source without running it
+  and enters the BASIC prompt. In BASIC, `SDLOAD "/GAMES/HELLO.BAS"` loads a
+  program into the editor; `SDSAVE "/GAMES/HELLO.BAS"` writes its numbered
+  listing as CRLF text. `SDSAVE` asks before replacing an existing file; only
+  `Y` confirms. A replacement deletes the old file before creating the new
+  one, so it is not atomic. Shell `SDSAVE /GAMES/HELLO.BAS` saves the current
+  BASIC editor program; enter BASIC, then `BYE`, before using that shell form.
+  Shell and BASIC `LOAD`/`SAVE` retain their existing Intel HEX/RAMDisk
+  behavior.
 
 The shell accepts at most 63 characters per command including its path; paths
 must be absolute, contain no spaces and follow the PicoVGA FAT 8.3 rules.

@@ -30,6 +30,20 @@ def disk(studio):
     return memory(studio, 0x6000, 4096) + memory(studio, 0x7000, 4096)
 
 
+def test_go(cli, rom):
+    studio = boot(cli, rom)
+    try:
+        before = disk(studio)
+        for command in ("GO", "GO 17FF", "GO 5E00", "GO 18000", "GO 1800 EXTRA"):
+            shell(studio, command, "?Args.")
+        studio.command("write 1800 a92a8d001960")  # LDA #42; STA $1900; RTS
+        assert "Starting RAM." in shell(studio, "GO 1800", "Done.")
+        assert memory(studio, 0x1900, 1) == b"*"
+        assert disk(studio) == before
+    finally:
+        studio.close()
+
+
 def test_pack(cli, rom):
     studio = boot(cli, rom)
     try:
@@ -195,6 +209,7 @@ if __name__ == "__main__":
     parser.add_argument("--map", type=Path, required=True)
     parser.add_argument("--tick-listing", type=Path, required=True)
     args = parser.parse_args()
+    test_go(args.cli, args.rom)
     test_pack(args.cli, args.rom)
     test_open_file(args.cli, args.rom)
     test_full_disk(args.cli, args.rom)

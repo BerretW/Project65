@@ -131,6 +131,16 @@ std::string run(TestBus& bus, p65::W65C02& cpu, std::string input, std::uint64_t
     throw std::runtime_error("firmware timed out: " + bus.output);
 }
 
+std::string runBasic(TestBus& bus, p65::W65C02& cpu, std::string input, std::uint64_t limit) {
+    bus.input.insert(bus.input.end(), input.begin(), input.end());
+    bus.output.clear();
+    for (std::uint64_t i = 0; i < limit; ++i) {
+        cpu.step(bus);
+        if ((i & 4095) == 0 && bus.output.ends_with("\r\nBASIC> ")) return bus.output;
+    }
+    throw std::runtime_error("BASIC firmware timed out: " + bus.output);
+}
+
 void testPublicApi(TestBus& bus, p65::W65C02& cpu) {
     // Open, reject a second open, read the first block, close, reject double close.
     const std::vector<std::uint8_t> program{
@@ -167,13 +177,14 @@ int main(int argc, char** argv) {
         std::vector<std::uint8_t> rom{std::istreambuf_iterator<char>(file), {}};
         TestBus bus;
         auto& pico = bus.pico;
+        std::string basic;
         {
             p65::PgaFatVolume volume(pico.sd.image());
             check(volume.format() == 0, "format failed");
             bool unsupported = false;
             check(volume.mount(unsupported) == 0 && !unsupported, "mount failed");
             check(f_mkdir("0:/GAMES") == FR_OK, "directory creation failed");
-            std::string basic = "10 PRINT 123\r\n";
+            basic = "10 PRINT 123\r\n";
             for (int i = 20; i < 120; i += 10)
                 basic += std::to_string(i) + " REM THIS LINE CROSSES AN SD BLOCK\r\n";
             basic += "120 END";
@@ -204,6 +215,52 @@ int main(int argc, char** argv) {
         check(out.find("?SD ERROR") != std::string::npos &&
               (pico.sd.response(4) & 0x0f) == 0, "unsupported API accepted");
         pico.apiId = 0xa5;
+        auto basicOut = runBasic(bus, cpu, "BASIC\r", 2000000);
+        check(basicOut.find("P65 BASIC") != std::string::npos, "BASIC entry failed");
+        basicOut = runBasic(bus, cpu, "SDLOAD /TEST.BAS\r", 20000000);
+        check(basicOut.find("Loaded from SD.") != std::string::npos, "BASIC SDLOAD failed");
+        basicOut = runBasic(bus, cpu, "LIST\r", 2000000);
+        check(basicOut.find("10 PRINT 123") != std::string::npos, "SDLOAD did not populate editor");
+        basicOut = runBasic(bus, cpu, "SDSAVE /SAVED.BAS\r", 30000000);
+        if (basicOut.find("Saved to SD.") == std::string::npos) {
+            throw std::runtime_error("BASIC SDSAVE create failed: " + basicOut);
+        }
+        basicOut = runBasic(bus, cpu, "10 PRINT 456\rSDSAVE /SAVED.BAS\rY\r", 30000000);
+        check(basicOut.find("File exists. Replace?") != std::string::npos &&
+              basicOut.find("Saved to SD.") != std::string::npos,
+              ("BASIC SDSAVE replace failed: " + basicOut).c_str());
+        basicOut = runBasic(bus, cpu, "10 PRINT 789\rSDSAVE /SAVED.BAS\rN\r", 30000000);
+        check(basicOut.find("Cancelled.") != std::string::npos, "BASIC SDSAVE cancel failed");
+        run(bus, cpu, "BYE\r", 2000000);
+        basicOut = runBasic(bus, cpu, "SDLOAD /GAMES/TEST.BAS\r", 20000000);
+        check(basicOut.find("Loaded from SD.") != std::string::npos, "shell SDLOAD failed");
+        run(bus, cpu, "BYE\rSDSAVE /SAVED.BAS\rY\r", 30000000);
+        {
+            p65::PgaFatVolume volume(pico.sd.image());
+            bool unsupported = false;
+            check(volume.mount(unsupported) == 0 && !unsupported, "saved file remount failed");
+            check(volume.open("/SAVED.BAS", p65::PgaFatVolume::OpenMode::Read) == 0,
+                  "saved file missing");
+            std::array<std::uint8_t, 128> buffer{};
+            std::string saved;
+            std::uint16_t count = 0;
+            bool eof = false;
+            do {
+                check(volume.read(buffer, count, eof) == 0, "saved file read failed");
+                saved.append(reinterpret_cast<const char*>(buffer.data()), count);
+            } while (!eof);
+            check(volume.close() == 0 && volume.unmount() == 0, "saved file close failed");
+            if (saved != basic + "\r\n") {
+                std::size_t mismatch = 0;
+                const auto expected = basic + "\r\n";
+                while (mismatch < saved.size() && mismatch < expected.size() &&
+                       saved[mismatch] == expected[mismatch])
+                    ++mismatch;
+                throw std::runtime_error("saved BASIC listing differs at byte " +
+                    std::to_string(mismatch) + " (saved " + std::to_string(saved.size()) +
+                    ", expected " + std::to_string(expected.size()) + ")");
+            }
+        }
         pico.sd.submit(17, {});
         pico.sd.poll();
         pico.sd.submit(0, {});
