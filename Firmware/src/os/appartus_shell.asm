@@ -35,6 +35,7 @@
 .macpack    longbranch
 
 .include "../io.inc65"
+.include "appartus_features.inc"
 
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
@@ -45,7 +46,10 @@
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
-.import _basic_main, _basic_sd_run, _tick_irq, _rd_pack, _fio_files_open, _sd_list
+.import _basic_main, _basic_sd_run, _tick_irq, _sd_list
+.if P65_ENABLE_PACK
+.import _rd_pack, _fio_files_open
+.endif
 
 ; ---------------------------------------------------------------------------
 ; BSS – OS buffers (in RAM, zeroed at startup by crt0)
@@ -164,11 +168,13 @@ _shell_loop:
     BNE @no_free
     JMP _cmd_free
 @no_free:
+.if P65_ENABLE_PACK
     JSR _str_cmp_P
     .byte "PACK",0
     BNE @no_pack
     JMP _cmd_pack
 @no_pack:
+.endif
     JSR _str_cmp_P
     .byte "DUMP",0
     BNE @no_dump
@@ -332,6 +338,7 @@ _cmd_free:
     JSR _rd_free
     JMP _shell_loop
 
+.if P65_ENABLE_PACK
 _cmd_pack:
     JSR _tok_next
     LDA cmd_token
@@ -358,6 +365,7 @@ _cmd_pack:
 @error:
     JSR _acia_print_nl
     JMP _shell_loop
+.endif
 
 ; DUMP start end, inclusive; only internal RAM and ROM are read.
 _cmd_dump:
@@ -957,19 +965,25 @@ str_sd_error:
 str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
-    .byte "HELP VER DIR SDDIR SDRUN FREE PACK DUMP FORMAT LOAD",13,10
+    .byte "HELP VER DIR SDDIR SDRUN FREE "
+.if P65_ENABLE_PACK
+    .byte "PACK "
+.endif
+    .byte "DUMP FORMAT LOAD",13,10
     .byte "SAVE DEL RUN BASIC RESET",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10,0
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
 str_cancelled:
     .byte "Cancel.",0
+.if P65_ENABLE_PACK
 str_packed:
     .byte "RAMDisk packed.",0
 str_pack_open:
     .byte "?CLOSE FILES FIRST",0
 str_pack_invalid:
     .byte "?INVALID RAMDISK",0
+.endif
 str_dump_error:
     .byte "?DUMP RANGE",0
 str_load_wait:

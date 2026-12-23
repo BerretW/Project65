@@ -167,6 +167,9 @@ AUTO
 AUTO 100,10
 ```
 
+Podpora `AUTO` je ve firmware volitelná při sestavení (`P65_ENABLE_AUTO=0`);
+výchozí AppartusOS ji ponechává zapnutou.
+
 ### 3.7 RENUM
 
 Přečísluje řádky od zadané původní hranice a aktualizuje existující cíle
@@ -179,6 +182,9 @@ RENUM [nový_začátek[,krok[,původní_začátek]]]
 
 Pokud se přečíslování nevejde do programové paměti nebo parametry vytvoří
 neplatná čísla řádků, program se nezmění.
+
+`RENUM` je ve výchozí AppartusOS ROM vypnuté kvůli úspoře místa. Pro jeho
+zapnutí sestavte firmware s `P65_ENABLE_RENUM=1`; jinak příkaz není dostupný.
 
 ### 3.8 STOP / CONT
 

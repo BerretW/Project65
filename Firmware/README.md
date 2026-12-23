@@ -29,6 +29,29 @@ are 2, 4 and 8; an unset variable selects 4 MHz.
 AppartusOS also uses the space between its fixed jump table and the interrupt
 vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 
+## Optional ROM features
+
+The default AppartusOS build disables BASIC `RENUM` to reserve ROM. Enable it
+for programs and tests that need it:
+
+```bat
+set P65_ENABLE_RENUM=1
+build_appartus.bat
+```
+
+The build clears `output` first. `P65_ENABLE_AUTO`, `P65_ENABLE_VFS` and
+`P65_ENABLE_PACK` also accept `0` or `1` and default to `1`. Each switch is
+independent. Disabling VFS preserves its fixed jump-table addresses; its calls
+return carry set rather than shifting later entries. Disabling `PACK` removes
+that shell command and its compaction code.
+
+The measured default 4 MHz map ends at `$F894`, leaving 1,643 contiguous bytes
+before the jump table. Enabling `RENUM` uses about 1,310 additional ROM bytes.
+Check the map for the exact size of each feature combination.
+`tests/test_feature_profiles.py` exercises default-off `RENUM`, disabled
+`AUTO` and `PACK`, and explicit VFS error stubs; supply a separately built ROM
+for each profile.
+
 JP10 statically selects the flash address bits A14-A16. With all three grounded,
 these images target bank 0. The 39SF010 has 128 KiB total, but only one 16 KiB
 bank is visible to the CPU at a time; these builds produce one full bank, not a
@@ -209,7 +232,9 @@ python .\tests\test_sprites256.py --cli ..\studio\output\p65studio-cli.exe --rom
 python .\tests\test_os_extensions.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --tick-listing .\lst\appartus_tick.lst
 ```
 
-The second test runs the unmodified `sprites256.bas` example and checks every
+Build with `P65_ENABLE_RENUM=1` before running `test_sprites256.py`; that test
+also exercises `RENUM`. The second test runs the unmodified `sprites256.bas`
+example and checks every
 sprite packet, including IDs 0–255. Displaying all 256 sprites requires the
 experimental PicoVGA 256-sprite firmware; the standard firmware and Studio's
 sprite model support only 16. The test verifies CPU writes, not physical

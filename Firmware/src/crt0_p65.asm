@@ -1,13 +1,14 @@
 ; crt0_p65.asm - P65 startup pro cc65 >= V2.19
 ;
 ; Poskytuje symbol _init ktery jumptable.asm vklada jako RESET vektor.
-; Pouziva copydata/zerobss/callmain z none.lib.
+; AppartusOS nemá inicializovaný DATA segment; ostatní buildy kopírují DATA.
+; Všechny buildy nulují BSS a používají potřebné cc65 runtime helpers.
 ; Kompatibilni s cc65 c_sp konvenci.
 ;
 ; Startup sekvence:
 ;   1. Nastav hw zasobnik ($01FF)
 ;   2. Nastav cc65 softwarovy zasobnik na __STACKSTART__
-;   3. copydata  - inicializovana data z ROM -> RAM
+;   3. copydata  - inicializovana data z ROM -> RAM (kromě AppartusOS)
 ;   4. zerobss   - nuluj BSS
 ;   5. zavolej _main() (Appartus) nebo callmain (argc=0, argv=0)
 ;   6. Po navratu soft reset
@@ -17,10 +18,13 @@
 .autoimport on
 .case       on
 
-.import     copydata, zerobss
+.import     zerobss
 .ifdef P65_NO_LIB_CRT0
+.import     __DATA_SIZE__
+.assert     __DATA_SIZE__ = 0, lderror, "AppartusOS startup requires an empty DATA segment"
 .import     _main
 .else
+.import     copydata
 .import     callmain
 .endif
 .importzp   c_sp
@@ -45,8 +49,10 @@ _init:
         lda     #>(__STACKSTART__)
         sta     c_sp+1
 
-        ; Zkopiruj inicializovana data z ROM do RAM
+        ; AppartusOS currently has no initialized DATA; fail the link if that changes.
+.ifndef P65_NO_LIB_CRT0
         jsr     copydata
+.endif
 
         ; Nuluj BSS segment
         jsr     zerobss

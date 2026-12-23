@@ -32,6 +32,9 @@
 .autoimport on
 .case       on
 
+.include "appartus_features.inc"
+
+.if P65_ENABLE_VFS
 .include    "../io.inc65"
 
 .importzp   os_ptr, rd_ptr, rd_idx, rd_tmp
@@ -526,3 +529,26 @@ _str_match:
 @done_nm:
     SEC
     RTS
+.else
+.export _fio_init, _fopen, _fclose, _fgetc, _fputc, _fio_files_open
+
+.segment "CODE"
+
+_fio_init:
+    RTS
+
+_fio_files_open:
+    CLC
+    RTS
+
+_fopen:
+    LDA #$FF
+    SEC
+    RTS
+
+_fclose:
+_fgetc:
+_fputc:
+    SEC
+    RTS
+.endif

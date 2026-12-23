@@ -7,7 +7,7 @@
 ; Program RAM:    $2000-$4FFF  (sorted lines, 12 KB)
 ; Program format: [lnum_lo][lnum_hi][text_NUL]...[0x00][0x00]  (sentinel)
 ;
-; Direct commands: NEW LIST RUN LOAD SAVE CLEAR AUTO RENUM CONT BYE
+; Direct commands: NEW LIST RUN LOAD SAVE CLEAR CONT BYE (AUTO/RENUM optional)
 ; Statements:      PRINT VPRINT INPUT GET WAIT LET DIM IF FOR NEXT WHILE WEND
 ;                  GOTO GOSUB RETURN END STOP POKE READ DATA REM
 ;                  VCLS VCOLOR VLOCATE VPUT CLR RUN
@@ -24,6 +24,7 @@
 .macpack    longbranch
 
 .include "../io.inc65"
+.include "appartus_features.inc"
 
 .macro bas_check_keyword keyword
     PHX
@@ -142,6 +143,7 @@ bas_cont_ip:   .res 2
 bas_cont_valid: .res 1
 bas_run_active: .res 1
 bas_stopped:   .res 1
+.if P65_ENABLE_AUTO
 bas_auto_active: .res 1
 bas_auto_esc:  .res 1
 bas_auto_next: .res 2
@@ -150,6 +152,7 @@ bas_auto_digits: .res 5
 bas_auto_digit_count: .res 1
 bas_auto_len:  .res 1
 bas_auto_offset: .res 1
+.endif
 bas_input_neg: .res 1
 bas_input_string: .res 1
 bas_input_overflow: .res 1
@@ -162,6 +165,7 @@ bas_file_dst:  .res 2
 bas_file_append: .res 1
 bas_load_end:  .res 2
 bas_last_line: .res 2
+.if P65_ENABLE_RENUM
 bas_ren_start: .res 2
 bas_ren_step:  .res 2
 bas_ren_old:   .res 2
@@ -181,6 +185,7 @@ bas_ren_delta: .res 1
 bas_ren_mapped: .res 1
 bas_ren_growth: .res 2
 bas_ren_dry:   .res 1
+.endif
 bas_sd_count:  .res 1
 bas_sd_index:  .res 1
 bas_sd_len:    .res 1
@@ -208,8 +213,10 @@ _bas_init:
     JSR _bas_new
     STZ bas_cont_valid
     STZ bas_stopped
+.if P65_ENABLE_AUTO
     STZ bas_auto_active
     STZ bas_auto_esc
+.endif
     STZ bas_input_string
     LDA #<str_bas_banner
     LDX #>str_bas_banner
@@ -301,6 +308,7 @@ _basic_sd_run:
 ; REPL — Read-Eval-Print Loop (never returns except via BYE)
 ; ============================================================
 _bas_repl:
+.if P65_ENABLE_AUTO
     LDA bas_auto_active
     BEQ @normal_prompt
     LDA bas_auto_next
@@ -312,11 +320,13 @@ _bas_repl:
     JSR _acia_putc
     BRA @read_input
 @normal_prompt:
+.endif
     LDA #<str_bas_prompt
     LDX #>str_bas_prompt
     JSR _acia_puts
 @read_input:
     JSR _bas_getline          ; → bas_ibuf (uppercase)
+.if P65_ENABLE_AUTO
     LDA bas_auto_esc
     BEQ @not_auto_esc
     STZ bas_auto_esc
@@ -328,6 +338,7 @@ _bas_repl:
     JSR _bas_auto_prefix
     jcs _bas_auto_error
 @input_ready:
+.endif
     LDA bas_ibuf
     BEQ _bas_repl
 
@@ -337,7 +348,9 @@ _bas_repl:
     CMP #'9'+1
     BCS @direct
     JSR _bas_store_line
+.if P65_ENABLE_AUTO
     JSR _bas_auto_advance
+.endif
     JMP _bas_repl
 @direct:
     JSR _bas_ibuf_to_ip
@@ -372,12 +385,14 @@ _bas_getline:
     STA bas_input_overflow
     BRA @gl
 @command_limit:
+.if P65_ENABLE_AUTO
     LDA bas_auto_active
     BEQ @max_normal
     CPY #74
     BEQ @gl
     BRA @store_input
 @max_normal:
+.endif
     CPY #80
     BEQ @gl   ; buffer full
 @store_input:
@@ -406,23 +421,29 @@ _bas_getline:
 @esc:
     LDA #0
     STA bas_ibuf
+.if P65_ENABLE_AUTO
     LDA #1
     STA bas_auto_esc
+.endif
     JSR _acia_put_newline
     RTS
 @done:
+.if P65_ENABLE_AUTO
     STZ bas_auto_esc
+.endif
     LDA #0
     STA bas_ibuf,Y
     JSR _acia_put_newline
     RTS
 
+.if P65_ENABLE_AUTO
 _bas_auto_error:
     STZ bas_auto_active
     LDA #<str_auto_error
     LDX #>str_auto_error
     JSR _acia_print_nl
     JMP _bas_repl
+.endif
 
 ; ============================================================
 ; _bas_new — clear program and reset everything
@@ -446,6 +467,10 @@ _bas_clear_vars:
     STZ bas_cont_valid
     STZ bas_stopped
     STZ bas_data_state
+.if P65_ENABLE_AUTO
+    STZ bas_auto_active
+    STZ bas_auto_esc
+.endif
     LDA #<BAS_START
     STA bas_data_lp
     LDA #>BAS_START
@@ -785,7 +810,9 @@ _bas_exec_direct:
     CLC
     RTS
 @bye:
+.if P65_ENABLE_AUTO
     STZ bas_auto_active
+.endif
     PLA
     PLA
     CLC
@@ -797,8 +824,12 @@ _bas_exec_direct:
     .word kw_load, _bas_load
     .word kw_save, _bas_save
     .word kw_clear, @clear
+.if P65_ENABLE_AUTO
     .word kw_auto, _bas_auto
+.endif
+.if P65_ENABLE_RENUM
     .word kw_renum, _bas_renum
+.endif
     .word kw_cont, _bas_continue
     .word kw_bye, @bye
 @commands_end:
@@ -866,6 +897,7 @@ _bas_parse_filename:
     SEC
     RTS
 
+.if P65_ENABLE_AUTO
 _bas_auto:
     LDA #10
     STA bas_auto_next
@@ -1004,7 +1036,9 @@ _bas_auto_advance:
     JSR _acia_print_nl
 @done:
     RTS
+.endif
 
+.if P65_ENABLE_RENUM
 _bas_renum:
     LDA #10
     STA bas_ren_start
@@ -1632,6 +1666,8 @@ _bas_renum_headers:
     SEC
     RTS
 
+.endif
+
 _bas_save:
     JSR _bas_parse_filename
     jcs @bad_args
@@ -1880,7 +1916,9 @@ _bas_load:
     ADC bas_tmp+1
     STA bas_ep+1
     JSR _bas_clear_vars
+.if P65_ENABLE_AUTO
     STZ bas_auto_active
+.endif
     LDA #<str_loaded
     LDX #>str_loaded
     JSR _acia_print_nl
@@ -5455,7 +5493,14 @@ BRA @dl_copy
 .segment "RODATA"
 
 str_bas_banner: .byte "P65 BASIC v1.3",0
-str_bas_hint:   .byte "NEW LIST RUN LOAD SAVE CLEAR AUTO RENUM CONT "
+str_bas_hint:   .byte "NEW LIST RUN LOAD SAVE CLEAR "
+.if P65_ENABLE_AUTO
+                .byte "AUTO "
+.endif
+.if P65_ENABLE_RENUM
+                .byte "RENUM "
+.endif
+                .byte "CONT BYE",0
 kw_bye:         .byte "BYE",0
 str_bas_prompt: .byte "BASIC> ",0
 str_ok:         .byte "OK",0
@@ -5467,8 +5512,12 @@ str_file_error: .byte "?BAD FILE OR RAMDISK FULL",0
 str_file_missing: .byte "?FILE NOT FOUND",0
 str_break:      .byte "Break in ",0
 str_no_cont:    .byte "?CAN'T CONTINUE",0
+.if P65_ENABLE_RENUM
 str_renum_error: .byte "?RENUM ERROR",0
+.endif
+.if P65_ENABLE_AUTO
 str_auto_error: .byte "?AUTO OVERFLOW",0
+.endif
 str_syntax:     .byte "?SYNTAX ERROR",0
 str_out_data:   .byte "?OUT OF "
 kw_data:        .byte "DATA",0
@@ -5494,8 +5543,12 @@ kw_load:   .byte "LOAD",0
 kw_save:   .byte "SAVE",0
 kw_clear:  .byte "CLEAR",0
 kw_clr:    .byte "CLR",0
+.if P65_ENABLE_AUTO
 kw_auto:   .byte "AUTO",0
+.endif
+.if P65_ENABLE_RENUM
 kw_renum:  .byte "RENUM",0
+.endif
 kw_cont:   .byte "CONT",0
 kw_rem:    .byte "REM",0
 kw_input:  .byte "INPUT",0

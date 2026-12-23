@@ -15,6 +15,28 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     exit /b 1
 )
 
+REM ROM feature switches: RENUM is optional and off in the default image.
+if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
+if not defined P65_ENABLE_AUTO set P65_ENABLE_AUTO=1
+if not defined P65_ENABLE_VFS set P65_ENABLE_VFS=1
+if not defined P65_ENABLE_PACK set P65_ENABLE_PACK=1
+if not "%P65_ENABLE_RENUM%"=="0" if not "%P65_ENABLE_RENUM%"=="1" (
+    echo CHYBA: P65_ENABLE_RENUM musi byt 0 nebo 1
+    exit /b 1
+)
+if not "%P65_ENABLE_AUTO%"=="0" if not "%P65_ENABLE_AUTO%"=="1" (
+    echo CHYBA: P65_ENABLE_AUTO musi byt 0 nebo 1
+    exit /b 1
+)
+if not "%P65_ENABLE_VFS%"=="0" if not "%P65_ENABLE_VFS%"=="1" (
+    echo CHYBA: P65_ENABLE_VFS musi byt 0 nebo 1
+    exit /b 1
+)
+if not "%P65_ENABLE_PACK%"=="0" if not "%P65_ENABLE_PACK%"=="1" (
+    echo CHYBA: P65_ENABLE_PACK musi byt 0 nebo 1
+    exit /b 1
+)
+
 REM Zjisti cestu ke cc65 knihovnam
 for /f "tokens=*" %%i in ('where cc65') do set CC65_FULL=%%i
 for %%i in ("%CC65_FULL%") do set CC65_BINDIR=%%~dpi
@@ -78,13 +100,13 @@ REM ----------------------------------------------------------
 ca65 --cpu 65c02 os\appartus_zp.asm          -o ..\output\appartus_zp.o         -l ..\lst\appartus_zp.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_zp.asm & cd .. & exit /b 1 )
 
-ca65 --cpu 65c02 os\appartus_ramdisk.asm     -o ..\output\appartus_ramdisk.o    -l ..\lst\appartus_ramdisk.lst
+ca65 --cpu 65c02 -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_ramdisk.asm -o ..\output\appartus_ramdisk.o -l ..\lst\appartus_ramdisk.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & cd .. & exit /b 1 )
 
-ca65 --cpu 65c02 os\appartus_fileio.asm      -o ..\output\appartus_fileio.o     -l ..\lst\appartus_fileio.lst
+ca65 --cpu 65c02 -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_fileio.asm -o ..\output\appartus_fileio.o -l ..\lst\appartus_fileio.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & cd .. & exit /b 1 )
 
-ca65 --cpu 65c02 os\appartus_shell.asm       -o ..\output\appartus_shell.o      -l ..\lst\appartus_shell.lst
+ca65 --cpu 65c02 -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o ..\output\appartus_shell.o -l ..\lst\appartus_shell.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & cd .. & exit /b 1 )
 
 ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% os\appartus_tick.asm -o ..\output\appartus_tick.o -l ..\lst\appartus_tick.lst
@@ -96,7 +118,7 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & cd .. & exit /b 1 )
 ca65 --cpu 65c02 os\appartus_jmptbl_ext.asm  -o ..\output\appartus_jmptbl_ext.o -l ..\lst\appartus_jmptbl_ext.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & cd .. & exit /b 1 )
 
-ca65 --cpu 65c02 os\appartus_basic.asm       -o ..\output\appartus_basic.o      -l ..\lst\appartus_basic.lst
+ca65 --cpu 65c02 -D P65_ENABLE_RENUM=%P65_ENABLE_RENUM% -D P65_ENABLE_AUTO=%P65_ENABLE_AUTO% os\appartus_basic.asm -o ..\output\appartus_basic.o -l ..\lst\appartus_basic.lst
 if errorlevel 1 ( echo CHYBA: ca65 appartus_basic.asm & cd .. & exit /b 1 )
 
 REM Presun vygenerovane .s soubory

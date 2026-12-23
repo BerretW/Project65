@@ -41,6 +41,7 @@
 .macpack    longbranch
 
 .include "../io.inc65"
+.include "appartus_features.inc"
 
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
@@ -49,11 +50,14 @@
 .export _rd_init, _rd_check, _rd_find
 .export _rd_list, _rd_save, _rd_del, _rd_run, _rd_free
 .export _rd_memcpy
+.if P65_ENABLE_PACK
 .export _rd_pack
+.endif
 
 .segment "BSS"
 range_end_lo: .res 1
 save_size:    .res 2
+.if P65_ENABLE_PACK
 pack_cursor:  .res 2
 pack_dest:    .res 2
 pack_best:    .res 2
@@ -62,6 +66,7 @@ pack_index:   .res 1
 pack_done:    .res 1
 pack_total:   .res 1
 pack_pass:    .res 1
+.endif
 
 ; ---------------------------------------------------------------------------
 ; RAMDisk constants
@@ -652,6 +657,7 @@ _rd_free:
 
 ; Validate all extents before moving files in ascending storage order.
 ; C=1 means the header or directory is inconsistent; no data was moved.
+.if P65_ENABLE_PACK
 _rd_pack:
     JSR _rd_check
     jcs @error
@@ -807,6 +813,7 @@ _rd_pack:
 @error:
     SEC
     RTS
+.endif
 
 ; ---------------------------------------------------------------------------
 ; _rd_memcpy - Copy rd_size_hi:rd_size_lo bytes from (rd_src) to (rd_dst)
