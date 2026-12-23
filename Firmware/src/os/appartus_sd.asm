@@ -1,4 +1,4 @@
-; PicoVGA A5 SD packet interface.
+; PicoVGA A5/A6 SD packet interface.
 .setcpu "65C02"
 .smart on
 .macpack longbranch
@@ -34,7 +34,10 @@ _sd_command:
     STX sd_length
     LDA PICO_API
     CMP #$A5
+    BEQ :+
+    CMP #$A6
     jne @no_device
+:
     CPX #131
     jcs @bad_arg
     LDA sd_opcode
@@ -216,7 +219,10 @@ _sd_open:
     jne _sd_failed
     LDA PICO_API
     CMP #$A5
+    BEQ :+
+    CMP #$A6
     jne _sd_failed
+:
     LDA #4
     STA PICO_RESPONSE
     LDA PICO_RESPONSE

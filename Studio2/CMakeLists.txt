@@ -87,9 +87,12 @@ add_library(studio2_project65_devices STATIC
     devices/native/src/board.cpp
     devices/native/src/disassembler.cpp
     devices/native/src/gal.cpp
+    devices/native/src/intel_hex.cpp
     devices/native/src/machine.cpp
     devices/native/src/pga_fat_volume.cpp
     devices/native/src/pga_sd_service.cpp
+    devices/native/src/prg.cpp
+    devices/native/src/srecord.cpp
     devices/native/src/w65c02.cpp
 )
 target_include_directories(studio2_project65_devices
@@ -173,14 +176,16 @@ if(STUDIO2_BUILD_CLI)
 endif()
 
 if(STUDIO2_BUILD_GUI)
-    find_package(Qt6 6.4 QUIET COMPONENTS Widgets)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets SerialPort Network)
     if(Qt6_FOUND)
         qt_standard_project_setup()
-        qt_add_executable(p65studio2 desktop/main.cpp)
+        qt_add_executable(p65studio2 desktop/main.cpp desktop/uploader.cpp desktop/uploader.hpp)
         target_link_libraries(p65studio2 PRIVATE
             studio2_core
             studio2_project65_devices
             Qt6::Widgets
+            Qt6::SerialPort
+            Qt6::Network
         )
         target_compile_definitions(p65studio2 PRIVATE
             STUDIO2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
@@ -218,7 +223,33 @@ if(STUDIO2_BUILD_GUI)
         )
         qt_add_executable(studio2_qt_smoke tests/qt_smoke.cpp)
         target_link_libraries(studio2_qt_smoke PRIVATE Qt6::Widgets)
+        if(BUILD_TESTING)
+            qt_add_executable(studio2_uploader_tests
+                tests/uploader_test.cpp desktop/uploader.cpp desktop/uploader.hpp)
+            target_include_directories(studio2_uploader_tests PRIVATE desktop)
+            target_link_libraries(studio2_uploader_tests PRIVATE
+                studio2_project65_devices Qt6::Widgets Qt6::SerialPort Qt6::Network)
+            add_test(NAME studio2-uploader COMMAND studio2_uploader_tests)
+            set_tests_properties(studio2-uploader PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+            qt_add_executable(studio2_terminal_tests
+                tests/terminal_test.cpp desktop/uploader.cpp desktop/uploader.hpp)
+            target_link_libraries(studio2_terminal_tests PRIVATE
+                studio2_core studio2_project65_devices
+                Qt6::Widgets Qt6::SerialPort Qt6::Network)
+            target_compile_definitions(studio2_terminal_tests PRIVATE
+                STUDIO2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+            add_test(NAME studio2-terminal COMMAND studio2_terminal_tests)
+            set_tests_properties(studio2-terminal PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+            if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Firmware/output/APPARTUS_OS.bin")
+                add_test(NAME studio2-uploader-firmware COMMAND studio2_uploader_tests
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../Firmware/output/APPARTUS_OS.bin")
+                set_tests_properties(studio2-uploader-firmware PROPERTIES
+                    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+            endif()
+        endif()
     else()
-        message(STATUS "Qt 6 not found; Studio2 desktop target will not be built")
+        message(STATUS "Qt 6 Widgets, SerialPort and Network are required for Studio2 desktop")
     endif()
 endif()

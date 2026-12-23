@@ -10,7 +10,8 @@
     "gui": {
       "description": "Build the Qt desktop application",
       "dependencies": [
-        "qtbase"
+        "qtbase",
+        "qtserialport"
       ]
     },
     "sdl": {

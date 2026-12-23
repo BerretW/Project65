@@ -52,6 +52,27 @@ the full profile designer, and the signal analyzer still need integration.
 The serial terminal accepts keyboard input directly in its output area. Enter
 sends CR, printable characters are sent as UTF-8, and arrow keys send ANSI
 cursor sequences; Ctrl+C/Z/D and clipboard paste are supported.
+Use **File → Upload program to emulator…** (Ctrl+U) to load program data into
+emulated RAM. It accepts 8 KiB bootloader `.bin` images (loaded at `$6000`),
+Intel HEX, Motorola S-record, and PRG files. The program entry address is used
+when present; otherwise the first loaded address becomes the CPU PC. Uploading
+pauses emulation. This direct RAM loader is separate from the serial uploader.
+
+For a physical computer, open **View → Serial terminal**, select **Serial
+hardware**, refresh and select its COM port, and press **Connect** (19200 baud,
+8N1). The terminal and uploader share that connection; **TCP** is also available
+for compatible serial bridges. Choose **Upload program…** to send `.bin`,
+`.hex`/`.ihex`, or `.bas` using the target firmware. The target must already be
+at the appropriate prompt: the minimal bootloader for an exactly 8192-byte BIN,
+the AppartusOS shell for HEX and BASIC-to-RAMDisk, or the BASIC prompt for
+character-by-character BASIC entry. Binary transmission is not acknowledged by
+the bootloader; use **Start $6000** after it is queued. HEX can optionally be
+saved and run from RAMDisk. In **BASIC: save to RAMDisk from shell** mode,
+BASIC is saved as a data file and verified with `DIR`; enter `BASIC` and
+`LOAD name` to use it. If the computer is already at `BASIC>`, enter `BYE`
+first to return to the shell. **BASIC: enter text at BASIC prompt** only enters
+the program in memory; use `SAVE name` at the BASIC prompt to create a file.
+Do not use the uploader with untrusted TCP bridges: its connection is not encrypted.
 
 The active physical board family is BigBoard 11-2-1/11-2-2. Studio2 and Studio
 still expose the compatibility name `11-1-1`/`V11_1_1` because the V11 bus and

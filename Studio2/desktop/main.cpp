@@ -1,7 +1,11 @@
 #include "device_manager.hpp"
 #include "device_package.hpp"
+#include "uploader.hpp"
 #include "p65/disassembler.hpp"
+#include "p65/intel_hex.hpp"
 #include "p65/machine.hpp"
+#include "p65/prg.hpp"
+#include "p65/srecord.hpp"
 #include "studio2/machine_designer.hpp"
 #include "studio2/profile_loader.hpp"
 
@@ -41,6 +45,7 @@
 #include <QWidget>
 
 #include <array>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -48,6 +53,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -176,11 +182,20 @@ public:
         refreshTimer_.setInterval(250);
         connect(&refreshTimer_, &QTimer::timeout, this, [this] {
             if (running_) {
-                executeBatch(1200);
+                if (!uploader_->isEmulator() || !uploader_->isUploading())
+                    executeBatch(1200);
                 refreshViews();
             }
         });
         refreshTimer_.start();
+        uploadTimer_.setInterval(10);
+        connect(&uploadTimer_, &QTimer::timeout, this, [this] {
+            if (running_ && uploader_->isEmulator() && uploader_->isUploading()) {
+                executeBatch(10000);
+                refreshSerial();
+            }
+        });
+        uploadTimer_.start();
         machine_->enableTrace(true);
         statusBar()->showMessage("No ROM loaded. Open a board profile and ROM to begin.");
         refreshViews();
@@ -199,6 +214,7 @@ private:
     bool running_ = false;
     bool refreshing_ = false;
     QTimer refreshTimer_;
+    QTimer uploadTimer_;
 
     QTabWidget* workspace_ = nullptr;
     QPlainTextEdit* disassembly_ = nullptr;
@@ -212,6 +228,7 @@ private:
     QPlainTextEdit* trace_ = nullptr;
     QPlainTextEdit* terminalOutput_ = nullptr;
     QLineEdit* terminalInput_ = nullptr;
+    Uploader* uploader_ = nullptr;
     QTableWidget* viaRegisters_ = nullptr;
     QLineEdit* memoryAddress_ = nullptr;
     QComboBox* boardChoice_ = nullptr;
@@ -255,6 +272,8 @@ private:
         auto* file = menuBar()->addMenu("&File");
         addAction(file, "Open machine profile…", [this] { openProfile(); }, QKeySequence::Open);
         addAction(file, "Open ROM…", [this] { openRom(); }, QKeySequence("Ctrl+Shift+O"));
+        addAction(file, "Upload program to emulator…", [this] { uploadProgram(); },
+                  QKeySequence("Ctrl+U"));
         addAction(file, "Save edited profile…", [this] { saveProfile(); }, QKeySequence::Save);
         file->addSeparator();
         addAction(file, "Exit", [this] { close(); }, QKeySequence::Quit);
@@ -472,7 +491,11 @@ private:
     void makeTerminalDock() {
         auto* panel = new QWidget(this);
         auto* layout = new QVBoxLayout(panel);
+        uploader_ = new Uploader(panel);
+        uploader_->setObjectName("uploader");
+        layout->addWidget(uploader_);
         terminalOutput_ = new QPlainTextEdit(panel);
+        terminalOutput_->setObjectName("serialTerminalOutput");
         terminalOutput_->setReadOnly(true);
         terminalOutput_->setStyleSheet("font:10pt 'Cascadia Mono','Consolas';");
         terminalOutput_->setPlaceholderText("Click here and type to send serial input");
@@ -483,14 +506,30 @@ private:
         layout->addWidget(terminalOutput_);
         terminalInput_->hide();
         connect(terminalInput_, &QLineEdit::returnPressed, this, [this] {
-            const auto bytes = terminalInput_->text().toUtf8();
-            std::vector<std::uint8_t> data;
-            data.reserve(static_cast<std::size_t>(bytes.size()) + 1);
-            for (const auto value : bytes)
-                data.push_back(static_cast<std::uint8_t>(value));
-            data.push_back('\r');
-            machine_->sendSerial(data);
+            uploader_->sendTerminal(terminalInput_->text().toUtf8() + '\r');
             terminalInput_->clear();
+        });
+        connect(uploader_, &Uploader::emulatorInput, this, [this](const QByteArray& bytes) {
+            if (uploader_->isUploading() && (!running_ || machine_->romImage().empty())) {
+                uploader_->emulatorInputFailed("Load a ROM and run the emulator first.");
+                statusBar()->showMessage("Load a ROM and run the emulator first.");
+                return;
+            }
+            try {
+                const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.constData());
+                machine_->sendSerial(std::span<const std::uint8_t>(
+                    data, static_cast<std::size_t>(bytes.size())));
+            } catch (const std::exception& error) {
+                uploader_->emulatorInputFailed(QString::fromUtf8(error.what()));
+                statusBar()->showMessage(QString::fromUtf8(error.what()));
+            }
+        });
+        connect(uploader_, &Uploader::message, this, [this](const QString& message) {
+            statusBar()->showMessage(message);
+        });
+        connect(uploader_, &Uploader::output, this, [this](const QByteArray& output) {
+            terminalOutput_->moveCursor(QTextCursor::End);
+            terminalOutput_->insertPlainText(QString::fromLatin1(output));
         });
         dock("Serial terminal", "Terminal", Qt::BottomDockWidgetArea, panel);
     }
@@ -693,6 +732,95 @@ private:
             reportError(QString::fromUtf8(error.what()));
         }
         refreshViews();
+    }
+
+    void uploadProgram() {
+        const auto path = QFileDialog::getOpenFileName(
+            this, "Upload program to emulator", {},
+            "Program files (*.bin *.hex *.ihex *.srec *.s19 *.mot *.prg);;All files (*)");
+        if (path.isEmpty())
+            return;
+
+        std::string contents;
+        std::string error;
+        if (!readBoundedFile(path.toStdString(), 1024 * 1024, contents, error)) {
+            reportError(QString("Could not read program: %1")
+                            .arg(QString::fromStdString(error)));
+            return;
+        }
+
+        p65::ProgramImage image;
+        std::optional<std::uint16_t> entry;
+        const auto extension = QFileInfo(path).suffix().toLower();
+        try {
+            if (extension == "bin") {
+                if (contents.size() != 8192)
+                    throw std::invalid_argument(
+                        "Raw bootloader binaries must be exactly 8192 bytes.");
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(contents.data());
+                image.segments.push_back({
+                    0x6000, std::vector<std::uint8_t>(bytes, bytes + contents.size())});
+            } else if (extension == "hex" || extension == "ihex") {
+                image = p65::parseIntelHex(contents, machine_->ramSize());
+            } else if (extension == "srec" || extension == "s19" || extension == "mot") {
+                image = p65::parseSRecord(contents);
+            } else if (extension == "prg") {
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(contents.data());
+                const auto program = p65::parsePrg(
+                    std::span<const std::uint8_t>(bytes, contents.size()));
+                image.segments.push_back({program.address, program.bytes});
+            } else {
+                throw std::invalid_argument(
+                    "Select a .bin, .hex, .ihex, .srec, .s19, .mot or .prg file.");
+            }
+        } catch (const std::exception& exception) {
+            reportError(QString("Program could not be loaded: %1")
+                            .arg(QString::fromUtf8(exception.what())));
+            return;
+        }
+
+        auto firstAddress = std::numeric_limits<std::uint16_t>::max();
+        std::size_t totalBytes = 0;
+        for (const auto& segment : image.segments) {
+            const auto end = static_cast<std::uint32_t>(segment.address) +
+                             static_cast<std::uint32_t>(segment.bytes.size());
+            if (segment.bytes.empty() || end > machine_->ramSize()) {
+                reportError(QString("Program data at $%1 is outside this board's RAM.")
+                                .arg(hexValue(segment.address, 4)));
+                return;
+            }
+            firstAddress = std::min(firstAddress, segment.address);
+            totalBytes += segment.bytes.size();
+        }
+        if (image.entry && *image.entry >= machine_->ramSize()) {
+            reportError("Program entry address is outside this board's RAM.");
+            return;
+        }
+        entry = image.entry.value_or(firstAddress);
+
+        running_ = false;
+        runButton_->setText("Run");
+        for (const auto& segment : image.segments) {
+            if (!machine_->loadRam(segment.address, segment.bytes)) {
+                reportError(QString("Could not write program data at $%1.")
+                                .arg(hexValue(segment.address, 4)));
+                refreshViews();
+                return;
+            }
+        }
+        if (!machine_->setPc(*entry)) {
+            reportError(QString("Loaded %1 bytes into RAM, but the CPU is halted or waiting; "
+                                "its PC was not changed.")
+                            .arg(totalBytes));
+            refreshViews();
+            return;
+        }
+        refreshViews();
+        statusBar()->showMessage(
+            QString("Uploaded %1 bytes from %2 to RAM; PC set to $%3.")
+                .arg(totalBytes)
+                .arg(QFileInfo(path).fileName())
+                .arg(hexValue(*entry, 4)));
     }
 
     void saveProfile() {
@@ -1433,7 +1561,8 @@ private:
         }
 
         if (!data.empty())
-            machine_->sendSerial(data);
+            uploader_->sendTerminal(QByteArray(
+                reinterpret_cast<const char*>(data.data()), static_cast<qsizetype>(data.size())));
         return true;
     }
 
@@ -1637,8 +1766,7 @@ private:
         output.reserve(static_cast<qsizetype>(count));
         for (std::size_t i = 0; i < count; ++i)
             output.append(static_cast<char>(bytes[i]));
-        terminalOutput_->moveCursor(QTextCursor::End);
-        terminalOutput_->insertPlainText(QString::fromLatin1(output));
+        uploader_->receiveEmulator(output);
     }
 
     void reportError(const QString& message) {

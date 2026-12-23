@@ -41,6 +41,8 @@ nejsou další režimy registru COLOR ani příkazy pro zvuk.
   funkční zvuk, vrstvy a SD; dlouhodobá spolehlivost a provoz při všech
   kombinacích zátěže ověřeny nejsou. Stabilní soubor je přesnou kopií
   testovaného sestavení a v metadatech proto stále nese `A5-dev`.
+  Vývojová verze A6 přidává transformace spritů a dosud nebyla ověřena
+  na desce.
   HDMI není implementováno.
 
 
@@ -142,8 +144,8 @@ Všechny přístupy jsou **jednobajtové**. Pro jinou bázi změňte `BA`, ne of
 | `BA+11` | `$C0FB` | SPR_Y | Pracovní souřadnice Y | Pracovní Y |
 | `BA+12` | `$C0FC` | SPR_VISIBLE | 0 = skrýt, nenulová hodnota = zobrazit | Pracovní viditelnost (0/1) |
 | `BA+13` | `$C0FD` | SPR_APPLY / STATUS | Jen zápis 1 potvrdí X, Y a viditelnost najednou, bez změny bitmapy | Výsledek posledního výběru nebo potvrzení: 0 OK, 1 neplatné ID, 2 poloha mimo obraz |
-| `BA+14` | `$C0FE` | RESPONSE_BANK | 0 = SPR_MAX_ID (výchozí), 1 = stav grafiky, 2 = načtený bajt, 3 = čas rendereru. A5 přidává 4–6 = SD, 7 = audio, 8 = diagnostika sběrnice. Ostatní ignoruje. | Obsah vybrané banky; v bance 0 vždy 255 |
-| `BA+15` | `$C0FF` | TEXT_PALETTE / API_ID | Vybere jednu textovou paletu 0–15; jiný zápis se ignoruje | `$A5` (165) nebo starší `$A4` (164), nikoli ID zvolené palety |
+| `BA+14` | `$C0FE` | RESPONSE_BANK | 0 = SPR_MAX_ID (výchozí), 1 = stav grafiky, 2 = načtený bajt, 3 = čas rendereru. A5 přidává 4–6 = SD, 7 = audio, 8 = diagnostika sběrnice. A6 přidává 9–10 pro transformace spritů. | Obsah vybrané banky; v bance 0 vždy 255 |
+| `BA+15` | `$C0FF` | TEXT_PALETTE / API_ID | Vybere jednu textovou paletu 0–15; jiný zápis se ignoruje | `$A6` (166), `$A5` (165) nebo starší `$A4` (164), nikoli ID zvolené palety |
 
 Detekce: na známé bázi nejprve **pouze přečtěte** `BA+15`. Ve starém
 osmiregistrovém firmwaru může jít o alias CONTROL (bit 7 = 0), nikoli
@@ -369,13 +371,14 @@ po sloupcích, pozadí po řádcích; při shodě indexů písmeno není vidět.
 Po zadání čísla se **tentýž obraz** přebarví do modrých a zelených odstínů.
 Další vstup změní jen index 0 na červenou (včetně okraje). Poslední vstup
 vrátí původní paletu. [Test portů](../examples/pga2350-ports.bas) nyní
-podporuje API 163 až 165; úspěšný průchod vypíše `PASS: 16 PORTS, MAX ID` a 255.
+podporuje API 163 až 166; úspěšný průchod vypíše `PASS: 16 PORTS, MAX ID` a 255.
 
-## Zvuk a SD (PGA2350, API A5)
+## Zvuk a SD (PGA2350, API A5 a A6)
 
-Tato část platí pro **sběrnicový firmware PGA2350 API `$A5`** (165), nikoli
+Tato část platí pro **sběrnicový firmware PGA2350 API `$A5`** (165) a `$A6`
+(166), nikoli
 pro stabilní A4 ani pro samostatný AV test. Ověřte `PRINT PEEK(49407)`:
-při výchozím `BA=49392` musí vrátit 165. Jinou adresu nastavte podle
+při výchozím `BA=49392` musí vrátit 165 nebo 166. Jinou adresu nastavte podle
 dekodéru hostitele. Karta není nutná pro start,
 obraz ani zvuk.
 
@@ -518,7 +521,7 @@ kanálů, počká na číslo a zvuk vypne. Stav kontroluje po každém úplném
 příkazu; nastavte nízkou hlasitost zesilovače.
 
 ```basic
-10 BA=49392:IF PEEK(BA+15)<>165 THEN 900
+10 BA=49392:A=PEEK(BA+15):IF A<>165 AND A<>166 THEN 900
 20 POKE BA+14,7
 30 POKE BA,27:POKE BA,9:POKE BA,0:POKE BA,0:GOSUB 700
 40 POKE BA,27:POKE BA,9:POKE BA,1:POKE BA,5
@@ -533,7 +536,7 @@ příkazu; nastavte nízkou hlasitost zesilovače.
 720 PRINT "AUDIO ERROR. STATUS";S
 730 POKE BA,27:POKE BA,9:POKE BA,0:POKE BA,0
 740 POKE BA+14,0:END
-900 PRINT "PGA2350 API A5 REQUIRED":END
+900 PRINT "PGA2350 API A5/A6 REQUIRED":END
 ```
 
 ### Zvuk: stav a hledání závady
@@ -550,7 +553,7 @@ tedy přibližně 1 ms. ALL_OFF čítač vynuluje, proto jej odečtěte **před*
 ztišením tímto příkazem. `INT(PEEK(BA+14)/16)` po výběru banky 7 vypíše
 čítač; `PEEK(BA+14) AND 15` získá chybu příkazu.
 
-Je-li ticho, ověřte v tomto pořadí API 165, správnou bázi a banku 7, chybu
+Je-li ticho, ověřte v tomto pořadí API 165 nebo 166, správnou bázi a banku 7, chybu
 po každém příkazu, nenulovou frekvenci hlasu, jeho stereo úroveň, příznaky
 a povolený MASTER. Šum potřebuje nenulovou frekvenci hlasu; klesající
 obálka může být již na nule. Potom zkontrolujte výstupní obvod a zesilovač.
@@ -689,7 +692,7 @@ chybě a potvrdí výsledek. Na kartu nezapisuje. Pro stručnost nemá časový
 limit čekání; v hotovém ovladači jej doplňte.
 
 ```basic
-10 BA=49392:IF PEEK(BA+15)<>165 THEN 900
+10 BA=49392:A=PEEK(BA+15):IF A<>165 AND A<>166 THEN 900
 20 POKE BA+14,4:S=PEEK(BA+14)
 30 IF S<>0 THEN 910
 40 POKE BA,27:POKE BA,10:POKE BA,16:POKE BA,0
@@ -714,7 +717,7 @@ limit čekání; v hotovém ovladači jej doplňte.
 866 POKE BA+14,6:PRINT "SD DETAIL";PEEK(BA+14)
 870 POKE BA,27:POKE BA,10:POKE BA,0:POKE BA,0
 880 POKE BA+14,0:END
-900 PRINT "PGA2350 API A5 REQUIRED":END
+900 PRINT "PGA2350 API A5/A6 REQUIRED":END
 910 POKE BA+14,0:PRINT "SD NOT IDLE OR IN USE":END
 ```
 
@@ -842,7 +845,7 @@ Potvrzení `1` na otázku `DELETE /PGADEMO.TXT?` soubor **nevratně smaže**;
 jiná odpověď akci zruší. Přepis je smazání a nové vytvoření, **není
 atomický**: chyba nebo výpadek mohou zanechat soubor smazaný či neúplný.
 Zálohujte data a používejte testovací kartu. Stejnojmenný adresář test
-nesmaže. K mazání a přepisu je nutný nový A5 firmware s REMOVE.
+nesmaže. K mazání a přepisu je nutný A5 firmware s REMOVE nebo A6.
 
 Po vytvoření test provede SYNC, CLOSE a UNMOUNT, svazek znovu připojí a
 obsah porovná. Očekávaný výsledek je `SYNC, REMOUNT AND READBACK OK`;
@@ -853,7 +856,7 @@ hardwarové zkoušky mazání a přepisu nebyl zaznamenán.
 
 ### Společná zátěž obrazu, zvuku a SD
 
-V [demu vrstev](../examples/pga2350-layers.bas) zvolte na A5 **6**, potom
+V [demu vrstev](../examples/pga2350-layers.bas) zvolte na A5/A6 **6**, potom
 lowres nebo hires. Program použije šest hlasů, posouvá obě mapy a opakovaně
 **pouze čte** sektor 0. Sledujte obraz, zvuk a vypsané čítače. Banka 7
 obsahuje zjištěné opožděné audio bloky; banka 8 počet zjištěných stavů
@@ -865,7 +868,7 @@ Na prototypu uživatel po předchozích potížích se synchronizací potvrdil
 funkčnost vrstev ve všech režimech, včetně hires. Přesná verze ověřeného
 sestavení ani časové rezervy pro všechny scény nebyly zaznamenány.
 Pro oddělení vlivu jednotlivých zátěží nabízí demo
-na A5 také volby **7** (jen hires a pohyb vrstev), **8** (hires a šest
+na A5/A6 také volby **7** (jen hires a pohyb vrstev), **8** (hires a šest
 hlasů bez SD) a **9** (hires a čtení SD bez zapnutého zvuku). Stejně jako
 volba 6 provedou 64 kroků, zaznamenají navzorkované maximum z banky 3 a
 vrátí se do lowres. Před každým pokusem resetujte zařízení a poznamenejte
@@ -954,7 +957,7 @@ aktivní část snímku, v mikrosekundách (strop 255). Rozpočet dvojice je asi
 
 Standardní firmware PGA2350 má 256 nezávislých spritů 16 × 16 (ID 0–255).
 Ostatní profily používají stejné pakety pro 16 spritů (ID 0–15).
-Na PGA2350 s API `$A3`–`$A5` přečtěte (od `$A4` v bance 0)
+Na PGA2350 s API `$A3`–`$A6` přečtěte (od `$A4` v bance 0)
 nejvyšší platné ID z `BA+14`. 256 ID není záruka, že lze při 60 Hz
 vykreslit 256 spritů na stejném řádku. [Test mřížky a překryvu](../examples/sprites256.bas)
 ověřuje tyto dva případy odděleně. Rozhraní podporuje původní
@@ -992,6 +995,7 @@ hodnota zobrazuje. Vymazání textové obrazovky sprity neskryje.
 | Přesunout / skrýt beze změny bitmapy | `$1B,$02,ID,X_LO,X_HI,Y,EN` | 7 |
 | Nahrát vícebarevný sprite | `$1B,$03,ID,X_LO,X_HI,Y,bitmapa[128],EN` | 135 |
 | Vybrat paletu spritu (jen PGA2350) | `$1B,$07,ID,paleta` | 4 |
+| Změnit velikost a zrcadlení (jen vývojový PGA2350) | `$1B,$0B,ID,šířka,výška,příznaky` | 6 |
 | Nahradit znak 8 × 8 | `$1B,$04,kód,bitmapa[8]` | 11 |
 | Obnovit původní znak | `$1B,$05,kód` | 3 |
 
@@ -999,6 +1003,65 @@ Po resetu má každý sprite paletu 0. Paket `$07` lze poslat před nahráním
 bitmapy i kdykoli po něm. Platí jen pro zadané ID, nevyžaduje nový přenos
 pixelů a přežije přesun, skrytí i nahrání další bitmapy. Číslo palety mimo
 0–15 se ignoruje.
+
+### Velikost a zrcadlení — vývojový firmware PGA2350
+
+Tato funkce **není součástí stabilního UF2 A5**. Vývojová verze A6 vrací
+API ID 166 a v bance 9 identifikátor podpory. Než odešlete nový příkaz,
+ověřte obojí:
+
+```basic
+10 BA=49392:IF PEEK(BA+15)<>166 THEN 100
+20 POKE BA+14,0:POKE BA+14,9
+30 S=PEEK(BA+14):POKE BA+14,0
+40 IF S<>83 THEN 100
+50 PRINT "TRANSFORMACE SPRITU JE PODPOROVANA":END
+100 PRINT "TRANSFORMACE NENI PODPOROVANA":END
+```
+
+Zápis banky 0 před bankou 9 je důležitý: starší A5 neznámou banku 9
+ignoruje a ponechá banku 0 s hodnotou 255. Výběr banky je sdílený; zápisy
+jiného programu nebo přerušení nesmí mezi tyto operace vstoupit. Na starý FW
+nový paket neposílejte: jeho parametry by se mohly vypsat jako text.
+
+Zapište `27,11,ID,W,H,F` postupně do `BA+0`:
+
+| Parametr | Význam |
+|---|---|
+| `ID` | Číslo spritu 0–255. |
+| `W`, `H` | Nezávisle šířka a výška: každá pouze 8, 16 nebo 32 logických bodů. |
+| `F` | 0 = bez zrcadlení, 1 = vodorovně, 2 = svisle, 3 = obojí. |
+
+Příkaz nemění původní bitmapu 16 × 16, paletu, polohu ani viditelnost;
+funguje pro jednobarevné i vícebarevné sprity. Výchozí stav po resetu je
+`16,16,0`. Nastavení patří jednotlivému ID a zůstává i po přesunu, skrytí
+a nahrání jiné bitmapy. Změna se projeví po přijetí celého paketu, nikoli
+nutně na hranici snímku. Levý horní roh zůstává na stejné souřadnici a pravý
+či dolní okraj se podle potřeby ořízne.
+
+Převzorkování používá nejbližší zdrojový bod bez vyhlazování. Při zmenšení
+na 8 se bez zrcadlení použijí zdrojové souřadnice 0, 2, …, 14; při
+zvětšení na 32 se každý bod opakuje dvakrát. Zrcadlení se provádí ve
+zdrojové bitmapě před výběrem bodu: při zmenšení se zrcadlením se použijí
+souřadnice 15, 13, …, 1. Průhlednost se škáluje stejně jako barvy.
+
+Po dokončení příkazu vyberte banku `10` zápisem `POKE BA+14,10` a přečtěte
+`PEEK(BA+14)`: **0** znamená úspěch a **1** nepovolený rozměr nebo příznaky;
+při chybě zůstane nastavení nezměněné. Stav se vztahuje k poslednímu úplnému
+příkazu transformace; částečný paket stav ani sprite nemění. Nakonec vraťte
+banku 0. Současný přístup více producentů k příkazům nebo bance je nutné
+vyloučit. Rozšíření může zvýšit čas vykreslování, zejména u více velkých
+nebo překrývajících se spritů: počet bezpečných spritů na řádek není zaručen.
+Synchronizaci ověřte pro skutečnou scénu, včetně hires a současného zvuku.
+
+[Interaktivní test transformací](../examples/pga2350-sprite-transform.bas)
+po resetu zobrazí vlevo referenční sprite a vpravo upravovaný sprite se
+čtyřmi barevnými kvadranty a průhledným výřezem vlevo nahoře. Šířku,
+výšku a příznaky zadejte **jednotlivě**, každé číslo potvrďte Enterem;
+výřez se musí přesunout na odpovídající roh. Například zadejte postupně
+`32`, Enter, `8`, Enter, `1`, Enter: vznikne široký nízký sprite s výřezem
+vpravo nahoře. Test zobrazuje povolené hodnoty i zadané nastavení. Pro ukončení
+zadejte šířku 0. Vývojovou verzi zatím nepovažujte za hardwarově ověřenou.
 
 [Interaktivní test palet spritů](../examples/pga2350-sprite-palettes.bas)
 spusťte po resetu. Test přepíše palety 1–15; paletu 0 ponechá pro čitelný text.

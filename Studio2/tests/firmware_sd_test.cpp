@@ -26,6 +26,7 @@ public:
     p65::PgaSdService sd{131072};
     std::uint8_t bank = 0;
     std::uint8_t sdOp = 0, sdLength = 0;
+    std::uint8_t apiId = 0xa5;
     unsigned state = 0;
     std::vector<std::uint8_t> sdPayload;
     bool failNextMount = false, loseOwnerOnRead = false;
@@ -67,7 +68,7 @@ public:
     }
 
     std::uint8_t read(std::uint16_t offset) {
-        if (offset == 15) return 0xa5;
+        if (offset == 15) return apiId;
         if (offset == 14) {
             if (bank >= 4 && bank <= 6) {
                 if (!(bank == 4 && holdMountBusy && (sd.response(4) & 3) == 1))
@@ -193,6 +194,16 @@ int main(int argc, char** argv) {
         out = run(bus, cpu, "SDDIR /GAMES\r", 5000000);
         check(out.find("F TEST.BAS") != std::string::npos, "subdirectory listing failed");
         testPublicApi(bus, cpu);
+        pico.apiId = 0xa6;
+        out = run(bus, cpu, "SDDIR /\r", 5000000);
+        check(out.find("F TEST.BAS") != std::string::npos, "A6 directory listing failed");
+        out = run(bus, cpu, "SDRUN /GAMES/TEST.BAS\rBYE\r", 20000000);
+        check(out.find("\r\n123\r\nReady.") != std::string::npos, "A6 BASIC run failed");
+        pico.apiId = 0xa7;
+        out = run(bus, cpu, "SDDIR /\r", 5000000);
+        check(out.find("?SD ERROR") != std::string::npos &&
+              (pico.sd.response(4) & 0x0f) == 0, "unsupported API accepted");
+        pico.apiId = 0xa5;
         pico.sd.submit(17, {});
         pico.sd.poll();
         pico.sd.submit(0, {});

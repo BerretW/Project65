@@ -167,7 +167,7 @@ from overlapping or otherwise invalid entries.
 
 ## PicoVGA SD card
 
-The following shell commands use the PGA2350 API A5 SD interface. `DIR`,
+The following shell commands use the PGA2350 API A5/A6 SD interface. `DIR`,
 `SAVE`, `RUN` and other existing commands still address the RAMDisk.
 
 - `SDDIR` lists the SD root; `SDDIR /GAMES` lists that directory. Entries are

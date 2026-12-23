@@ -113,7 +113,7 @@ PICO_CURSOR   = $FF69   ; X=column 0-39, Y=row 0-24
 ; A=low, X=high; Y and interrupt state preserved.
 OS_TICK_READ  = $FF6C
 
-; Submit one PicoVGA A5 SD command. A=opcode, X=payload length (0..130),
+; Submit one PicoVGA A5/A6 SD command. A=opcode, X=payload length (0..130),
 ; OS_ZP_OSPTR points to the payload. On success C=0, A=0; the terminal result
 ; remains available until the caller sends ACK (opcode 0). On error C=1:
 ; A=1 device unavailable, 2 invalid argument, 3 wrong state, 4 timeout,
