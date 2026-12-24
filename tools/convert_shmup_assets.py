@@ -149,10 +149,11 @@ def ca65_bytes(name, data):
 
 
 def main():
+    root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tilemap", type=Path, default=Path("tilemap.bmp"))
-    parser.add_argument("--sprites", type=Path, default=Path("sprites.bmp"))
-    parser.add_argument("--out", type=Path, default=Path("Firmware/examples"))
+    parser.add_argument("--tilemap", type=Path, default=root / "examples" / "shmup" / "tilemap.bmp")
+    parser.add_argument("--sprites", type=Path, default=root / "examples" / "shmup" / "sprites.bmp")
+    parser.add_argument("--out", type=Path, default=root / "output" / "examples" / "shmup")
     args = parser.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)

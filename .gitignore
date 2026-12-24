@@ -2,7 +2,6 @@ __pycache__
 target/
 *.lock
 .claude/
-/studio/output/
 .vscode/
 build-studio2/
 build-studio2-release/
@@ -13,7 +12,7 @@ build-studio-baseline/
 *.o
 *.bin
 *.hex
-!tools/irq_tick_test/tick_test.hex
+!examples/irq_tick_test/tick_test.hex
 *.abs
 *.jed
 *.lst

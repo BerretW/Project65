@@ -24,11 +24,11 @@ jobs:
           modules: 'qtserialport'
           cache: true
       - name: Configure
-        run: cmake -S studio -B build-studio
+        run: cmake -S emulators/studio -B output/studio-ci
       - name: Build
-        run: cmake --build build-studio --config Debug
+        run: cmake --build output/studio-ci --config Debug
       - name: Native tests
-        run: ctest --test-dir build-studio -C Debug --output-on-failure
+        run: ctest --test-dir output/studio-ci -C Debug --output-on-failure
       - name: P65 format tests
         run: python tools/test_p65_format.py
       - name: Install cc65
@@ -36,25 +36,24 @@ jobs:
         run: choco install cc65 --no-progress -y
       - name: Build default firmware
         if: runner.os == 'Windows'
-        working-directory: Firmware
-        run: cmd /c build_appartus.bat
+        run: cmd /d /c build_appartus.bat
       - name: Default firmware regressions
         if: runner.os == 'Windows'
-        run: python Firmware/tests/test_os_extensions.py --cli build-studio/Debug/p65studio-cli.exe --rom Firmware/output/APPARTUS_OS.bin --map Firmware/output/appartus_os.map --tick-listing Firmware/lst/appartus_tick.lst
+        run: python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Debug/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/appartus_tick.lst
       - name: Build P65 firmware with ACIA polling
         if: runner.os == 'Windows'
         env:
           P65_ENABLE_EXRAM: '1'
-        run: cmd /d /c Firmware\build_appartus.bat
+        run: cmd /d /c build_appartus.bat
       - name: Build P65 firmware with WDC ACIA pacing
         if: runner.os == 'Windows'
         env:
           P65_ENABLE_EXRAM: '1'
           P65_WDC_ACIA: '1'
-        run: cmd /d /c Firmware\build_appartus.bat
+        run: cmd /d /c build_appartus.bat
       - name: Full EXRAM transfer tests
         if: runner.os == 'Windows'
         run: |
-          python Firmware/examples/p65/build_examples.py build-studio/p65-examples
+          python examples/p65/build_examples.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_p65.py --full --examples build-studio/p65-examples --cli build-studio/Debug/p65studio-cli.exe --rom Firmware/output/APPARTUS_OS.bin
+          python Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli output/studio-ci/Debug/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin

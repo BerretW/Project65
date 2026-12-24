@@ -3,32 +3,32 @@
 The active firmware targets BigBoard 11-2-1/11-2-2 (with the V11 hardware map
 shared with 11-1-1). The previous firmware tree,
 including V10-specific tests, builds and release artifacts, is preserved in
-[`../archive/Firmware_v10_2_1/`](../archive/Firmware_v10_2_1/).
+[`archive/10_2_1/Firmware_v10_2_1/`](../archive/10_2_1/Firmware_v10_2_1/).
 For a shareable application and game programming reference, see the
-[Project65 developer guide](GAME_DEVELOPER_GUIDE.md).
+[Project65 developer guide](docs/GAME_DEVELOPER_GUIDE.md).
 
 ## Builds
 
-Install cc65 (`cc65`, `ca65`, `ld65`) on `PATH`, then run from this directory:
+Install cc65 (`cc65`, `ca65`, `ld65`) on `PATH`, then run from the repository root:
 
 ```bat
 build_minimal.bat
 build_appartus.bat
 ```
 
-You can also run `.\Firmware\build_appartus.bat` from the repository root.
-AppartusOS resolves its sources and outputs relative to the script, not the
-caller's directory.
+The scripts resolve their sources and outputs relative to the repository root,
+not the caller's directory.
 
 Both produce a 16 KiB image for one 39SF010 bank. The linker places firmware
 from `$C100`; the first `$100` bytes are `$FF` because `$C000-$C0FF` is the I/O
 page:
 
-- `output/MIN_ROM.bin`: ACIA bootloader, EWOZ monitor and Intel HEX loader.
-- `output/APPARTUS_OS.bin`: shell, BASIC, file I/O and an 8 KiB RAMDisk.
+- `output/firmware/MIN_ROM.bin`: ACIA bootloader, EWOZ monitor and Intel HEX loader.
+- `output/firmware/APPARTUS_OS.bin`: shell, BASIC, file I/O and an 8 KiB RAMDisk.
 
-The build scripts clear `output` before building; save any files there that
-you want to keep. AppartusOS 1.8 IRQ defaults to a 4 MHz CPU/VIA clock. To
+Linker maps are beside the ROMs. Objects and assembler listings are in
+`output/firmware/minimal/` and `output/firmware/appartus/`.
+AppartusOS 1.8 IRQ defaults to a 4 MHz CPU/VIA clock. To
 match another clock jumper, build with `set P65_CPU_MHZ=2` or
 `set P65_CPU_MHZ=8` before running `build_appartus.bat`. Supported values
 are 2, 4 and 8; an unset variable selects 4 MHz.
@@ -45,7 +45,7 @@ set P65_ENABLE_RENUM=1
 build_appartus.bat
 ```
 
-The build clears `output` first. `P65_ENABLE_AUTO`, `P65_ENABLE_VFS` and
+`P65_ENABLE_AUTO`, `P65_ENABLE_VFS` and
 `P65_ENABLE_PACK` also accept `0` or `1`. They default to `1` in the standard
 profile and `0` in the EXRAM profile. Disabling VFS preserves its fixed
 jump-table addresses; its calls return carry set rather than shifting later
@@ -71,7 +71,7 @@ read-enable and data bus in the schematic; do not populate both devices together
 | Address | Device |
 |---|---|
 | `$0000-$7FFF` | 32 KiB internal RAM |
-| `$8000-$BFFF` | MMU windows; not used by this firmware |
+| `$8000-$BFFF` | MMU windows; the optional EXRAM profile uses this window |
 | `$C000-$C00F` | R6551 ACIA |
 | `$C010-$C01F` | Single W65C22 VIA (IRQ1, parallel port) |
 | `$C020-$C02F` | IRQ status latch |
@@ -89,11 +89,11 @@ in PowerShell:
 
 ```powershell
 $env:P65_ENABLE_EXRAM = '1'
-.\Firmware\build_appartus.bat
+.\build_appartus.bat
 ```
 
 In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
-`Firmware\build_appartus.bat`. Check that the build prints
+`build_appartus.bat`. Check that the build prints
 `Profil: AppartusOS EXRAM-512 / P65`: both profiles write the same output
 filename. For hardware with a WDC ACIA that needs
 transmit pacing, also set `P65_WDC_ACIA=1` as described in the serial guide.
@@ -107,8 +107,8 @@ The confirmation ignores CR/LF, and any other key repeats the prompt.
 If the test fails after confirmation, check that EXRAM is attached.
 The EXRAM profile includes these commands and the `XINFO` field order
 in `HELP` (also `?`).
-EXRAM is not tested automatically at boot. See the [EXRAM API](../EXRAM_KERNEL_API.md),
-[P65 format](../P65_FILE_FORMAT.md) and [serial guide](../P65_SERIAL_UPLOAD.md).
+EXRAM is not tested automatically at boot. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
+[P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
 Measured with the 4 MHz WDC-paced profile: the ROM image is exactly 16 KiB;
 RODATA ends at `$FEF4` (11 bytes before `$FF00`), the extended jump table
@@ -156,7 +156,7 @@ Keep the image and working data inside this 17,920-byte window, above OS
 variables and below the reserved software stack. This reuses BASIC program
 and array memory: save BASIC work before uploading. `LOAD` itself is not
 restricted to the game window. No copy is made in the 7,920-byte RAMDisk
-data area, so `DIR` does not list the game. See the [SHMUP demo](examples/README_SHMUP.md).
+data area, so `DIR` does not list the game. See the [SHMUP demo](../examples/shmup/README.md).
 
 ## AppartusOS 1.8 IRQ timing
 
@@ -201,15 +201,18 @@ critical sections lose ticks; this is not a calibrated wall clock. Other IRQ
 sources are not serviced by AppartusOS: enabling them or asserting an
 expansion IRQ without a suitable handler can prevent foreground execution.
 
-Run the timer integration test against a built Studio CLI and ROM:
+From the repository root, run the timer integration test against a built
+Studio CLI and a ROM with the legacy `AppartusOS v1.8 IRQ` banner:
 
 ```powershell
-python .\tests\test_irq_tick.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --mhz 4
+python .\Firmware\tests\test_irq_tick.py --cli .\output\studio\p65studio-cli.exe --rom <v1.8-ROM> --mhz 4
 ```
 
-Use the ROM's configured `--mhz` value for non-default builds.
+Replace `<v1.8-ROM>` with the path to the legacy ROM and use its configured
+`--mhz` value. The current ROM's BASIC timer is covered by `test_os_extensions.py`
+below.
 For a serial test on the board, see the
-[`irq_tick_test` example](../tools/irq_tick_test/README.md).
+[`irq_tick_test` example](../examples/irq_tick_test/README.md).
 
 ## Shell utilities
 
@@ -281,8 +284,8 @@ non-blocking `GET A$`, and text output helpers
 `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`. Standard PicoVGA supports 16
 16×16 sprites via its own protocol; C64 VIC-II sprites and SID sound are not
 compatible. The game port and full language
-subset are documented in [`../basid.md`](../basid.md) and demonstrated by
-[`examples/space_defender.bas`](examples/space_defender.bas).
+subset are documented in the [BASIC manual](docs/basic.md) and demonstrated by
+[Space Defender](../examples/basic/space_defender.bas).
 Real-hardware validation (user-confirmed): BASIC programs upload quickly, and
 `space_defender.bas` runs on BigBoard 11-1-1 with PicoVGA on CS15. This confirms
 the tested game path, not arbitrary PicoVGA write timing or workloads.
@@ -292,13 +295,13 @@ the tested game path, not arbitrary PicoVGA write timing or workloads.
 appear negative. Subtraction wraps modulo 65536. The timer must remain enabled
 and its hardware timing has not been measured on the board.
 
-After building AppartusOS, the sprite game and BASIC variable regression
-checks can be run with Python and the built Studio CLI:
+After building AppartusOS, run these checks from the repository root with
+Python and the built Studio CLI:
 
 ```powershell
-python .\tests\test_sprite_game.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
-python .\tests\test_sprites256.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --listing .\lst\appartus_basic.lst
-python .\tests\test_os_extensions.py --cli ..\studio\output\p65studio-cli.exe --rom .\output\APPARTUS_OS.bin --map .\output\appartus_os.map --tick-listing .\lst\appartus_tick.lst
+python .\Firmware\tests\test_sprite_game.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\appartus_basic.lst
+python .\Firmware\tests\test_sprites256.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\appartus_basic.lst
+python .\Firmware\tests\test_os_extensions.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --tick-listing .\output\firmware\appartus\appartus_tick.lst
 ```
 
 Build with `P65_ENABLE_RENUM=1` before running `test_sprites256.py`; that test

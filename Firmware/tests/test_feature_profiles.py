@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PROFILE = ROOT / "Studio2" / "boards" / "BigBoard-V11-2-1" / "machine.json"
+PROFILE = ROOT / "emulators" / "Studio2" / "boards" / "BigBoard-V11-2-1" / "machine.json"
 
 
 class Machine:

@@ -1,0 +1,170 @@
+# P65 Asset Editor
+
+Samostatný desktopový editor knihovny dlaždic a spritů pro PicoVGA PGA2350
+(palety API A3+, tileset API A4+). Běží lokálně, bez serveru.
+
+## Spuštění
+
+Je potřeba Python 3, Tkinter a Pillow. Z kořene repozitáře:
+
+```bat
+py -m pip install -r tools\requirements.txt
+py tools\asset-editor\editor.py
+```
+
+Na systémech, kde je Tkinter samostatný balíček, jej doinstalujte přes
+správce balíčků systému. Projektový soubor obsahuje obrázky, takže jej lze
+přenášet bez původních PNG/BMP.
+
+## Postup
+
+1. Zvolte **Dlaždice 8×8** nebo **Sprity 16×16**, případně průhlednou barvu
+   z levého horního bodu, a přidejte jeden či více obrázků PNG/BMP. Rozměry
+   musí být násobkem zvolené velikosti buňky; nic se automaticky neořezává.
+   Volba průhledné barvy se ukládá pro každý zdroj při importu.
+2. Vyberte zdroj a paletu 0–15. Kliknutím označte jednu buňku nebo tažením
+   obdélník buněk a stiskněte **Přidat výběr**. Jedna buňka přidá běžný
+   asset, výběr více buněk rovnou vytvoří metaobjekt (nejvýše 256 buněk,
+   každý rozměr nejvýše 255).
+   Tažení funguje i v opačném směru. Potřebné assety se přidají automaticky;
+   již existující buňky se stejnou paletou se znovu použijí. Tlačítko
+   **Přidat všechny buňky** přidává jednotlivé assety bez metaobjektu.
+   Assety lze odebrat, přejmenovat a měnit jejich pořadí.
+   Při vytvoření jednotlivého assetu nebo metaobjektu lze zadat vlastní
+   ca65 identifikátor; výchozí názvy jsou `S1`, `S2`… pro sprity a `T1`,
+   `T2`… pro dlaždice. Běžné assety a metaobjekty mají samostatné číselné
+   řady. Hromadně přidávané buňky se pojmenují automaticky.
+   Nové části metaobjektu dostávají názvy podle jeho názvu, například
+   `T1_1`, `T1_2`; při kolizi se použije další volné číslo.
+   Části použité v metaobjektech jsou ve výstupním seznamu standardně
+   skryté; zobrazí je **Zobrazit části metaobjektů**. Skrytí mění pouze
+   seznam, nikoli export nebo ID dlaždic. Šipky přesouvají asset mezi
+   sousedními viditelnými položkami; jejich pořadí v exportu se tím mění.
+   Pomocí **Nový asset** lze vytvořit prázdnou dlaždici nebo sprite podle
+   zvoleného typu a palety. **Upravit pixely** otevře vybraný výstupní asset
+   (také dvojklikem): levým tlačítkem a tažením kreslete vybranou barvou,
+   pravým mažte. Index 0 je průhledný; k dispozici jsou i vymazání a zpět.
+   Změny platí po uložení editoru a upravují zdrojovou buňku v projektu,
+   tedy i další assety a metaobjekty, které ji sdílejí. Původní PNG/BMP na
+   disku se nemění. Klíčová průhlednost upravovaného zdroje se při uložení
+   převede na alfa kanál, aby se zachovala i mimo upravenou buňku. Stejné
+   neprůhledné barvy palety se při převodu mapují na nejnižší shodný index.
+   Přímo ve výběru obrázku lze jednu buňku nebo celý obdélník
+   **Kopírovat**, **Vložit** a **Vymazat buňky** (také Ctrl+C, Ctrl+V a
+   Delete po kliknutí do výběru). Vložení začíná vlevo nahoře ve vybrané
+   oblasti; zdroj i cíl musí mít stejný typ a kopie se musí do cíle vejít.
+   Schránka je interní a přenáší zdrojové pixely včetně průhlednosti, nikoli
+   přiřazení palety. Vložení a vymazání vyžadují potvrzení a mění zdroj v
+   projektu včetně všech sdílených assetů. Vymazání nemaže položky seznamu,
+   jen zprůhlední jejich pixely. Klíčová průhlednost cíle se převede na alfa.
+3. Kliknutím na vzorek upravte barvu: v dialogu vyberte úroveň modré a
+   v mřížce červenou a zelenou (každý kanál 0–7, celkem 512 barev RGB333).
+   Případně vytvořte paletu z **celého
+   obrázku** nebo z **výběru obrázku**. Výchozí je celý obrázek; pro různé
+   sprity na jednom sheetu označte oblast a zvolte výběr.
+   Automatika zvolí 15 nejčastějších neprůhledných barev po převodu na RGB333;
+   ostatní pixely převede na nejbližší barvu. Výběr palety změní jen náhled;
+   vybranému assetu ji přiřadíte tlačítkem **Přiřadit assetu**. Pro vybraný
+   metaobjekt tlačítko **Přiřadit paletu všem** změní paletu všech jeho
+   assetů; používají-li je jiné metaobjekty, editor upozorní na sdílení.
+   Změna samotné barvy v paletě ovlivní všechny assety, které ji používají.
+   Vytvoření palety i úprava její barvy obnoví náhled ve vybrané
+   paletě, ale samy o sobě ji assetům nepřiřazují.
+4. V části **Metaobjekty** lze vytvořený metaobjekt upravit nebo založit
+   nový zadáním názvu a rozměrů. Vybraný metaobjekt lze také přejmenovat
+   tlačítkem **Přejmenovat**; změní se tím jeho symbol `p65_meta_nazev`
+   v exportu. Tlačítko **Přejmenovat části podle metaobjektu** po potvrzení
+   upraví názvy existujících částí, které nejsou sdílené s jiným metaobjektem.
+   Stejný asset použitý vícekrát v jednom metaobjektu zůstává jediným
+   assetem. Změní se jeho exportované symboly, které může používat externí
+   kód; pořadí ani ID dlaždic se nemění. Znovu použité existující části
+   se při vytváření metaobjektu automaticky nepřejmenovávají.
+   V editoru mřížky vyberte existující asset
+   stejného typu a kliknutím jej vložte do buňky; volba **(prázdné)** buňku
+   vyprázdní. Tlačítko **Naplnit obdélníkem ze zdroje** začíná vybranou
+   buňkou v hlavním okně. Výběr v seznamu zobrazí hotový metaobjekt vedle
+   seznamu; šachovnice označuje průhlednost. Přepnutí palety dočasně zobrazí
+   všechny části v této paletě, aniž by ji přiřadilo.
+   Dlaždice použité v metatilech se započítávají do limitu 256 dlaždic.
+   Tlačítko **Upravit pixely** otevře celý metaobjekt jako jeden obraz:
+   vyberte paletu a barvu, levým tlačítkem kreslete a pravým mažte.
+   Index 0 je průhledný; k dispozici jsou také zpět, vymazání, zvětšení
+   a posuvníky pro velké metaobjekty. Žluté čáry označují hranice buněk.
+   **Použít** přenese změny do editoru mřížky, který je pak nutné uložit.
+   Původní sdílené assety se nepřepisují; nezměněné buňky se znovu použijí.
+   Změněná buňka musí mít všechny neprůhledné barvy v jedné paletě,
+   jinak editor změnu odmítne a umožní ji opravit.
+   V editoru metaobjektu otevřete **Posunout / zmenšit**: šipky posouvají
+   obsah po pixelech (nebo po zvoleném kroku), aniž by ořízly obraz.
+   **Oříznout průhledné okraje** přesune obraz vlevo nahoru a zmenší mřížku
+   na nejmenší potřebný počet buněk. Náhled ukazuje i posun vůči původnímu
+   počátku; souřadnice vykreslení ve vlastním programu případně upravte o
+   opačný posun. Výsledné části jsou nové assety, původní zdroje se nemění.
+   Při uložení lze potvrdit odstranění původních částí nepoužitých jinými
+   metaobjekty, čímž se zmenší i export. Editor neví, zda je používá externí
+   kód; odstranění také může změnit ID dalších dlaždic. Bez odstranění
+   původní assety v exportu zůstávají. Pokud se po posunu v jedné buňce
+   sejdou barvy, které nelze přesně vyjádřit žádnou jednou paletou,
+   editor změnu odmítne; upravte palety nebo posun.
+5. Uložte projekt jako `.p65assets.json` a exportujte `assets.inc65`.
+   Projekt zahrnuje i zdroje, které ještě nejsou ve výstupu. Starší projekty
+   bez metaobjektů zůstávají použitelné.
+
+Průhledný je index 0: PNG alpha menší než 128 nebo zvolená barva klíče.
+Ostatní pixely se mapují výhradně na indexy 1–15, včetně neprůhledné černé.
+Pro BMP bez alfa kanálu lze použít klíčovou barvu. Náhled zobrazuje
+průhlednost šedě. Položku 0 palety lze měnit (používají ji i text/pozadí),
+ale pro dlaždice a sprity zůstává průhledná.
+
+## Formát exportu
+
+Soubor je include pro **ca65**, ne hotový program ani sada příkazů pro
+PicoVGA. Vložte jej do vhodného segmentu pomocí `.include "assets.inc65"`
+a dbejte na dostupnou paměť. Obsahuje:
+
+- `p65_palette_N`: 16 dvojic `LO,HI`, kde `LO = 16*G+B` a `HI = R`,
+  pouze pro použité palety. Pro zápis položek pošlete pakety
+  `$1B,$06,N,index,LO,HI`; samotná data v include nic nenahrávají.
+- `p65_tile_count`, `p65_tileset`, `p65_tileset_end`: vybrané dlaždice
+  postupně od ID 0, nejvýše 256; 32 bajtů na dlaždici. Každá má také
+  symboly `p65_asset_nazev`, `p65_asset_nazev_id` a
+  `p65_asset_nazev_palette`. Data nahrajte do cíle 3
+  PicoVGA od bajtové adresy 0. ID 0 není rezervováno; pokud chcete prázdnou
+  dlaždici na ID 0, umístěte ji jako první.
+- Každý sprite má `p65_asset_nazev`, `p65_asset_nazev_palette` a 128 bajtů
+  bitmapy pro příkaz `$1B,$03`. Pořadí obou formátů je po řádcích, levý
+  pixel v horním nibblu. Prefix také zabraňuje kolizi s instrukcemi ca65.
+
+Paletu spritu je třeba vybrat příkazem `$1B,$07,ID,paleta`; paleta dlaždice
+se nastavuje v buňce mapy jako dvojice `ID,paleta`. Editor nevytváří mapy,
+nenahrává data do zařízení a neomezuje počet sprite bitmap podle počtu
+současně zobrazených hardwarových spritů. Převod míří na PGA2350: starší
+varianty PicoVGA interpretují vícebarevné sprity odlišně.
+
+### BMP
+
+Vedle zvoleného `.inc65` vznikne `<název>_tileset.bmp` a/nebo
+`<název>_sprites.bmp` podle použitých typů assetů. Oba jsou 24bitové RGB,
+po řádcích v pořadí exportovaných assetů, maximálně 16 buněk v řádku.
+Dlaždice ve sheetu odpovídají ID v tilesetu; sprity mají své pořadí v seznamu.
+Barvy odpovídají převedeným paletám RGB333. Průhledné pixely i nevyužité
+buňky jsou purpurové `#FF00FF`; BMP tímto způsobem **neuchovává alfa kanál**
+a stejná neprůhledná barva je od průhlednosti nerozlišitelná.
+Metaobjekty tvoří odkazy na stejné assety, nikoli další položky ve sheetech.
+
+### Metaobjekty
+
+`p65_meta_nazev` obsahuje šířku a výšku v buňkách a po nich buňky po řádcích.
+Metatil má pro každou buňku dvojici `tile_id,paleta` (prázdná: `$00,$FF`).
+Metasprite má pro každou buňku `.word adresa_bitmapy` a `.byte paleta`
+(prázdná: `$0000,$FF`). Tyto tabulky jsou formátem editoru, nikoli přímým
+paketem PicoVGA. Include obsahuje pouze data a konstanty, nikoli vykreslovací
+rutiny; jejich použití zajišťuje vlastní program.
+
+## Testy
+
+```bat
+py -m unittest discover -s tools\asset-editor -p "test_*.py"
+```
+
+Test sestavení výsledného include se spustí, pokud je dostupný `ca65`.
