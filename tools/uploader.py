@@ -922,8 +922,7 @@ class P65Uploader:
                 ("BASIC",           "*.bas"),
                 ("Všechny soubory", "*.*"),
             ],
-            initialdir=os.path.join(os.path.dirname(__file__), "..",
-                                    "Firmware", "ramtest", "output"),
+            initialdir=os.path.join(os.path.dirname(__file__), "..", "output"),
         )
         if not path:
             return

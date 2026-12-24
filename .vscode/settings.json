@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "C:/Users/adolf/GitHub/Project65/studio"
+    "cmake.sourceDirectory": "${workspaceFolder}/emulators/studio",
+    "cmake.buildDirectory": "${workspaceFolder}/output/studio-vscode"
 }

@@ -3,6 +3,12 @@
           .smart		on
           .autoimport	on
 
+.ifndef P65_WDC_ACIA
+P65_WDC_ACIA = 0
+.endif
+.ifndef CPU_MHZ
+CPU_MHZ = 4
+.endif
 
           .include "io.inc65"
 					.include "macros_65C02.inc65"
@@ -38,14 +44,19 @@ _acia_init:        pha
 ; void acia_putc(char c)
 ; Send the character c to the serial line
 ; @in A (c) character to send
-_acia_putc:         pha
+_acia_putc:
+.if P65_WDC_ACIA
+                    sta ACIA_DATA
+                    jmp DELAY_6551
+.else
+                    pha
 @wait_txd_empty:    lda ACIA_STATUS
                     and #ACIA_STATUS_TX_EMPTY
                     beq @wait_txd_empty
                     pla
                     sta ACIA_DATA
-					          ;JSR DELAY_6551
                     rts
+.endif
 
 ; void acia_puts(const char * s)
 ; Send the zero terminated string pointed to by A/X
@@ -110,8 +121,8 @@ _acia_scan:         lda ACIA_STATUS           ;nacte status ACIA
 
 DELAY_6551:			phy
 					phx
-DELAY_LOOP:			ldy #4
-MINIDLY:			ldx #$68
+DELAY_LOOP:			ldy #CPU_MHZ
+MINIDLY:			ldx #$6A
 DELAY_1:			dex
 					bne DELAY_1
 					dey

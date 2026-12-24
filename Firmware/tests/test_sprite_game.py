@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME = ROOT / "Firmware" / "examples" / "space_defender.bas"
+GAME = ROOT / "examples" / "basic" / "space_defender.bas"
 
 
 class Studio:

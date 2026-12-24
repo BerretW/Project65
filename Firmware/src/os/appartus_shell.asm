@@ -96,6 +96,9 @@ _os_main:
     JSR _acia_print_nl
     JSR _rd_init
 @rd_ok:
+.if P65_ENABLE_EXRAM
+    JSR _p65_reset
+.endif
     ; Banner
     LDA #<str_banner
     LDX #>str_banner
@@ -255,6 +258,13 @@ _shell_loop:
     JMP _cmd_reset
 @no_reset:
 
+.if P65_ENABLE_EXRAM
+    LDA cmd_token
+    CMP #'X'
+    BNE :+
+    JMP _cmd_x
+:
+.endif
     ; Unknown command
     LDA #<str_unknown
     LDX #>str_unknown
@@ -267,6 +277,181 @@ _shell_loop:
 ; ---------------------------------------------------------------------------
 ; Command handlers
 ; ---------------------------------------------------------------------------
+
+.if P65_ENABLE_EXRAM
+_cmd_x:
+    LDA cmd_overflow
+    jne @error
+    JSR _str_cmp_P
+    .byte "XLOAD",0
+    jeq @load
+    JSR _str_cmp_P
+    .byte "XBANK",0
+    BEQ @bank
+    JSR _str_cmp_P
+    .byte "XRUN",0
+    jeq @run
+    JSR _str_cmp_P
+    .byte "XINFO",0
+    jeq @info
+    JSR _str_cmp_P
+    .byte "XTEST",0
+    jeq @test
+    JMP @error
+@bank:
+    JSR _tok_next
+    LDY #0
+    LDA cmd_token
+    jeq @error
+    LDA #0
+@digit:
+    STA os_arg0
+    LDA cmd_token,Y
+    BEQ @bank_end
+    CPY #2
+    jcs @error
+    SEC
+    SBC #'0'
+    CMP #10
+    jcs @error
+    STA os_arg1
+    LDA os_arg0
+    CMP #4
+    jcs @error
+    ASL A
+    STA os_arg0
+    ASL A
+    ASL A
+    ADC os_arg0
+    ADC os_arg1
+    INY
+    BRA @digit
+@bank_end:
+    JSR _tok_next
+    LDA cmd_token
+    jne @error
+    LDA os_arg0
+    JSR _ex_select
+    JMP @result
+@load:
+    LDX parse_idx
+@space:
+    LDA cmd_buf,X
+    CMP #' '
+    BNE @path
+    INX
+    BRA @space
+@path:
+    CMP #0
+    jeq @error
+    TXA
+    CLC
+    ADC #<cmd_buf
+    STA os_ptr
+    LDA #>cmd_buf
+    ADC #0
+    STA os_ptr+1
+    JSR _str_cmp_P
+    .byte "SERIAL",0
+    BEQ @serial
+    LDX parse_idx
+:
+    LDA cmd_buf,X
+    INX
+    CMP #' '
+    BEQ :-
+    DEX
+    LDY #0
+    LDA (os_ptr)
+    jeq @error
+    CMP #'/'
+    BEQ @length
+    DEX
+    LDA #'/'
+    STA cmd_buf,X
+    LDA os_ptr
+    BNE :+
+    DEC os_ptr+1
+:
+    DEC os_ptr
+@length:
+    LDA (os_ptr),Y
+    BEQ @sd
+    CMP #' '
+    BEQ @error
+    INY
+    BRA @length
+@sd:
+    TYA
+    TAX
+    JSR _p65_sd
+    BRA @result
+@serial:
+    JSR _p65_serial
+    BRA @result
+@run:
+    JSR _p65_run
+    BRA @result
+@test:
+    LDA #<str_xtest
+    LDX #>str_xtest
+    JSR _acia_print_nl
+@answer:
+    JSR _acia_getc
+    CMP #$0D
+    BEQ @answer
+    CMP #$0A
+    BEQ @answer
+    AND #$DF
+    CMP #'Y'
+    BEQ @confirm
+    CMP #'N'
+    BNE @test
+    JMP _cmd_cancelled
+@confirm:
+    STZ p65_valid
+    JSR _ex_test
+@result:
+    BCS @error
+    LDA #<str_xok
+    LDX #>str_xok
+    BRA @message
+@error:
+    LDA #<str_xerror
+    LDX #>str_xerror
+@message:
+    JSR _acia_print_nl
+    JMP _shell_loop
+@info:
+    LDA _ex_bank
+    JSR _print_byte
+    LDA p65_valid
+    BNE @loaded
+    LDA #<str_xnone
+    LDX #>str_xnone
+    BRA @message
+@loaded:
+    LDA #' '
+    JSR _acia_putc
+    LDA #<(p65_header+24)
+    LDX #>(p65_header+24)
+    JSR _acia_puts
+    LDX #7
+@fields:
+    LDA #' '
+    JSR _acia_putc
+    LDA p65_header,X
+    JSR _print_byte
+    INX
+    CPX #16
+    BNE @fields
+    LDA #' '
+    JSR _acia_putc
+    LDA p65_header+20
+    JSR _print_byte
+    JSR _acia_put_newline
+    JMP _shell_loop
+.endif
 
 _cmd_sddir:
     STZ sd_action
@@ -529,14 +714,14 @@ _cmd_format:
     CMP #'Y'
     BEQ @do_fmt
     CMP #'y'
-    BNE @cancel
+    BNE _cmd_cancelled
 @do_fmt:
     JSR _rd_init
     LDA #<str_prog_ret
     LDX #>str_prog_ret
     JSR _acia_print_nl
     JMP _shell_loop
-@cancel:
+_cmd_cancelled:
     LDA #<str_cancelled
     LDX #>str_cancelled
     JSR _acia_print_nl
@@ -751,6 +936,10 @@ _getline:
     LDY #0
 @loop:
     JSR _acia_getc
+.if P65_ENABLE_EXRAM
+    CMP #$18                ; ignore the trailing CAN after XMODEM cancellation
+    BEQ @loop
+.endif
     CMP #$0D                ; CR = end of line
     BEQ @done
     CMP #$0A                ; LF = ignore
@@ -1020,11 +1209,16 @@ _strcpy_to_osname:
 
 .segment "RODATA"
 
+.if P65_ENABLE_EXRAM
+str_xtest:  .byte "ERASE ALL EXRAM? Y/N",0
+str_xok:    .byte "EXRAM OK",0
+str_xerror: .byte "?EXRAM/P65 ERROR",0
+.endif
 ; Define RDF_RUN here for the SAVE command handler
 RDF_RUN = $02
 
 str_banner:
-    .byte "AppartusOS v1.8 IRQ",0
+    .byte "AppartusOS v1.9 ExRAM",0
 str_sub:
     .byte "HELP for help.",0
 str_prompt:
@@ -1043,7 +1237,12 @@ str_help:
     .byte "DUMP FORMAT LOAD",13,10
     .byte "SAVE DEL RUN GO <1800-5DFF> BASIC RESET",13,10
     .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
-    .byte "SAVE <n> <a> <sz> [DATA]",13,10,0
+    .byte "SAVE <n> <a> <sz> [DATA]",13,10
+.if P65_ENABLE_EXRAM
+    .byte "XLOAD file|SERIAL XRUN XBANK 0-31 XTEST XINFO",13,10
+    .byte "XINFO (hex): bank name banks size[4] entry[3] ABI HW",13,10
+.endif
+    .byte 0
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
 str_cancelled:
@@ -1082,3 +1281,8 @@ str_bad_args:
     .byte "?Args.",0
 str_unknown:
     .byte "?Cmd: ",0
+
+.if P65_ENABLE_EXRAM
+.segment "ROMTAIL"
+str_xnone: .byte " NO P65",0
+.endif
