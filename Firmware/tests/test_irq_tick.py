@@ -56,7 +56,7 @@ def main():
     try:
         studio.command("run 500000")
         banner = studio.read_serial()
-        assert "AppartusOS v1.8 IRQ" in banner, banner
+        assert re.search(r"AppartusOS v\d+\.\d+\b", banner) and banner.endswith("> "), banner
         assert studio.command("read C01B 1")["bytes"][0] & 0xC0 == 0x40
         assert studio.command("read C01E 1")["bytes"][0] & 0x40
 

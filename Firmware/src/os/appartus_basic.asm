@@ -1151,11 +1151,7 @@ _bas_exec_direct:
 @done:
     RTS
 @dispatch:
-    LDA @commands+2,X
-    STA bas_rhs
-    LDA @commands+3,X
-    STA bas_rhs+1
-    JMP (bas_rhs)
+    JMP (@commands+2,X)     ; 65C02: second word of the matched entry
 @new:
     JSR _bas_new
     LDA #<str_ok
@@ -2477,11 +2473,7 @@ _bas_exec_stmt:
     CLC
     RTS
 @dispatch:
-    LDA @commands+2,X
-    STA bas_rhs
-    LDA @commands+3,X
-    STA bas_rhs+1
-    JMP (bas_rhs)
+    JMP (@commands+2,X)     ; 65C02: second word of the matched entry
 @rem:
     LDA (bas_ip)
     BEQ @eol
