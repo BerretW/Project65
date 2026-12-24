@@ -16,7 +16,7 @@
     { "instance": "system_rom", "type": "memory.rom", "base": "0xE000", "size": 8192 }
   ],
   "devices": [
-    { "instance": "acia", "type": "device.w65c51", "base": "0xC800" },
+    { "instance": "acia", "type": "device.r6551", "base": "0xC800" },
     { "instance": "via1", "type": "device.w65c22", "base": "0xCC00" },
     { "instance": "via2", "type": "device.w65c22", "base": "0xCC80" },
     { "instance": "irq_latch", "type": "device.irq_latch", "base": "0xC480" }

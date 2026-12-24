@@ -40,7 +40,7 @@
 
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
-.importzp   parse_idx, rd_src, rd_dst, rd_size_lo, rd_size_hi
+.importzp   parse_idx, rd_src, rd_size_lo, rd_size_hi
 
 ; cc65 ZP imports (used by acia/utils)
 .importzp   tmp1, ptr1
@@ -133,171 +133,90 @@ _shell_loop:
     LDA cmd_token
     BEQ _shell_loop         ; blank line after trim
 
-    ; --- Dispatch table (compare and branch) ---
-
-    LDA #<cmd_token
-    LDX #>cmd_token
-    STA os_ptr
-    STX os_ptr+1
-
-    ; HELP / ?
-    JSR _str_cmp_P
-    .byte "HELP",0
-    BNE @no_help
-    JMP _cmd_help
-@no_help:
-    JSR _str_cmp_P
-    .byte "?",0
-    BNE @no_help2
-    JMP _cmd_help
-@no_help2:
-
-    ; VER
-    JSR _str_cmp_P
-    .byte "VER",0
-    BNE @no_ver
-    JMP _cmd_ver
-@no_ver:
-
-    ; DIR
-    JSR _str_cmp_P
-    .byte "DIR",0
-    BNE @no_dir
-    JMP _cmd_dir
-@no_dir:
-
-    ; FREE
-    JSR _str_cmp_P
-    .byte "FREE",0
-    BNE @no_free
-    JMP _cmd_free
-@no_free:
-.if P65_ENABLE_PACK
-    JSR _str_cmp_P
-    .byte "PACK",0
-    BNE @no_pack
-    JMP _cmd_pack
-@no_pack:
+    ; One entry = exact NUL-terminated token followed by a handler address.
+    ; X indexes the whole table, Y indexes the current input token.
+    LDX #0
+.if P65_ENABLE_EXRAM
+    CMP #'X'
+    BNE @next
+    LDA cmd_overflow
+    jne @error
+    LDX #(@xcommands-@commands)
 .endif
-    JSR _str_cmp_P
-    .byte "DUMP",0
-    BNE @no_dump
-    JMP _cmd_dump
-@no_dump:
-    JSR _str_cmp_P
-    .byte "SDDIR",0
-    BNE @no_sddir
-    JMP _cmd_sddir
-@no_sddir:
-    JSR _str_cmp_P
-    .byte "SDRUN",0
-    BNE @no_sdrun
-    JMP _cmd_sdrun
-@no_sdrun:
-    JSR _str_cmp_P
-    .byte "SDLOAD",0
-    BNE @no_sdload
-    JMP _cmd_sdload
-@no_sdload:
-    JSR _str_cmp_P
-    .byte "SDSAVE",0
-    BNE @no_sdsave
-    JMP _cmd_sdsave
-@no_sdsave:
-    ; FORMAT
-    JSR _str_cmp_P
-    .byte "FORMAT",0
-    BNE @no_fmt
-    JMP _cmd_format
-@no_fmt:
-
-    ; LOAD
-    JSR _str_cmp_P
-    .byte "LOAD",0
-    BNE @no_load
-    JMP _cmd_load
-@no_load:
-
-    ; SAVE
-    JSR _str_cmp_P
-    .byte "SAVE",0
-    BNE @no_save
-    JMP _cmd_save
-@no_save:
-
-    ; DEL
-    JSR _str_cmp_P
-    .byte "DEL",0
-    BNE @no_del
-    JMP _cmd_del
-@no_del:
-
-    ; RUN
-    JSR _str_cmp_P
-    .byte "RUN",0
-    BNE @no_run
-    JMP _cmd_run
-@no_run:
-    JSR _str_cmp_P
-    .byte "GO",0
-    BNE @no_go
-    JMP _cmd_go
-@no_go:
-
-    ; BASIC
-    JSR _str_cmp_P
-    .byte "BASIC",0
-    BNE @no_basic
-    JMP _cmd_basic
-@no_basic:
-
-    ; RESET
-    JSR _str_cmp_P
-    .byte "RESET",0
-    BNE @no_reset
-    JMP _cmd_reset
-@no_reset:
-
+@next:
+    LDY #0
+@compare:
+    LDA @commands,X
+    CMP cmd_token,Y
+    BNE @skip
+    CMP #0
+    BEQ @match
+    INX
+    INY
+    BRA @compare
+@match:
+    JMP (@commands+1,X)     ; X points to the matched NUL
+@skip:
+    LDA @commands,X
+    BEQ @advance
+    INX
+    BRA @skip
+@advance:
+    INX
+    INX
+    INX
+    CPX #(@commands_end-@commands)
+    BNE @next
 .if P65_ENABLE_EXRAM
     LDA cmd_token
     CMP #'X'
-    BNE :+
-    JMP _cmd_x
-:
+    jeq @error
 .endif
-    ; Unknown command
     LDA #<str_unknown
     LDX #>str_unknown
     JSR _acia_puts
     LDA #<cmd_token
     LDX #>cmd_token
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 
-; ---------------------------------------------------------------------------
-; Command handlers
-; ---------------------------------------------------------------------------
+.macro shell_entry token, handler
+    .byte token, 0
+    .word handler
+.endmacro
+@commands:
+    shell_entry "HELP", _cmd_help
+    shell_entry "?", _cmd_help
+    shell_entry "VER", _cmd_ver
+    shell_entry "DIR", _cmd_dir
+    shell_entry "FREE", _cmd_free
+.if P65_ENABLE_PACK
+    shell_entry "PACK", _cmd_pack
+.endif
+    shell_entry "DUMP", _cmd_dump
+    shell_entry "SDDIR", _cmd_sddir
+    shell_entry "SDRUN", _cmd_sdrun
+    shell_entry "SDLOAD", _cmd_sdload
+    shell_entry "SDSAVE", _cmd_sdsave
+    shell_entry "FORMAT", _cmd_format
+    shell_entry "LOAD", _cmd_load
+    shell_entry "SAVE", _cmd_save
+    shell_entry "DEL", _cmd_del
+    shell_entry "RUN", _cmd_run
+    shell_entry "GO", _cmd_go
+    shell_entry "BASIC", _cmd_basic
+    shell_entry "RESET", _cmd_reset
+.if P65_ENABLE_EXRAM
+@xcommands:
+    shell_entry "XLOAD", @load
+    shell_entry "XBANK", @bank
+    shell_entry "XRUN", @run
+    shell_entry "XINFO", @info
+    shell_entry "XTEST", @test
+.endif
+@commands_end:
+.assert @commands_end-@commands < 256, error, "Shell command table exceeds X index"
 
 .if P65_ENABLE_EXRAM
-_cmd_x:
-    LDA cmd_overflow
-    jne @error
-    JSR _str_cmp_P
-    .byte "XLOAD",0
-    jeq @load
-    JSR _str_cmp_P
-    .byte "XBANK",0
-    BEQ @bank
-    JSR _str_cmp_P
-    .byte "XRUN",0
-    jeq @run
-    JSR _str_cmp_P
-    .byte "XINFO",0
-    jeq @info
-    JSR _str_cmp_P
-    .byte "XTEST",0
-    jeq @test
-    JMP @error
 @bank:
     JSR _tok_next
     LDY #0
@@ -351,19 +270,21 @@ _cmd_x:
     LDA #>cmd_buf
     ADC #0
     STA os_ptr+1
-    JSR _str_cmp_P
-    .byte "SERIAL",0
+    ; Keep X at the first path character for optional slash insertion.
+    LDY #0
+@check_serial:
+    LDA (os_ptr),Y
+    CMP @serial_name,Y
+    BNE @file
+    CMP #0
     BEQ @serial
-    LDX parse_idx
-:
-    LDA cmd_buf,X
-    INX
-    CMP #' '
-    BEQ :-
-    DEX
+    INY
+    BRA @check_serial
+@serial_name:
+    .byte "SERIAL",0
+@file:
     LDY #0
     LDA (os_ptr)
-    jeq @error
     CMP #'/'
     BEQ @length
     DEX
@@ -420,8 +341,7 @@ _cmd_x:
     LDA #<str_xerror
     LDX #>str_xerror
 @message:
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @info:
     LDA _ex_bank
     JSR _print_byte
@@ -452,6 +372,14 @@ _cmd_x:
     JSR _acia_put_newline
     JMP _shell_loop
 .endif
+
+_shell_bad_args:
+    LDA #<str_bad_args
+    LDX #>str_bad_args
+; Tail entry for handlers returning a NUL-terminated message in A/X.
+_shell_reply:
+    JSR _acia_print_nl
+    JMP _shell_loop
 
 _cmd_sddir:
     STZ sd_action
@@ -551,8 +479,7 @@ _cmd_help:
 _cmd_ver:
     LDA #<str_banner
     LDX #>str_banner
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 
 _cmd_dir:
     JSR _rd_list
@@ -573,8 +500,7 @@ _cmd_pack:
     BCS @invalid
     LDA #<str_packed
     LDX #>str_packed
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @bad_args:
     LDA #<str_bad_args
     LDX #>str_bad_args
@@ -587,8 +513,7 @@ _cmd_pack:
     LDA #<str_pack_invalid
     LDX #>str_pack_invalid
 @error:
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 .endif
 
 ; DUMP start end, inclusive; only internal RAM and ROM are read.
@@ -684,8 +609,7 @@ _cmd_dump:
 @bad:
     LDA #<str_dump_error
     LDX #>str_dump_error
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 
 _hex_arg:
     JSR _tok_next
@@ -719,13 +643,11 @@ _cmd_format:
     JSR _rd_init
     LDA #<str_prog_ret
     LDX #>str_prog_ret
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 _cmd_cancelled:
     LDA #<str_cancelled
     LDX #>str_cancelled
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 
 _cmd_load:
     LDA #<str_load_wait
@@ -738,18 +660,15 @@ _cmd_load:
     BEQ @esc
     LDA #<str_load_warn
     LDX #>str_load_warn
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @esc:
     LDA #<str_cancelled
     LDX #>str_cancelled
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @ok:
     LDA #<str_load_ok
     LDX #>str_load_ok
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 
 _cmd_save:
     ; SAVE <name> <addr> <size> [DATA]
@@ -758,8 +677,6 @@ _cmd_save:
     LDA cmd_token
     BEQ @bad_args
     ; Copy name to os_name
-    LDA #<cmd_token
-    LDX #>cmd_token
     JSR _strcpy_to_osname
     ; Token: address (4 hex digits)
     JSR _tok_next
@@ -786,19 +703,21 @@ _cmd_save:
     STA os_arg1
     ; BASIC uploads are data, not machine-code executables.
     JSR _tok_next
-    LDA #<cmd_token
-    STA os_ptr
-    LDA #>cmd_token
-    STA os_ptr+1
-    JSR _str_cmp_P
-    .byte "DATA",0
+    LDX #0
+@check_data:
+    LDA cmd_token,X
+    CMP @data_name,X
     BNE @save_runnable
-    STZ rd_tmp
-    BRA @save_flags_ready
+    INX
+    CMP #0
+    BNE @check_data
+    BRA @set_flags
+@data_name:
+    .byte "DATA",0
 @save_runnable:
     LDA #RDF_RUN
+@set_flags:
     STA rd_tmp
-@save_flags_ready:
     ; Set up os_ptr → os_name
     LDA #<os_name
     LDX #>os_name
@@ -809,18 +728,13 @@ _cmd_save:
     BCS @save_err
     LDA #<str_save_ok
     LDX #>str_save_ok
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @bad_args:
-    LDA #<str_bad_args
-    LDX #>str_bad_args
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_bad_args
 @save_err:
     LDA #<str_save_err
     LDX #>str_save_err
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 
 _cmd_del:
     ; DEL <name>
@@ -838,18 +752,13 @@ _cmd_del:
     BCS @bad
     LDA #<str_del_ok
     LDX #>str_del_ok
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @notfound:
     LDA #<str_notfound
     LDX #>str_notfound
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @bad:
-    LDA #<str_bad_args
-    LDX #>str_bad_args
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_bad_args
 
 .import __BSS_RUN__, __BSS_SIZE__
 .assert __BSS_RUN__ + __BSS_SIZE__ <= $1800, lderror, "OS overlaps GO program area"
@@ -873,15 +782,11 @@ _cmd_go:
     JSR @call
     LDA #<str_prog_ret
     LDX #>str_prog_ret
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @call:
     JMP (os_ptr)
 @bad:
-    LDA #<str_bad_args
-    LDX #>str_bad_args
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_bad_args
 
 _cmd_run:
     ; RUN <name>
@@ -899,23 +804,17 @@ _cmd_run:
     BCS @run_err
     LDA #<str_prog_ret
     LDX #>str_prog_ret
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @notfound:
     LDA #<str_notfound
     LDX #>str_notfound
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @run_err:
     LDA #<str_run_err
     LDX #>str_run_err
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_reply
 @bad:
-    LDA #<str_bad_args
-    LDX #>str_bad_args
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP _shell_bad_args
 
 _cmd_basic:
     JSR _basic_main
@@ -1110,78 +1009,6 @@ _hex_nib:
     RTS
 @bad:
     SEC
-    RTS
-
-; ---------------------------------------------------------------------------
-; _str_cmp_P - Compare (os_ptr) string with inline literal after JSR
-; Call:  JSR _str_cmp_P
-;        .byte "STRING",0
-; Sets Z=1 if strings equal, Z=0 if not.
-; Returns to byte after null terminator of inline string.
-; Modifies A, Y; preserves X.
-; ---------------------------------------------------------------------------
-
-_str_cmp_P:
-    ; Return address on stack points to the inline literal
-    PLA
-    STA rd_dst              ; lo of return addr (pointing to byte before literal)
-    PLA
-    STA rd_dst+1            ; hi
-    ; rd_dst+1 now points to JSR target-1; actual literal is at rd_dst+1
-    INC rd_dst
-    BNE @go
-    INC rd_dst+1
-@go:
-    LDY #0
-@loop:
-    LDA (os_ptr),Y          ; char from token
-    STA rd_tmp              ; save
-    LDA (rd_dst),Y          ; char from inline literal
-    BEQ @lit_end
-    CMP rd_tmp
-    BNE @no_match
-    INY
-    BRA @loop
-@lit_end:
-    ; literal ended; match only if token also ended
-    LDA (os_ptr),Y
-    BNE @no_match
-    ; Point the return address at the literal's terminating NUL.
-    TYA
-    CLC
-    ADC rd_dst
-    STA rd_dst
-    BCC @push
-    INC rd_dst+1
-@push:
-    LDA rd_dst+1
-    PHA
-    LDA rd_dst
-    PHA
-    LDA #0                  ; Z=1 → equal
-    RTS                     ; return past the literal
-
-@no_match:
-    ; Skip to end of literal
-@skip:
-    LDA (rd_dst),Y
-    BEQ @skip_done
-    INY
-    BRA @skip
-@skip_done:
-    ; Point the return address at the literal's terminating NUL.
-    TYA
-    CLC
-    ADC rd_dst
-    STA rd_dst
-    BCC @skip2
-    INC rd_dst+1
-@skip2:
-    LDA rd_dst+1
-    PHA
-    LDA rd_dst
-    PHA
-    LDA #1                  ; Z=0 → not equal
     RTS
 
 ; ---------------------------------------------------------------------------

@@ -3,13 +3,6 @@
           .smart		on
           .autoimport	on
 
-.ifndef P65_WDC_ACIA
-P65_WDC_ACIA = 0
-.endif
-.ifndef CPU_MHZ
-CPU_MHZ = 4
-.endif
-
           .include "io.inc65"
 					.include "macros_65C02.inc65"
 					.include "zeropage.inc65"
@@ -45,10 +38,7 @@ _acia_init:        pha
 ; Send the character c to the serial line
 ; @in A (c) character to send
 _acia_putc:
-.if P65_WDC_ACIA
-                    sta ACIA_DATA
-                    jmp DELAY_6551
-.else
+                    ; R6551 TDRE (status bit 4) gates every write.
                     pha
 @wait_txd_empty:    lda ACIA_STATUS
                     and #ACIA_STATUS_TX_EMPTY
@@ -56,7 +46,6 @@ _acia_putc:
                     pla
                     sta ACIA_DATA
                     rts
-.endif
 
 ; void acia_puts(const char * s)
 ; Send the zero terminated string pointed to by A/X
@@ -109,24 +98,3 @@ _acia_scan:         lda ACIA_STATUS           ;nacte status ACIA
                     RTS                       ;vyskočí z podprogramu
 @end:               LDA #$00                   ;načte 0 do A
                     RTS                       ;vyskočí z podprogramu
-
-
-; Latest WDC 65C51 has a bug - Xmit bit in status register is stuck on
-; IRQ driven transmit is not possible as a result - interrupts are endlessly triggered
-; Polled I/O mode also doesn't work as the Xmit bit is polled - delay routine is the only option
-; The following delay routine kills time to allow W65C51 to complete a character transmit
-; 0.523 milliseconds required loop time for 19,200 baud rate
-; MINIDLY routine takes 524 clock cycles to complete - X Reg is used for the count loop
-; Y Reg is loaded with the CPU clock rate in MHz (whole increments only) and used as a multiplier
-
-DELAY_6551:			phy
-					phx
-DELAY_LOOP:			ldy #CPU_MHZ
-MINIDLY:			ldx #$6A
-DELAY_1:			dex
-					bne DELAY_1
-					dey
-					bne MINIDLY
-					plx
-					ply
-DELAY_DONE:			rts

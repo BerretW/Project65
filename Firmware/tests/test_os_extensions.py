@@ -30,6 +30,22 @@ def disk(studio):
     return memory(studio, 0x6000, 4096) + memory(studio, 0x7000, 4096)
 
 
+def test_shell_dispatch(cli, rom):
+    studio = boot(cli, rom)
+    try:
+        for command in ("HELP", "?", "  help  "):
+            shell(studio, command, "HELP VER DIR")
+        for command in ("HEL", "HELPER", "GOO", "XINFO", "RESETX"):
+            shell(studio, command, "?Cmd: " + command)
+        shell(studio, "VER", "AppartusOS")
+        shell(studio, "SAVE A 3000 0001 DATA", "Saved.")
+        shell(studio, "SAVE B 3000 0001 DATAX", "Saved.")
+        listing = shell(studio, "DIR", "[DAT]")
+        assert listing.count("[DAT]") == 1, listing
+    finally:
+        studio.close()
+
+
 def test_go(cli, rom):
     studio = boot(cli, rom)
     try:
@@ -209,6 +225,7 @@ if __name__ == "__main__":
     parser.add_argument("--map", type=Path, required=True)
     parser.add_argument("--tick-listing", type=Path, required=True)
     args = parser.parse_args()
+    test_shell_dispatch(args.cli, args.rom)
     test_go(args.cli, args.rom)
     test_pack(args.cli, args.rom)
     test_open_file(args.cli, args.rom)

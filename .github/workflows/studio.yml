@@ -62,16 +62,13 @@ jobs:
       - name: Default firmware regressions
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/appartus_tick.lst
-      - name: Build P65 firmware with ACIA polling
+      - name: Check IRQ tick at 4 MHz
+        if: runner.os == 'Windows'
+        run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
+      - name: Build EXRAM firmware with R6551 polling
         if: runner.os == 'Windows'
         env:
           P65_ENABLE_EXRAM: '1'
-        run: cmd /d /c build_appartus.bat
-      - name: Build P65 firmware with WDC ACIA pacing
-        if: runner.os == 'Windows'
-        env:
-          P65_ENABLE_EXRAM: '1'
-          P65_WDC_ACIA: '1'
         run: cmd /d /c build_appartus.bat
       - name: Full EXRAM transfer tests
         if: runner.os == 'Windows'

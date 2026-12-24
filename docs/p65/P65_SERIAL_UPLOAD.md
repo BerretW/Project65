@@ -17,11 +17,9 @@ defines its real data. Only a complete, CRC32-valid image is accepted at
 EOT. CAN cancels; timeout and retry counts are bounded. After `EXRAM OK`,
 use `XRUN`. A failed transfer that began writing invalidates the image.
 
-On a WDC W65C51 with the stuck TX-ready bit, build with `P65_WDC_ACIA=1`
-and the correct `P65_CPU_MHZ` (2, 4 or 8). Transmit then uses a fixed
-one-character delay instead of depending on TX status. The standard
-R6551 build keeps status polling. The receiver buffers and checks each
-packet before ACK, and emits no text during the packet exchange.
+Project65 uses the Rockwell R6551. The firmware polls TDRE (status bit 4)
+before each transmit write. The receiver buffers and checks each packet
+before ACK and emits no text during the packet exchange.
 
-Serial and timing behavior were tested in the emulator; electrical behavior
-and WDC timing still need a physical-board test.
+The emulator tests cover the protocol. Verify electrical timing on the
+physical 4 MHz board.

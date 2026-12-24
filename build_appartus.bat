@@ -19,13 +19,8 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
 REM ROM feature switches: RENUM is optional and off in the default image.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
-if not defined P65_WDC_ACIA set P65_WDC_ACIA=0
 if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (
     echo ERROR: P65_ENABLE_EXRAM must be 0 or 1
-    exit /b 1
-)
-if not "%P65_WDC_ACIA%"=="0" if not "%P65_WDC_ACIA%"=="1" (
-    echo ERROR: P65_WDC_ACIA must be 0 or 1
     exit /b 1
 )
 set "EXRAM_OBJECTS="
@@ -92,7 +87,7 @@ if errorlevel 1 ( echo CHYBA: ca65 crt0_p65.asm & goto :build_failed )
 ca65 --cpu 65c02 "%WORK%\main_appartus.s" -o "%WORK%\main_appartus.o" -l "%WORK%\main_appartus.lst"
 if errorlevel 1 ( echo CHYBA: ca65 main_appartus.s & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_WDC_ACIA=%P65_WDC_ACIA% -D CPU_MHZ=%P65_CPU_MHZ% acia.asm -o "%WORK%\acia.o" -l "%WORK%\acia.lst"
+ca65 --cpu 65c02 acia.asm -o "%WORK%\acia.o" -l "%WORK%\acia.lst"
 if errorlevel 1 ( echo CHYBA: ca65 acia.asm & goto :build_failed )
 
 ca65 --cpu 65c02 ihex.asm -o "%WORK%\ihex.o" -l "%WORK%\ihex.lst"
