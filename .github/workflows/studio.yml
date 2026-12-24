@@ -48,16 +48,20 @@ jobs:
         run: |
           msbuild src\cc65.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force lib | Out-Null
           make -C libsrc -j4 none QUIET=1 SHELL=cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$PWD\bin" >> $env:GITHUB_PATH
           "CC65_HOME=$PWD" >> $env:GITHUB_ENV
+      - name: Build optimized CLI for firmware and full 512 KiB transfers
+        if: runner.os == 'Windows'
+        run: cmake --build output/studio-ci --config Release --target p65studio-cli --parallel 4
       - name: Build default firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_appartus.bat
       - name: Default firmware regressions
         if: runner.os == 'Windows'
-        run: python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Debug/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/appartus_tick.lst
+        run: python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/appartus_tick.lst
       - name: Build P65 firmware with ACIA polling
         if: runner.os == 'Windows'
         env:
@@ -74,4 +78,4 @@ jobs:
         run: |
           python examples/p65/build_examples.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli output/studio-ci/Debug/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
+          python Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
