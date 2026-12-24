@@ -4,6 +4,7 @@
 .zeropage
 _delay_lo:				.res 1
 _delay_hi:				.res 1
+; Retain the previous zero-page layout for callers.
 TQ:               .res 1
 B:                .res 1
 
@@ -15,10 +16,10 @@ B:                .res 1
 .importzp	ptr1
 .macpack	longbranch
 
-.export __delay2
+.ifdef P65_MINIMAL
+.export _write_to_RAM, _start_ram
+.endif
 .export _delay
-.export _write_to_RAM
-.export _start_ram
 .export _init_vec
 .export _input_scan
 .export _get_input
@@ -26,17 +27,14 @@ B:                .res 1
 .export _print_hex
 .export _irq_init
 .export _nmi_init
-.export _divide
 .export TQ
 .export B
 
 .segment "CODE"
 
-_input_scan:
-            JMP _acia_scan
-
-_get_input:
-            JMP _acia_getc
+.import _acia_scan, _acia_getc
+_input_scan = _acia_scan
+_get_input = _acia_getc
 
 _irq_init:  LDA #$7F
             STA VIA_IER
@@ -44,21 +42,6 @@ _irq_init:  LDA #$7F
             RTS
 
 _nmi_init:  RTS
-
-
-_divide:          LDA #0
-                  LDX #8
-                  ASL TQ
-@L1:              ROL
-                  CMP B
-                  BCC @L2
-                  SBC B
-@L2:              ROL TQ
-                  DEX
-                  BNE @L1
-                  RTS
-
-
 
 _print_byte:      PHA ;Save A for LSD.
                   LSR
@@ -82,9 +65,7 @@ _print_hex:       PHA               ; preserve byte
                   LDA #$24         ; '$'
                   JSR _acia_putc
                   PLA               ; restore original byte
-                  JSR _print_byte
-                  RTS
-
+                  JMP _print_byte
 
 _init_vec:          LDA #<_IRQ_ISR
                     STA _irq_vec
@@ -96,18 +77,10 @@ _init_vec:          LDA #<_IRQ_ISR
                     STA _nmi_vec + 1
                     RTS
 
-
-
-
-
+.ifdef P65_MINIMAL
 _start_ram:         LDX #$FF        ; reset HW stack – ramtest nema vlastni LDX/TXS
                     TXS
                     JMP (RAMDISK_RESET_VECTOR)
-
-
-
-
-
 
 _write_to_RAM:
         				        LDY #0
@@ -129,8 +102,7 @@ _write_to_RAM:
                 RTS             ; vrat se do bootloaderu; uzivatel spusti 's'
 @end:			      JMP @write
 
-
-
+.endif
 
 _delay:
   STA _delay_lo  ; save state
@@ -146,8 +118,3 @@ delayloop:
   ; exit
   LDA _delay_lo  ; restore state
   RTS
-
-__delay2:				LDX #$2
-__delay3:				DEX
-                BNE __delay3
-                RTS

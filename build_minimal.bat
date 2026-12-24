@@ -15,7 +15,7 @@ pushd "%~dp0Firmware\src" || exit /b 1
 cc65 -t none -O --cpu 65C02 main_min.c -o "%WORK%\main_min.s" || goto :build_failed
 ca65 --cpu 65c02 "%WORK%\main_min.s" -o "%WORK%\main_min.o" -l "%WORK%\main_min.lst" || goto :build_failed
 for %%M in (crt0_p65 acia ewoz utils picovga jumptable routines vectors interrupts zeropage ihex) do (
-    ca65 --cpu 65c02 %%M.asm -o "%WORK%\%%M.o" -l "%WORK%\%%M.lst" || goto :build_failed
+    ca65 --cpu 65c02 -D P65_MINIMAL=1 %%M.asm -o "%WORK%\%%M.o" -l "%WORK%\%%M.lst" || goto :build_failed
 )
 
 cd /d "%WORK%" || goto :build_failed
