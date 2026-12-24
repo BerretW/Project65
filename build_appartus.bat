@@ -15,7 +15,7 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     echo CHYBA: P65_CPU_MHZ musi byt 2, 4 nebo 8
     exit /b 1
 )
-
+set "P65_ENABLE_EXRAM=1"
 REM ROM feature switches: RENUM is optional and off in the default image.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
