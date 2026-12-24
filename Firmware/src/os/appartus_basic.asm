@@ -92,8 +92,9 @@ bas_string_ptr: .res 2
 ; ---------------------------------------------------------------------------
 .segment "BSS"
 
-bas_vars:      .res 1404 ; 26 single-letter + 676 two-letter numeric variables
-bas_array_ptrs:.res 1404
+BAS_TABLE_BYTES = 2 * (26 + 26 * 26)
+bas_vars:      .res BAS_TABLE_BYTES ; 26 single-letter + 676 two-letter numeric variables
+bas_array_ptrs:.res BAS_TABLE_BYTES
 bas_str_vars:  .res 26   ; string lengths A$-Z$
 bas_str_ptr_lo:.res 26
 bas_str_ptr_hi:.res 26
@@ -219,12 +220,6 @@ _bas_init:
     STZ bas_print_vga
     STZ bas_print_suppress
     JSR _bas_new
-    STZ bas_cont_valid
-    STZ bas_stopped
-.if P65_ENABLE_AUTO
-    STZ bas_auto_active
-    STZ bas_auto_esc
-.endif
     STZ bas_input_string
     LDA #<str_bas_banner
     LDX #>str_bas_banner
@@ -818,9 +813,7 @@ _bas_new:
     LDY #1
     STA (bas_ep)        ; sentinel lo
     STA (bas_ep),Y      ; sentinel hi
-    JSR _bas_clear_vars
-    RTS
-
+    ; Fall through to clear the variables.
 _bas_clear_vars:
     STZ bas_fsp
     STZ bas_gsp
@@ -840,10 +833,6 @@ _bas_clear_vars:
     STA bas_tmp
     LDA #>bas_vars
     STA bas_tmp+1
-    LDA #<1404
-    STA bas_tmp2
-    LDA #>1404
-    STA bas_tmp2+1
     JSR _bas_zero_block
     LDX #25
 @cvs:
@@ -854,7 +843,6 @@ _bas_clear_vars:
     STA bas_str_start
     LDA #>BAS_ARRAY_END
     STA bas_str_start+1
-    JMP _bas_reset_arrays
 
 _bas_reset_arrays:
     LDA #<BAS_ARRAY_START
@@ -865,27 +853,24 @@ _bas_reset_arrays:
     STA bas_tmp
     LDA #>bas_array_ptrs
     STA bas_tmp+1
-    LDA #<1404
-    STA bas_tmp2
-    LDA #>1404
-    STA bas_tmp2+1
+; Both tables contain 702 words. Clear full pages, then the partial page.
+.assert >BAS_TABLE_BYTES <> 0 .and <BAS_TABLE_BYTES <> 0, error, "Expected full and partial pages"
 _bas_zero_block:
-@cv:
-    LDY #0
     LDA #0
+    LDY #0
+    LDX #>BAS_TABLE_BYTES
+@page:
     STA (bas_tmp),Y
-    INC bas_tmp
-    BNE @cv_ptr
+    INY
+    BNE @page
     INC bas_tmp+1
-@cv_ptr:
-    LDA bas_tmp2
-    BNE @cv_dec_lo
-    DEC bas_tmp2+1
-@cv_dec_lo:
-    DEC bas_tmp2
-    LDA bas_tmp2
-    ORA bas_tmp2+1
-    BNE @cv
+    DEX
+    BNE @page
+@tail:
+    STA (bas_tmp),Y
+    INY
+    CPY #<BAS_TABLE_BYTES
+    BNE @tail
     RTS
 
 ; ============================================================
@@ -988,21 +973,27 @@ _bas_run_loop:
 ; _bas_next_line — advance bas_lp past current line text+NUL
 ; ============================================================
 _bas_next_line:
-    JSR _bas_line_to_ip
+    PHY
+    LDY #2
 @scan:
-    LDA (bas_ip)
-    BEQ @nl_end
-    INC bas_ip
+    LDA (bas_lp),Y
+    BEQ @end
+    INY
     BNE @scan
-    INC bas_ip+1
+    INC bas_lp+1
     BRA @scan
-@nl_end:
-    JSR _bas_skip_ip
-@ok:
-    LDA bas_ip
+@end:
+    TYA
+    SEC                     ; include NUL
+    ADC bas_lp
     STA bas_lp
-    LDA bas_ip+1
-    STA bas_lp+1
+    STA bas_ip
+    BCC :+
+    INC bas_lp+1
+:
+    LDA bas_lp+1
+    STA bas_ip+1
+    PLY
     RTS
 
 ; ============================================================
@@ -1074,7 +1065,6 @@ _bas_ibuf_to_ip:
 _bas_check_kw_ax:
     STA bas_rhs
     STX bas_rhs+1
-    BRA _bas_check_kw
 
 _bas_check_kw:
     LDY #0
@@ -1131,8 +1121,12 @@ _bas_exec_direct:
     STA bas_rhs
     LDA @commands+1,X
     STA bas_rhs+1
+    LDA (bas_rhs)
+    CMP (bas_ip)
+    BNE @miss
     JSR _bas_check_kw
     BCC @dispatch
+@miss:
     INX
     INX
     INX
@@ -2440,20 +2434,30 @@ _bas_exec_stmt:
     JSR _bas_skip_spaces
     LDA (bas_ip)
     jeq @eol
+    ; A one-letter assignment cannot match a keyword.
+    LDY #1
+    LDA (bas_ip),Y
+    CMP #'='
+    BEQ @assignment
     LDX #0
 @scan:
     LDA @commands,X
     STA bas_rhs
     LDA @commands+1,X
     STA bas_rhs+1
+    LDA (bas_rhs)
+    CMP (bas_ip)
+    BNE @miss
     JSR _bas_check_kw
     BCC @dispatch
+@miss:
     INX
     INX
     INX
     INX
     CPX #(@commands_end-@commands)
     BNE @scan
+@assignment:
     LDA (bas_ip)
     CMP #'A'
     BCC @err
@@ -3831,16 +3835,7 @@ _bas_stmt_if:
     BEQ @if_return
     CMP #1
     BEQ @if_gosub
-    ; IF true → GOTO target line
-    JSR _bas_find_line
-    BCC @if_jmp
-    LDA #<str_undef
-    LDX #>str_undef
-    JSR _acia_print_nl
-    JSR _bas_go_end
-@if_jmp:
-    SEC
-    RTS
+    JMP _bas_jump_to_line
 @if_return:
     JMP _bas_stmt_return
 @if_gosub:
@@ -3848,14 +3843,7 @@ _bas_stmt_if:
     CMP #BAS_MAX_GSB
     BCS @if_gosub_overflow
     JSR _bas_push_gosub
-    JSR _bas_find_line
-    BCC @if_jmp
-    LDA #<str_undef
-    LDX #>str_undef
-    JSR _acia_print_nl
-    JSR _bas_go_end
-    SEC
-    RTS
+    JMP _bas_jump_to_line
 @if_gosub_overflow:
     LDA #<str_gsb_ov
     LDX #>str_gsb_ov
@@ -4239,6 +4227,7 @@ _bas_stmt_goto:
     JSR _bas_skip_spaces
     JSR _bas_parse_num
     JSR _bas_acc_to_tmp
+_bas_jump_to_line:
     JSR _bas_find_line
     BCC @gt_ok
     LDA #<str_undef
@@ -4259,15 +4248,7 @@ _bas_stmt_gosub:
     JSR _bas_parse_num
     JSR _bas_acc_to_tmp
     JSR _bas_push_gosub
-    JSR _bas_find_line
-    BCC @gsb_ok
-    LDA #<str_undef
-    LDX #>str_undef
-    JSR _acia_print_nl
-    JSR _bas_go_end
-@gsb_ok:
-    SEC
-    RTS
+    JMP _bas_jump_to_line
 @gsb_ov:
     LDA #<str_gsb_ov
     LDX #>str_gsb_ov
@@ -5245,27 +5226,27 @@ _bas_parse_var_index:       ; parse A-Z or AA-ZZ; C=0 valid, index in bas_var_in
     STA bas_var_second
     JSR _bas_skip_ip
 @vi_pair:
+    ; Index = 26 * (first + 1) + second. 6*n fits in A for n=1..26.
     LDA bas_var_first
-    STA bas_acc
-    STZ bas_acc+1
-    LDA #26
+    INC A
     STA bas_tmp
-    STZ bas_tmp+1
-    JSR _bas_mul16
-    LDA bas_acc
-    CLC
-    ADC #26
-    STA bas_acc
-    BCC @vi_add_second
-    INC bas_acc+1
-@vi_add_second:
-    CLC
-    LDA bas_acc
+    STZ bas_var_index+1
+    ASL A
+    ADC bas_tmp             ; 3*n
+    ASL A
+    ASL A
+    ROL bas_var_index+1     ; 12*n, carry now clear
+    ADC bas_tmp
+    BCC :+
+    INC bas_var_index+1
+:
+    ASL A
+    ROL bas_var_index+1     ; 26*n, carry now clear
     ADC bas_var_second
     STA bas_var_index
-    LDA bas_acc+1
-    ADC #0
-    STA bas_var_index+1
+    BCC :+
+    INC bas_var_index+1
+:
     CLC
     RTS
 @vi_single:
@@ -5366,45 +5347,31 @@ _bas_print_uint:
     RTS
 
 ; _bas_div10_tmp — bas_tmp / 10 → quotient in bas_tmp, remainder in A
-; Uses bas_rhs as work area. Does NOT touch bas_acc.
+; The remainder before each shift is 0..9, so A always fits (0..19).
 _bas_div10_tmp:
     PHX
-    STZ bas_rhs
-    STZ bas_rhs+1
+    LDA #0
     LDX #16
 @dt:
     ASL bas_tmp
     ROL bas_tmp+1
-    ROL bas_rhs
-    ROL bas_rhs+1
-    LDA bas_rhs
+    ROL A
     CMP #10
-    LDA bas_rhs+1
-    SBC #0
-    BCC @dt_no
-    LDA bas_rhs
-    SEC
-    SBC #10
-    STA bas_rhs
-    BCS @dt_hi
-    DEC bas_rhs+1
-@dt_hi:
-    INC bas_tmp
-    BNE @dt_no
-    INC bas_tmp+1
-@dt_no: DEX
-BNE @dt
-    LDA bas_rhs
+    BCC @next
+    SBC #10                 ; CMP left carry set
+    INC bas_tmp             ; bit 0 is clear after ASL
+@next:
+    DEX
+    BNE @dt
     PLX
-    RTS   ; remainder
+    RTS
 
 ; ============================================================
 ; _bas_mul16 — bas_acc × bas_tmp → bas_acc (low 16 bits)
 ; ============================================================
 _bas_mul16:
-    LDA #0
-    STA bas_rhs
-    STA bas_rhs+1
+    STZ bas_rhs
+    STZ bas_rhs+1
     LDX #16
 @ml:
     LSR bas_tmp+1
@@ -5504,9 +5471,8 @@ _bas_div16:
 @dv_tmp_pos:
 
     ; Vlastní Unsigned dělení
-    LDA #0
-    STA bas_rhs
-    STA bas_rhs+1
+    STZ bas_rhs
+    STZ bas_rhs+1
     LDX #16
 @dv:
     ASL bas_acc
@@ -5525,9 +5491,7 @@ _bas_div16:
     LDA bas_rhs+1
     SBC bas_tmp+1
     STA bas_rhs+1
-    INC bas_acc
-    BNE @dv_no
-    INC bas_acc+1
+    INC bas_acc             ; quotient bit 0 was cleared by ASL
 @dv_no:
     DEX
     BNE @dv
@@ -5549,29 +5513,34 @@ _bas_go_end:
     STA bas_lp+1
     RTS
 
-_bas_find_line:             ; find bas_tmp line → bas_lp, C=0 found
+; Sorted program: stop at the first line >= target, or the sentinel.
+; C=0 exact match, C=1 bas_lp is the insertion point.
+_bas_find_line:
     JSR _bas_start_to_lp
 @fl:
-    LDA (bas_lp)
-    BNE @fl_chk
     LDY #1
     LDA (bas_lp),Y
-    BEQ @fl_no   ; sentinel
-@fl_chk:
+    BNE @compare
+    LDA (bas_lp)
+    BEQ @missing
+    LDA #0
+@compare:
+    CMP bas_tmp+1
+    BCC @next
+    BNE @missing
     LDA (bas_lp)
     CMP bas_tmp
-    BNE @fl_nx
-    LDY #1
-    LDA (bas_lp),Y
-    CMP bas_tmp+1
-    BEQ @fl_yes
-@fl_nx:
+    BEQ @found
+    BCS @missing
+@next:
     JSR _bas_next_line
     BRA @fl
-@fl_yes: CLC
-RTS
-@fl_no:  SEC
-RTS
+@found:
+    CLC
+    RTS
+@missing:
+    SEC
+    RTS
 
 ; ============================================================
 ; _bas_store_line — store/replace line from bas_ibuf
@@ -5598,17 +5567,21 @@ _bas_store_line:
     STA bas_tmp+1
     JSR _bas_find_line
     BCS @sl_no_del
-    JSR _bas_del_at_lp                  ; removes line at bas_lp, updates bas_ep
+    LDA bas_lp
+    PHA
+    LDA bas_lp+1
+    PHA
+    JSR _bas_del_at_lp
+    PLA
+    STA bas_lp+1
+    PLA
+    STA bas_lp
 @sl_no_del:
     PLA
     STA bas_ip+1
     PLA
     STA bas_ip                          ; restore text pointer in bas_ibuf
     ; If no text remains, just delete (bare line number = delete)
-    LDA bas_ip
-    STA bas_rhs
-    LDA bas_ip+1
-    STA bas_rhs+1
     LDA (bas_ip)
     jeq @sl_done
 
@@ -5627,51 +5600,15 @@ _bas_store_line:
     STA bas_tmp   ; size in bas_tmp (1 byte, max ~82)
     STZ bas_tmp+1
 
-    ; Check space
-    LDA bas_ep
+    ; BAS_MAXEND is page aligned. Compare the updated high byte only.
+    .assert <BAS_MAXEND = 0, error, "BAS_MAXEND must be page aligned"
     CLC
-    ADC bas_tmp
-    STA bas_acc
+    ADC bas_ep
     LDA bas_ep+1
-    ADC bas_tmp+1
-    STA bas_acc+1
-    LDA bas_acc+1
+    ADC #0
     CMP #>BAS_MAXEND
     jcs @sl_full
-    LDA bas_acc+1
-    CMP #>BAS_MAXEND
-    jne @sl_fit
-    LDA bas_acc
-    CMP #<BAS_MAXEND
-    jcs @sl_full
-@sl_fit:
-    ; Find insertion point (sorted): first line with lnum >= bas_lnum
-    JSR _bas_start_to_lp
-@sl_find:
-    LDA (bas_lp)
-    BNE @sl_fi_chk
-    LDY #1
-    LDA (bas_lp),Y
-    BEQ @sl_ins   ; sentinel
-@sl_fi_chk:
-    ; Compare bas_lp line number vs bas_lnum
-    LDY #1
-    LDA (bas_lp),Y
-    CMP bas_lnum+1
-    BCC @sl_fi_next   ; this line < target: skip
-    BNE @sl_ins       ; this line > target: insert here
-    LDA (bas_lp)
-    CMP bas_lnum
-    BCS @sl_ins
-@sl_fi_next:
-    JSR _bas_next_line
-    BRA @sl_find
-@sl_ins:
-    ; bas_lp = insertion point
-    ; Shift bytes from [bas_lp .. bas_ep+1] forward by bas_tmp bytes (reverse copy)
-    ; Count to move = bas_ep - bas_lp + 2 (sentinel is 2 bytes past bas_ep-1)
-    ; Actually bas_ep points to first byte of sentinel (=0x00), so move [bas_lp..bas_ep+1]
-    ; count = bas_ep - bas_lp + 2
+    ; Move [bas_lp..bas_ep+1] backwards, including the two-byte sentinel.
     LDA bas_ep
     SEC
     SBC bas_lp
@@ -5686,20 +5623,14 @@ _bas_store_line:
     BCC @sl_mv
     INC bas_rhs+1
 @sl_mv:
-    ; src = bas_lp + count - 1  (high end of block)
-    ; dst = src + bas_tmp
-    LDA bas_lp
+    ; Last byte of the sentinel.
+    LDA bas_ep
     CLC
-    ADC bas_rhs
+    ADC #1
     STA bas_tmp2
-    LDA bas_lp+1
-    ADC bas_rhs+1
+    LDA bas_ep+1
+    ADC #0
     STA bas_tmp2+1
-    LDA bas_tmp2        ; proper 16-bit decrement (DEC doesn't affect carry)
-    BNE @sl_dec_lo
-    DEC bas_tmp2+1
-@sl_dec_lo:
-    DEC bas_tmp2        ; src = bas_lp+count-1
     ; dst = bas_tmp2 + bas_tmp (note bas_tmp2 used as src ptr, bas_acc as dst ptr)
     LDA bas_tmp2
     CLC
@@ -5714,7 +5645,6 @@ _bas_store_line:
     LDA bas_rhs
     ORA bas_rhs+1
     BEQ @sl_copy_done
-    ; Count-1 is already in bas_rhs after the loop
     LDA (bas_tmp2)
     STA (bas_acc)
     LDA bas_tmp2
@@ -5731,13 +5661,7 @@ _bas_store_line:
 @sl_dc: DEC bas_rhs
     BRA @sl_copy
 @sl_copy_done:
-    ; Save line size — _bas_parse_num below clobbers bas_tmp
-    LDA bas_tmp
-    PHA
-    ; Re-point bas_ip to bas_ibuf text (after line number + spaces)
-    JSR _bas_ibuf_to_ip
-    JSR _bas_parse_num
-    JSR _bas_skip_spaces
+    ; bas_ip still points to the parsed text.
     ; Write at bas_lp
     LDY #0
     LDA bas_lnum
@@ -5754,9 +5678,7 @@ _bas_store_line:
 @sl_wnxt: INY
 BRA @sl_wtext
 @sl_wdone:
-    ; Update bas_ep — restore line size saved before re-parse
-    PLA
-    STA bas_tmp
+    ; Advance by the stored length.
     LDA bas_ep
     CLC
     ADC bas_tmp
@@ -5849,9 +5771,7 @@ BRA @dl_copy
     LDA bas_ep+1
     SBC bas_rhs+1
     STA bas_ep+1
-    ; Restore bas_lp (was advanced during copy — restore to original = bas_ep)
-    ; Actually bas_lp was advanced to the position of old next line,
-    ; which is now at the deletion point. Caller doesn't rely on bas_lp value.
+    ; Caller restores bas_lp after this forward copy.
     RTS
 
 ; ============================================================

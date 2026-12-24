@@ -245,15 +245,15 @@ append:
     EOR crc
     STA crc
     LDX #8
+    LDA crc+3               ; keep the high byte in A for all eight bits
 @bit:
-    LSR crc+3
+    LSR A
     ROR crc+2
     ROR crc+1
     ROR crc
     BCC @repeat
-    LDA crc+3
     EOR #$ED
-    STA crc+3
+    TAY
     LDA crc+2
     EOR #$B8
     STA crc+2
@@ -263,19 +263,19 @@ append:
     LDA crc
     EOR #$20
     STA crc
+    TYA
 @repeat:
     DEX
     BNE @bit
+    STA crc+3
     LDA left
-    BNE :+
+    BNE @low
     LDA left+1
-    BNE :+
+    BNE @middle
     DEC left+2
-:
-    LDA left
-    BNE :+
+@middle:
     DEC left+1
-:
+@low:
     DEC left
     INC index
     INC rd_dst
@@ -405,21 +405,21 @@ packet:
     BCS @bad
     STA block,X
     EOR crc16+1
-    STA crc16+1
     LDY #8
 @crc:
     ASL crc16
-    ROL crc16+1
+    ROL A
     BCC :+
+    EOR #$10
+    PHA
     LDA crc16
     EOR #$21
     STA crc16
-    LDA crc16+1
-    EOR #$10
-    STA crc16+1
+    PLA
 :
     DEY
     BNE @crc
+    STA crc16+1
     INX
     BPL @data
     JSR receive

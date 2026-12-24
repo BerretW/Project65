@@ -111,9 +111,9 @@ EXRAM is not tested automatically at boot. See the [EXRAM API](../docs/p65/EXRAM
 [P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
 At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
-The standard build leaves 810 bytes between the end of RODATA (`$FBD5`)
-and the jump table at `$FF00`. The EXRAM build leaves 297 bytes after
-`$FDD6`. Its extended jump table ends at `$FF89`, and ROMTAIL ends at
+The standard build leaves 1053 bytes between the end of RODATA (`$FAE2`)
+and the jump table at `$FF00`. The EXRAM build leaves 545 bytes after
+`$FCDE`. Its extended jump table ends at `$FF89`, and ROMTAIL ends at
 `$FFF9`, immediately before the vectors. EXRAM profile BSS ends
 at `$1529`, below application working RAM at `$1800`. No new zero-page
 locations are reserved;
