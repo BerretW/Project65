@@ -65,6 +65,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <source_location>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -1741,10 +1742,12 @@ public:
         boardProfile->addItem("BigBoard 10-2-1", 0);
         boardProfile->addItem("BigBoard 11-2-1", 2);
         boardProfile->addItem("BigBoard 11-1-1", 1);
-        boardProfile->addItem("BigBoard 10-2-1", 0);
         boardToolbar->addWidget(boardProfile);
-        const auto boardRamSize = [boardProfile] {
-            return boardProfile->currentData().toInt() == 1 ? 0x8000u : 0xc000u;
+        const auto isV11 = [boardProfile] {
+            return p65::isV11Revision(static_cast<p65::BoardRevision>(boardProfile->currentData().toInt()));
+        };
+        const auto boardRamSize = [isV11] {
+            return isV11() ? 0x8000u : 0xc000u;
         };
         const auto sendBoardSettings = [this, boardProfile] {
             const int revision = boardProfile->currentData().toInt();
@@ -1774,17 +1777,16 @@ public:
         auto* boardMenu = menuBar()->addMenu("Board");
         auto* editIoMap = boardMenu->addAction("Edit I/O device map...");
         editIoMap->setObjectName("editIoDeviceMap");
-        const auto updateIoMapAction = [boardProfile, editIoMap] {
-            editIoMap->setEnabled(boardProfile->currentData().toInt() == 1);
+        const auto updateIoMapAction = [isV11, editIoMap] {
+            editIoMap->setEnabled(isV11());
         };
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
             [updateIoMapAction](int) { updateIoMapAction(); });
         updateIoMapAction();
         auto* enableSd = boardMenu->addAction("Enable volatile SD card...");
         enableSd->setObjectName("enableVolatilePgaSd");
-        const auto updateSdAction = [this, boardProfile, enableSd] {
-            const int revision = boardProfile->currentData().toInt();
-            enableSd->setEnabled((revision == 1 || revision == 2) && ioSlots_[3] >= 3);
+        const auto updateSdAction = [this, isV11, enableSd] {
+            enableSd->setEnabled(isV11() && ioSlots_[3] >= 3);
         };
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
             [updateSdAction](int) { updateSdAction(); });
@@ -1852,8 +1854,8 @@ public:
         });
         auto* loadGal = boardMenu->addAction("Load GAL PLD source...");
         loadGal->setObjectName("loadGalConfig");
-        const auto updateGalAction = [boardProfile, loadGal] {
-            loadGal->setEnabled(boardProfile->currentData().toInt() == 1);
+        const auto updateGalAction = [isV11, loadGal] {
+            loadGal->setEnabled(isV11());
         };
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
             [updateGalAction](int) { updateGalAction(); });
@@ -2714,7 +2716,7 @@ int main(int argc, char** argv) {
     MainWindow window(QSettings::IniFormat);
     window.show();
 
-    auto waitFor = [](auto predicate) {
+    auto waitFor = [](auto predicate, std::source_location caller = std::source_location::current()) {
         QElapsedTimer timer;
         timer.start();
         while (timer.elapsed() < 5000) {
@@ -2722,6 +2724,7 @@ int main(int argc, char** argv) {
             if (predicate()) return true;
             QThread::msleep(5);
         }
+        qWarning("Desktop test timed out at %s:%u", caller.file_name(), unsigned(caller.line()));
         return false;
     };
     auto* registers = window.findChild<QPlainTextEdit*>("registers");
@@ -2787,17 +2790,31 @@ int main(int argc, char** argv) {
     }
     if (!registers || !serial || !serialEntry || !rawSerial || !autoScroll || !terminal || !terminalButton || !terminalAction
         || !uploader || !terminalTarget || !targetSelector || !serialEncoding || !terminalStatus || !clearTerminal || !memory || !stack || !picoMemory || !io || !viaSelector || !viaDetail || !editIoMap || !loadGalAction || !trace || !watches || !watchAddress || !watchAdd || !watchRemove || !traceEnabled || !clearTrace || !disassembly || !disassemblyAddress || !disassemblyGo || !disassemblyTarget || !runToCursor || !followPc || !step || !stepOver || !run || !pause || !speed || !boardProfile || !accessAddress || !accessEnd || !accessType || !accessList || !accessAdd || !accessRemove || !videoLogEnabled || !videoLogClear || !videoLog || !reset || !videoAction || !fullscreenVideo || !integerVideo || !smoothVideo || !onTopVideo || !spriteProtocol || !video) return 1;
-    if (boardProfile->currentData().toInt() != 0 || editIoMap->isEnabled()
-        || loadGalAction->isEnabled()) return 135;
+    const auto selectBoard = [boardProfile](p65::BoardRevision revision) {
+        const int index = boardProfile->findData(static_cast<int>(revision));
+        if (index < 0) return false;
+        boardProfile->setCurrentIndex(index);
+        return true;
+    };
+    auto* enableSd = window.findChild<QAction*>("enableVolatilePgaSd");
+    if (!enableSd || boardProfile->count() != 3 || boardProfile->currentData().toInt() != 0
+        || editIoMap->isEnabled() || loadGalAction->isEnabled() || enableSd->isEnabled()) return 135;
     if (!waitFor([&] { return viaSelector->count() == 2; })) return 149;
-    boardProfile->setCurrentIndex(1);
-    if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS15")
-                               && io->toPlainText().contains("$C0F0")
-                               && viaSelector->count() == 1
-                               && viaSelector->currentData().toInt() == 1
-                               && viaDetail->text().contains("$C010")
-                               && editIoMap->isEnabled()
-                               && loadGalAction->isEnabled(); })) return 136;
+    for (auto revision : {p65::BoardRevision::V11_1_1, p65::BoardRevision::V11_2_1}) {
+        if (!selectBoard(revision)) return 155;
+        if (!waitFor([&] {
+            return io->toPlainText().contains("PicoVGA / CS15 at $C0F0")
+                && viaSelector->count() == 1 && viaSelector->currentData().toInt() == 1
+                && viaDetail->text().contains("$C010")
+                && editIoMap->isEnabled() && loadGalAction->isEnabled() && enableSd->isEnabled();
+        })) return 136;
+        // Wait for V10 between profiles so a stale V11 snapshot cannot satisfy the next check.
+        if (revision == p65::BoardRevision::V11_1_1) {
+            if (!selectBoard(p65::BoardRevision::V10_2_1)
+                || !waitFor([&] { return viaSelector->count() == 2 && !editIoMap->isEnabled()
+                    && !loadGalAction->isEnabled() && !enableSd->isEnabled(); })) return 156;
+        }
+    }
     const auto setMapSlots = [&](int viaSlot, int picoSlot) {
         editIoMap->trigger();
         if (!waitFor([&] { return window.findChild<QDialog*>("ioDeviceMapDialog") != nullptr; }))
@@ -2837,7 +2854,7 @@ int main(int argc, char** argv) {
     const auto defaultGal = p65::GalConfiguration::defaultSource();
     emit window.galConfigRequested(QByteArray(defaultGal.data(), static_cast<qsizetype>(defaultGal.size())));
     if (!waitFor([&] { return io->toPlainText().contains("PicoVGA / CS3 at $C030"); })) return 152;
-    boardProfile->setCurrentIndex(0);
+    if (!selectBoard(p65::BoardRevision::V10_2_1)) return 157;
     if (!waitFor([&] { return io->toPlainText().contains("VIA1 / IC18 (NMI)")
                                && viaSelector->count() == 2
                                && viaSelector->currentData().toInt() == 1
