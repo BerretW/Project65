@@ -1,4 +1,5 @@
 #include "p65/machine.hpp"
+#include "p65/p65_image.hpp"
 #include "p65/disassembler.hpp"
 #include "p65/intel_hex.hpp"
 #include "p65/pacing.hpp"
@@ -498,6 +499,68 @@ public slots:
         publish();
     }
 
+    void configureExram(bool enabled) {
+        if (!machine_.enableExram(enabled)) {
+            emit error("EXRAM requires a V11 board and free chip selects CS8/CS9.");
+            return;
+        }
+        running_ = false;
+        publish();
+        emit status(enabled ? "EXRAM enabled; paused" : "EXRAM detached; paused");
+    }
+
+    void importP65(const QByteArray& data, bool jump) {
+        try {
+            const std::span bytes(reinterpret_cast<const std::uint8_t*>(data.constData()),
+                                  static_cast<std::size_t>(data.size()));
+            const auto image = p65::parseP65(bytes);
+            if (!machine_.exramEnabled()) throw std::invalid_argument("Enable EXRAM in the Board menu first.");
+            const auto cpu = machine_.registers();
+            if (jump && (cpu.waiting || cpu.halted))
+                throw std::invalid_argument("Reset the CPU before jumping to the P65 entry.");
+            if (jump && ((image.hardware & 0x1c) != 0
+                || ((image.hardware & 2) && machine_.picoVgaBase() != 0xc0f0)
+                || ((image.hardware & 32) && machine_.peek(0xc0ff) != 0xa5
+                    && machine_.peek(0xc0ff) != 0xa6)))
+                throw std::invalid_argument("Required P65 hardware is unavailable.");
+            running_ = false;
+            if (!machine_.loadExram(bytes) || (jump && !machine_.startExram(image.entryBank, image.entryAddress)))
+                throw std::runtime_error("Unable to load or start P65.");
+            emit status(QString("P65 %1 (%2 bytes, %3 banks); paused%4")
+                .arg(QString::fromStdString(image.name)).arg(image.size).arg(image.banks)
+                .arg(jump ? " at entry (raw debug jump; no RTS frame)" : ""));
+            publish();
+        } catch (const std::exception& error) {
+            emit this->error(QString::fromUtf8(error.what()));
+        }
+    }
+
+    void inspectExram(int bank) {
+        const auto bytes = machine_.exram();
+        if (bytes.empty() || bank < 0 || bank >= 32) {
+            emit error("Enable EXRAM and select bank 0–31.");
+            return;
+        }
+        QString text;
+        const auto base = static_cast<std::size_t>(bank) * p65::Board::exramBankSize;
+        for (std::size_t off = 0; off < p65::Board::exramBankSize; off += 16) {
+            const auto chunk = bytes.subspan(base + off, 16);
+            text += QString("%1  %2  %3\n").arg(base + off, 5, 16, QChar('0'))
+                .arg(0x8000 + off, 4, 16, QChar('0'))
+                .arg(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(chunk.data()), 16).toHex(' ')));
+        }
+        emit exramContents(bank, machine_.exramBank(), text);
+    }
+
+    void setBankBreakpoint(int bank, quint16 address, bool enabled) {
+        if (bank < 0 || bank >= 32 || address < 0x8000 || address >= 0xc000) {
+            emit error("Invalid EXRAM breakpoint.");
+            return;
+        }
+        machine_.setBankBreakpoint(static_cast<std::uint8_t>(bank), address, enabled);
+        emit status(enabled ? "EXRAM breakpoint enabled" : "EXRAM breakpoint removed");
+    }
+
     void configureBoard(int revision, int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot) {
         running_ = false;
         runUntil_.reset();
@@ -919,6 +982,7 @@ public slots:
     }
 
 signals:
+    void exramContents(int bank, int active, const QString& text);
     void snapshot(const QString& registers, const QString& memory, const QString& disassembly,
                   const QVector<int>& targets, const QString& stack, const QString& picoMemory,
                   const QString& io, const QString& trace, const QString& watches,
@@ -1741,10 +1805,9 @@ public:
         boardProfile->addItem("BigBoard 10-2-1", 0);
         boardProfile->addItem("BigBoard 11-2-1", 2);
         boardProfile->addItem("BigBoard 11-1-1", 1);
-        boardProfile->addItem("BigBoard 10-2-1", 0);
         boardToolbar->addWidget(boardProfile);
         const auto boardRamSize = [boardProfile] {
-            return boardProfile->currentData().toInt() == 1 ? 0x8000u : 0xc000u;
+            return boardProfile->currentData().toInt() != 0 ? 0x8000u : 0xc000u;
         };
         const auto sendBoardSettings = [this, boardProfile] {
             const int revision = boardProfile->currentData().toInt();
@@ -1765,6 +1828,49 @@ public:
         loadHex->setObjectName("loadHex");
         auto* loadPrg = fileMenu->addAction("Load PRG...");
         auto* loadSRecord = fileMenu->addAction("Load Motorola S-record...");
+        auto* importP65 = fileMenu->addAction("Import P65 into EXRAM...");
+        auto* exportP65 = fileMenu->addAction("Export P65 copy / flash image...");
+        const auto readP65 = [this](const QString& title) {
+            const auto path = QFileDialog::getOpenFileName(this, title, {}, "P65 images (*.p65)");
+            if (path.isEmpty()) return QByteArray{};
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) {
+                QMessageBox::warning(this, title, file.errorString());
+                return QByteArray{};
+            }
+            const auto bytes = file.read(p65::Board::exramSize + 1);
+            if (file.error() != QFileDevice::NoError) {
+                QMessageBox::warning(this, title, file.errorString());
+                return QByteArray{};
+            }
+            try {
+                p65::parseP65({reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                               static_cast<std::size_t>(bytes.size())});
+                return bytes;
+            } catch (const std::invalid_argument& error) {
+                QMessageBox::warning(this, title, QString::fromUtf8(error.what()));
+                return QByteArray{};
+            }
+        };
+        connect(importP65, &QAction::triggered, this, [this, readP65] {
+            const auto bytes = readP65("Import P65");
+            if (bytes.isEmpty()) return;
+            const bool jump = QMessageBox::question(this, "P65 entry",
+                "Set PC to the entry for debugging? This bypasses firmware ABI checks and does not "
+                "create an RTS return frame. To run with AppartusOS, use the serial uploader and XRUN.",
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+            emit importP65Requested(bytes, jump);
+        });
+        connect(exportP65, &QAction::triggered, this, [this, readP65] {
+            auto bytes = readP65("Select source P65");
+            if (bytes.isEmpty()) return;
+            QString filter = "P65 for SD (*.p65)";
+            const auto path = QFileDialog::getSaveFileName(this, "Export P65", {},
+                "P65 for SD (*.p65);;512 KiB flash binary (*.bin)", &filter);
+            if (path.isEmpty()) return;
+            if (filter.startsWith("512")) bytes = bytes.leftJustified(p65::Board::exramSize, '\xff');
+            saveBytes(path, bytes, "P65");
+        });
         auto* exportTrace = fileMenu->addAction("Save instruction trace...");
         auto* exportDisassembly = fileMenu->addAction("Save visible disassembly...");
         auto* exportRamRange = fileMenu->addAction("Save RAM range...");
@@ -1772,10 +1878,38 @@ public:
         auto* quit = fileMenu->addAction("Quit");
         connect(quit, &QAction::triggered, this, &QWidget::close);
         auto* boardMenu = menuBar()->addMenu("Board");
+        auto* enableExram = boardMenu->addAction("Attach EXRAM-512");
+        auto* detachExram = boardMenu->addAction("Detach EXRAM-512");
+        auto* inspectExram = boardMenu->addAction("Inspect EXRAM bank...");
+        auto* bankBreakpoint = boardMenu->addAction("Set EXRAM bank breakpoint...");
+        connect(enableExram, &QAction::triggered, this, [this] { emit exramRequested(true); });
+        connect(detachExram, &QAction::triggered, this, [this] { emit exramRequested(false); });
+        connect(inspectExram, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const int bank = QInputDialog::getInt(this, "Inspect EXRAM", "Bank (0–31)", 0, 0, 31, 1, &ok);
+            if (ok) emit inspectExramRequested(bank);
+        });
+        connect(bankBreakpoint, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const int bank = QInputDialog::getInt(this, "EXRAM breakpoint", "Bank (0–31)", 0, 0, 31, 1, &ok);
+            if (!ok) return;
+            const auto text = QInputDialog::getText(this, "EXRAM breakpoint", "Logical address (hex)",
+                                                   QLineEdit::Normal, "8000", &ok);
+            if (!ok) return;
+            const auto address = text.toUInt(&ok, 16);
+            if (!ok || address < 0x8000 || address >= 0xc000) {
+                QMessageBox::warning(this, "EXRAM breakpoint", "Address must be $8000–$BFFF.");
+                return;
+            }
+            const auto action = QMessageBox::question(this, "EXRAM breakpoint", "Enable this breakpoint?",
+                                                       QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
+            if (action != QMessageBox::Cancel)
+                emit bankBreakpointRequested(bank, static_cast<quint16>(address), action == QMessageBox::Yes);
+        });
         auto* editIoMap = boardMenu->addAction("Edit I/O device map...");
         editIoMap->setObjectName("editIoDeviceMap");
         const auto updateIoMapAction = [boardProfile, editIoMap] {
-            editIoMap->setEnabled(boardProfile->currentData().toInt() == 1);
+            editIoMap->setEnabled(boardProfile->currentData().toInt() != 0);
         };
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
             [updateIoMapAction](int) { updateIoMapAction(); });
@@ -1853,7 +1987,7 @@ public:
         auto* loadGal = boardMenu->addAction("Load GAL PLD source...");
         loadGal->setObjectName("loadGalConfig");
         const auto updateGalAction = [boardProfile, loadGal] {
-            loadGal->setEnabled(boardProfile->currentData().toInt() == 1);
+            loadGal->setEnabled(boardProfile->currentData().toInt() != 0);
         };
         connect(boardProfile, &QComboBox::currentIndexChanged, this,
             [updateGalAction](int) { updateGalAction(); });
@@ -2167,6 +2301,23 @@ public:
         connect(this, &MainWindow::ioDeviceMapRequested,
             worker, &EmulatorWorker::configureIoDeviceMap);
         connect(this, &MainWindow::pgaSdRequested, worker, &EmulatorWorker::enableVolatilePgaSd);
+        connect(this, &MainWindow::exramRequested, worker, &EmulatorWorker::configureExram);
+        connect(this, &MainWindow::importP65Requested, worker, &EmulatorWorker::importP65);
+        connect(this, &MainWindow::inspectExramRequested, worker, &EmulatorWorker::inspectExram);
+        connect(this, &MainWindow::bankBreakpointRequested, worker, &EmulatorWorker::setBankBreakpoint);
+        connect(worker, &EmulatorWorker::exramContents, this, [this](int bank, int active, const QString& text) {
+            auto* dialog = new QDialog(this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setWindowTitle(QString("EXRAM bank %1 (active: %2)").arg(bank).arg(active));
+            auto* layout = new QVBoxLayout(dialog);
+            layout->addWidget(new QLabel("Physical  Logical  Data"));
+            auto* dump = new QPlainTextEdit(text);
+            dump->setReadOnly(true);
+            dump->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            layout->addWidget(dump);
+            dialog->resize(630, 460);
+            dialog->show();
+        });
         connect(viaPinout_, &ViaPinout::portInputRequested, worker, &EmulatorWorker::setViaPortInput);
         connect(viaPinout_, &ViaPinout::controlInputRequested, worker, &EmulatorWorker::setViaControlInput);
         connect(this, &MainWindow::serialRequested, uploader, &Uploader::sendTerminal);
@@ -2515,6 +2666,10 @@ signals:
     void boardSettingsRequested(int revision, int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
     void ioDeviceMapRequested(int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
     void pgaSdRequested();
+    void exramRequested(bool enabled);
+    void importP65Requested(const QByteArray& data, bool jump);
+    void inspectExramRequested(int bank);
+    void bankBreakpointRequested(int bank, quint16 address, bool enabled);
     void galConfigRequested(const QByteArray& source);
     void serialRequested(const QByteArray& bytes);
     void selectMemoryRequested(quint16 address);

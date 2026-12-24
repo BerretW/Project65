@@ -863,9 +863,35 @@ bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
     for (const auto slot : slots) {
         if (!slot) continue;
         if (*slot > 15 || assigned[*slot]) return false;
+        if (exramEnabled_ && (*slot == 8 || *slot == 9)) return false;
         assigned[*slot] = true;
     }
     ioDeviceMap_ = map;
+    return true;
+}
+bool Board::enableExram(bool enabled) {
+    if (!isV11Revision(revision_)) return false;
+    if (enabled) {
+        const std::array slots{ioDeviceMap_.aciaSlot, ioDeviceMap_.viaSlot,
+                               ioDeviceMap_.irqLatchSlot, ioDeviceMap_.picoVgaSlot};
+        if (std::any_of(slots.begin(), slots.end(), [](const auto slot) {
+                return slot && (*slot == 8 || *slot == 9);
+            }))
+            return false;
+    }
+    if (exramEnabled_ != enabled) {
+        if (enabled)
+            exram_.resize(exramSize);
+        else
+            std::vector<std::uint8_t>().swap(exram_);
+        exramEnabled_ = enabled;
+        exramBank_ = 0;
+    }
+    return true;
+}
+bool Board::loadExram(std::span<const std::uint8_t> bytes) {
+    if (!exramEnabled_ || bytes.size() > exram_.size()) return false;
+    std::copy(bytes.begin(), bytes.end(), exram_.begin());
     return true;
 }
 void Board::loadGalConfig(std::string_view source) {
@@ -943,6 +969,9 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
             + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
             + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
         if (selectedCount != 1) return std::nullopt;
+        if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff
+            && (selects.mmuA || selects.mmuB))
+            return exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)];
         if (selects.ram) return ram_[a & 0x7fff];
         if (selects.rom) return rom_[a & 0x3fff];
         if (!selects.io) return std::nullopt;
@@ -973,6 +1002,9 @@ std::uint8_t Board::read(std::uint16_t a) {
         if (selectedCount != 1 || !selects.memRead) return 0xff;
         if (selects.ram) return ram_[a & 0x7fff];
         if (selects.rom) return rom_[a & 0x3fff];
+        if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff
+            && (selects.mmuA || selects.mmuB))
+            return exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)];
         if (!selects.io) return 0xff;
 
         const auto offset = static_cast<std::uint8_t>(a);
@@ -996,8 +1028,17 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
             + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
         if (selectedCount != 1 || !selects.memWrite) return;
         if (selects.ram) { ram_[a & 0x7fff] = v; return; }
+        if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff
+            && (selects.mmuA || selects.mmuB)) {
+            exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)] = v;
+            return;
+        }
         if (!selects.io) return;
 
+        if (exramEnabled_ && a >= 0xc080 && a <= 0xc09f) {
+            exramBank_ = static_cast<std::uint8_t>(a - 0xc080);
+            return;
+        }
         const auto offset = static_cast<std::uint8_t>(a);
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) { acia_.write(offset, v); return; }
         if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); return; }

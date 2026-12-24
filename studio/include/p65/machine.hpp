@@ -68,6 +68,12 @@ public:
 
     void configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot = {});
     bool configureIoDeviceMap(const IoDeviceMap& map);
+    bool enableExram(bool enabled = true);
+    bool exramEnabled() const;
+    std::uint8_t exramBank() const;
+    std::span<const std::uint8_t> exram() const;
+    bool loadExram(std::span<const std::uint8_t> bytes);
+    bool startExram(std::uint8_t bank, std::uint16_t entry);
     BoardRevision boardRevision() const;
     const IoDeviceMap& ioDeviceMap() const;
     std::optional<std::uint8_t> picoVgaSlot() const;
@@ -88,6 +94,7 @@ public:
     // Stops at address only when SP matches, still respecting persistent breakpoints.
     bool runStepUntilStack(std::uint16_t address, std::uint8_t sp);
     void setBreakpoint(std::uint16_t address, bool enabled);
+    void setBankBreakpoint(std::uint8_t bank, std::uint16_t address, bool enabled);
     // The first modeled access is reported after its instruction or interrupt entry.
     void setWatchpoint(std::uint16_t address, MemoryAccess access);
     void setWatchpointRange(std::uint16_t first, std::uint16_t last, MemoryAccess access);
@@ -95,6 +102,7 @@ public:
     void enableVideoLog(bool enabled);
     void enableSpriteProtocol(bool enabled);
     void enableVolatilePgaSd(std::uint32_t sectorCount = 131072);
+    void addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes);
     void clearVideoLog();
     std::vector<VideoWrite> videoLog(std::size_t limit) const;
     std::vector<SpriteCommand> spriteLog(std::size_t limit) const;
@@ -127,6 +135,7 @@ private:
     std::string galConfigSource_;
     std::vector<WatchRange> watchpoints_;
     std::vector<std::uint16_t> breakpoints_;
+    std::vector<std::pair<std::uint8_t, std::uint16_t>> bankBreakpoints_;
     std::deque<TraceEntry> trace_;
     std::optional<WatchHit> watchHit_;
     bool watchpointsArmed_ = false;

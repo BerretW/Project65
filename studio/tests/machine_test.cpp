@@ -135,6 +135,31 @@ void boardProfileMachineTest() {
             && !machine.peek(0xc100), "custom GAL survives board reconfiguration");
 }
 
+void exramResetTest() {
+    p65::Machine machine(p65::BoardRevision::V11_1_1);
+    require(machine.enableExram(), "enable EXRAM on V11");
+    std::array<std::uint8_t, 0x4000> rom{};
+    rom.fill(0xea);
+    const std::array<std::uint8_t, 5> selectBank{0xa9, 0x00, 0x8d, 0x9f, 0xc0};
+    std::copy(selectBank.begin(), selectBank.end(), rom.begin() + 0x100);
+    rom[0x3ffc] = 0x00;
+    rom[0x3ffd] = 0xc1;
+    machine.loadRom(rom);
+    machine.reset();
+    machine.step();
+    machine.step();
+    require(machine.exramBank() == 31, "CPU write selects EXRAM bank");
+    const std::array<std::uint8_t, 1> nop{0xea};
+    require(machine.loadExram(nop), "seed bank zero");
+    machine.setBankBreakpoint(31, 0x8000, true);
+    require(machine.startExram(0, 0x8000) && !machine.runStep(),
+        "bank breakpoint does not trigger in another bank");
+    require(machine.startExram(31, 0x8000) && machine.runStep(),
+        "bank breakpoint triggers in its bank before executing");
+    machine.reset();
+    require(machine.exramBank() == 0, "machine reset selects EXRAM bank zero");
+}
+
 void realFirmwareTest() {
     const auto* romPath = std::getenv("P65_TEST_APPARTUS_ROM");
     const auto* programPath = std::getenv("P65_TEST_PICO_BIN");
@@ -198,6 +223,7 @@ int main() {
         cpuBusInterruptTest();
         viaPinInterruptTest();
         boardProfileMachineTest();
+        exramResetTest();
         realFirmwareTest();
         p65::CyclePacer pacer;
         pacer.advance(1'000'000);

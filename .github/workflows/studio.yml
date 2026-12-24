@@ -29,3 +29,32 @@ jobs:
         run: cmake --build build-studio --config Debug
       - name: Native tests
         run: ctest --test-dir build-studio -C Debug --output-on-failure
+      - name: P65 format tests
+        run: python tools/test_p65_format.py
+      - name: Install cc65
+        if: runner.os == 'Windows'
+        run: choco install cc65 --no-progress -y
+      - name: Build default firmware
+        if: runner.os == 'Windows'
+        working-directory: Firmware
+        run: cmd /c build_appartus.bat
+      - name: Default firmware regressions
+        if: runner.os == 'Windows'
+        run: python Firmware/tests/test_os_extensions.py --cli build-studio/Debug/p65studio-cli.exe --rom Firmware/output/APPARTUS_OS.bin --map Firmware/output/appartus_os.map --tick-listing Firmware/lst/appartus_tick.lst
+      - name: Build P65 firmware with ACIA polling
+        if: runner.os == 'Windows'
+        env:
+          P65_ENABLE_EXRAM: '1'
+        run: cmd /d /c Firmware\build_appartus.bat
+      - name: Build P65 firmware with WDC ACIA pacing
+        if: runner.os == 'Windows'
+        env:
+          P65_ENABLE_EXRAM: '1'
+          P65_WDC_ACIA: '1'
+        run: cmd /d /c Firmware\build_appartus.bat
+      - name: Full EXRAM transfer tests
+        if: runner.os == 'Windows'
+        run: |
+          python Firmware/examples/p65/build_examples.py build-studio/p65-examples
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_p65.py --full --examples build-studio/p65-examples --cli build-studio/Debug/p65studio-cli.exe --rom Firmware/output/APPARTUS_OS.bin

@@ -65,6 +65,18 @@ BoardRevision Machine::boardRevision() const { return board_.revision(); }
 bool Machine::configureIoDeviceMap(const IoDeviceMap& map) {
     return board_.assignIoDeviceMap(map);
 }
+bool Machine::enableExram(bool enabled) { return board_.enableExram(enabled); }
+bool Machine::exramEnabled() const { return board_.exramEnabled(); }
+std::uint8_t Machine::exramBank() const { return board_.exramBank(); }
+std::span<const std::uint8_t> Machine::exram() const { return board_.exram(); }
+bool Machine::loadExram(std::span<const std::uint8_t> bytes) { return board_.loadExram(bytes); }
+bool Machine::startExram(std::uint8_t bank, std::uint16_t entry) {
+    if (!board_.exramEnabled() || bank >= Board::exramBankCount || entry < 0x8000 || entry >= 0xc000
+        || cpu_->waiting || cpu_->halted)
+        return false;
+    board_.write(static_cast<std::uint16_t>(0xc080 + bank), 0);
+    return board_.exramBank() == bank && setPc(entry);
+}
 const IoDeviceMap& Machine::ioDeviceMap() const { return board_.ioDeviceMap(); }
 std::optional<std::uint8_t> Machine::picoVgaSlot() const { return board_.picoVgaSlot(); }
 std::optional<std::uint16_t> Machine::ioBase() const { return board_.ioBase(); }
@@ -90,6 +102,7 @@ std::span<const std::uint8_t> Machine::romImage() const { return board_.romImage
 
 void Machine::reset() {
     board_.resetVideo();
+    board_.resetExramBank();
     board_.setCycleCount(cpu_->cycles);
     watchHit_.reset();
     watchpointsArmed_ = false;
@@ -135,7 +148,9 @@ std::uint32_t Machine::stepUntil(bool checkBreakpoints, std::optional<std::uint1
     const bool runTargetReached = stopAt && !cpu_->waiting && cpu_->pc == *stopAt
         && (!stopSp || cpu_->sp == *stopSp);
     const bool persistentBreakpoint = std::find(breakpoints_.begin(), breakpoints_.end(), cpu_->pc)
-        != breakpoints_.end();
+        != breakpoints_.end() || (board_.exramEnabled() &&
+        std::find(bankBreakpoints_.begin(), bankBreakpoints_.end(),
+                  std::pair{board_.exramBank(), cpu_->pc}) != bankBreakpoints_.end());
     if (watchHit_ || (checkBreakpoints && !cpu_->waiting && (runTargetReached || persistentBreakpoint))) {
         breakHit_ = true;
         watchpointsArmed_ = false;
@@ -164,6 +179,14 @@ void Machine::setBreakpoint(std::uint16_t address, bool enabled) {
     const auto it = std::find(breakpoints_.begin(), breakpoints_.end(), address);
     if (enabled && it == breakpoints_.end()) breakpoints_.push_back(address);
     else if (!enabled && it != breakpoints_.end()) breakpoints_.erase(it);
+}
+void Machine::setBankBreakpoint(std::uint8_t bank, std::uint16_t address, bool enabled) {
+    if (bank >= Board::exramBankCount || address < 0x8000 || address >= 0xc000)
+        throw std::invalid_argument("Invalid EXRAM breakpoint bank or address.");
+    const auto value = std::pair{bank, address};
+    const auto it = std::find(bankBreakpoints_.begin(), bankBreakpoints_.end(), value);
+    if (enabled && it == bankBreakpoints_.end()) bankBreakpoints_.push_back(value);
+    else if (!enabled && it != bankBreakpoints_.end()) bankBreakpoints_.erase(it);
 }
 
 void Machine::setWatchpoint(std::uint16_t address, MemoryAccess access) {
@@ -210,6 +233,27 @@ void Machine::enableVolatilePgaSd(std::uint32_t sectorCount) {
             throw std::runtime_error("Volatile SD card is not FAT16 or FAT32.");
     }
     board_.picoVga().attachPgaSd(std::move(service));
+}
+void Machine::addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes) {
+    auto* service = board_.picoVga().sdService();
+    if (!service || service->response(4) != 0)
+        throw std::invalid_argument("An idle, unmounted volatile SD card is required.");
+    PgaFatVolume volume(service->image());
+    bool unsupported = false;
+    PgaFatEntry entry;
+    if (volume.mount(unsupported) != 0 || unsupported)
+        throw std::runtime_error("Cannot mount the volatile SD image.");
+    // FatFs result 4 is FR_NO_FILE; do not overwrite or disregard other failures.
+    if (volume.stat(path, entry) != 4 || volume.open(path, PgaFatVolume::OpenMode::Create) != 0)
+        throw std::runtime_error("Cannot create the requested new SD file.");
+    while (!bytes.empty()) {
+        const auto block = bytes.first(std::min<std::size_t>(bytes.size(), 512));
+        std::uint16_t written = 0;
+        if (volume.write(block, written) != 0 || written != block.size())
+            throw std::runtime_error("Cannot write the complete SD file.");
+        bytes = bytes.subspan(written);
+    }
+    if (volume.unmount() != 0) throw std::runtime_error("Cannot close and unmount the SD file.");
 }
 void Machine::clearVideoLog() { board_.clearVideoLog(); }
 std::vector<VideoWrite> Machine::videoLog(std::size_t limit) const {

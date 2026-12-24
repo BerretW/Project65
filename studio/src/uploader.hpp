@@ -33,7 +33,10 @@ signals:
 private:
     enum class Stage { Idle, BinDelay, BinWrite, HexPrompt, HexWrite, HexResult,
                        HexShell, HexDirectory, HexSave, RamStart, Record, RecordAck,
-                       BasicPrompt, BasicCharacter, BasicLine };
+                       BasicPrompt, BasicCharacter, BasicLine,
+                       P65Prompt, P65Reply, P65Result };
+    void processP65();
+    void sendP65Block();
     void refreshPorts();
     void changeMode();
     void toggleConnection();
@@ -47,6 +50,7 @@ private:
     QComboBox* mode_;
     QComboBox* basicMode_;
     QComboBox* ports_;
+    QComboBox* baud_;
     QLineEdit* host_;
     QLineEdit* port_;
     QPushButton* connect_;
@@ -67,6 +71,8 @@ private:
     qsizetype basicLine_ = 0;
     qsizetype basicColumn_ = 0;
     bool basicUpload_ = false;
+    unsigned p65Retries_ = 0;
+    bool p65Eot_ = false;
     int programAddress_ = -1;
     int programSize_ = 0;
     QString programName_;

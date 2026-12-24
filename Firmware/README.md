@@ -16,6 +16,10 @@ build_minimal.bat
 build_appartus.bat
 ```
 
+You can also run `.\Firmware\build_appartus.bat` from the repository root.
+AppartusOS resolves its sources and outputs relative to the script, not the
+caller's directory.
+
 Both produce a 16 KiB image for one 39SF010 bank. The linker places firmware
 from `$C100`; the first `$100` bytes are `$FF` because `$C000-$C0FF` is the I/O
 page:
@@ -42,12 +46,12 @@ build_appartus.bat
 ```
 
 The build clears `output` first. `P65_ENABLE_AUTO`, `P65_ENABLE_VFS` and
-`P65_ENABLE_PACK` also accept `0` or `1` and default to `1`. Each switch is
-independent. Disabling VFS preserves its fixed jump-table addresses; its calls
-return carry set rather than shifting later entries. Disabling `PACK` removes
-that shell command and its compaction code.
+`P65_ENABLE_PACK` also accept `0` or `1`. They default to `1` in the standard
+profile and `0` in the EXRAM profile. Disabling VFS preserves its fixed
+jump-table addresses; its calls return carry set rather than shifting later
+entries. Disabling `PACK` removes that shell command and its compaction code.
 
-The measured default 4 MHz map ends at `$F894`, leaving 1,643 contiguous bytes
+The measured default 4 MHz map ends at `$FCE4`, leaving 539 contiguous bytes
 before the jump table. Enabling `RENUM` uses about 1,310 additional ROM bytes.
 Check the map for the exact size of each feature combination.
 `tests/test_feature_profiles.py` exercises default-off `RENUM`, disabled
@@ -73,6 +77,47 @@ read-enable and data bus in the schematic; do not populate both devices together
 | `$C020-$C02F` | IRQ status latch |
 | `$C030-$C0FF` | ISA CS3-CS15 expansion windows |
 | `$C100-$FFFF` | Selected 39SF010 ROM bank |
+
+## EXRAM-512 and P65
+
+The default firmware is unchanged. The EXRAM profile retains BASIC,
+Intel HEX, RAMDisk and BASIC SD commands. Its 16 KiB ROM requires optional
+`AUTO`, `PACK`, VFS, and `RENUM` to be off. Unset variables are set to `0`
+for this profile; if any of them is explicitly set to `1`, the build stops
+with a profile error before touching `output`. From the repository root, run
+in PowerShell:
+
+```powershell
+$env:P65_ENABLE_EXRAM = '1'
+.\Firmware\build_appartus.bat
+```
+
+In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
+`Firmware\build_appartus.bat`. Check that the build prints
+`Profil: AppartusOS EXRAM-512 / P65`: both profiles write the same output
+filename. For hardware with a WDC ACIA that needs
+transmit pacing, also set `P65_WDC_ACIA=1` as described in the serial guide.
+
+`XLOAD filename.P65` uses the A5/A6 SD service; `XLOAD SERIAL` uses XMODEM-CRC.
+`XRUN` calls the verified entry and `XBANK` takes decimal 0–31. `XINFO`
+shows the current bank and either `NO P65` or the validated image's name
+and hex metadata in header byte order. It does not test the EXRAM card.
+`XTEST` erases all banks only after `Y`; `N` cancels.
+The confirmation ignores CR/LF, and any other key repeats the prompt.
+If the test fails after confirmation, check that EXRAM is attached.
+The EXRAM profile includes these commands and the `XINFO` field order
+in `HELP` (also `?`).
+EXRAM is not tested automatically at boot. See the [EXRAM API](../EXRAM_KERNEL_API.md),
+[P65 format](../P65_FILE_FORMAT.md) and [serial guide](../P65_SERIAL_UPLOAD.md).
+
+Measured with the 4 MHz WDC-paced profile: the ROM image is exactly 16 KiB;
+RODATA ends at `$FEF4` (11 bytes before `$FF00`), the extended jump table
+ends at `$FF89`, and ROMTAIL ends at `$FFF9`, immediately before the vectors.
+With ACIA polling, RODATA ends at `$FEFB` (4 bytes before `$FF00`). BSS ends
+at `$1529`, below application working RAM at `$1800`. No new zero-page
+locations are reserved;
+the loader borrows shell pointers while it owns the command. The normal
+`XRUN` trampoline uses the page-1 stack, not the software stack.
 
 ## 11.2 hardware revision
 

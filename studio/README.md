@@ -14,6 +14,17 @@ and expansion slots before the ROM path, for example:
 `--board` accepts `v10` (default), `v11` (11-1-1 compatibility), or
 `v11-2-1` (BigBoard 11-2-1); the v11 options `--pico-slot`
 assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
+Add `--exram` to enable the optional V11 EXRAM-512 model. It provides 32
+16 KiB banks in `$8000-$BFFF`; writes to `$C080-$C09F` select a bank by address.
+That register range reserves CS8 and CS9 and conflicts with any device mapped
+there. The model is disabled by default. In Qt, use **Board → Attach
+EXRAM-512** and **Inspect EXRAM bank...**. **File → Import P65 into EXRAM...**
+validates and copies the image; its optional raw debug jump does not set
+up a firmware return frame. For normal launch, send a `.p65` through the
+uploader and click **Run P65 (XRUN)** on an EXRAM AppartusOS ROM.
+**Set EXRAM bank breakpoint...** stops only when both the selected bank
+and logical address match. **Export P65 copy / flash
+image...** makes an unpadded SD copy or an `$FF`-padded flash image.
 Add `--pga-sd-volatile` with a V11 board and `--pico-slot` to attach a blank,
 formatted in-memory SD image to PicoVGA. Its files survive CPU reset but are
 lost when the process exits or the board is reconfigured. Host-directory
@@ -41,15 +52,21 @@ without quotes. Byte strings are contiguous hexadecimal pairs.
 | `step COUNT` | Execute up to COUNT steps, ignoring breakpoints |
 | `run COUNT [ADDRESS]` | Execute up to COUNT steps, stopping at a breakpoint or before ADDRESS |
 | `break ADDRESS on\|off` | Add or remove an execution breakpoint |
+| `break-bank BANK ADDRESS on\|off` | Break at a logical address only when the EXRAM bank matches |
 | `set pc\|a\|x\|y\|sp\|p VALUE` | Set a CPU register; PC cannot change while WAI or STP is active |
 | `read ADDRESS COUNT` | Non-invasive inspection; up to 4096 bytes as numbers or `null` for unmapped addresses |
 | `write ADDRESS HEX` | Write bytes to internal RAM (range depends on board profile) |
 | `load-bin ADDRESS PATH` | Load a binary directly into RAM |
 | `load-hex PATH` | Validate and load Intel HEX directly into RAM; report its entry point without changing PC |
+| `load-p65 PATH` | Validate and copy into EXRAM; report entry without changing PC or firmware metadata |
+| `read-bank BANK ADDRESS COUNT` | Inspect a physical bank without switching it |
+| `sd-import-p65 /NAME.P65 PATH` | Add a new root file to an idle volatile SD image |
 | `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
 | `serial-send HEX` | Queue bytes for the emulated ACIA input |
 | `serial-read COUNT` | Remove up to COUNT bytes of ACIA output; returns `hex` |
 | `video` | Return the 40×25 PicoVGA character and attribute memories as `characters_hex` and `attributes_hex` |
+| `video-log on\|off` | Enable or disable capturing PicoVGA events; off by default |
+| `sprite-log COUNT` | Inspect up to 256 captured sprite commands, including positions, visibility and bitmap bytes |
 | `quit` | Return a response and exit |
 
 `run` and `step` are bounded to 10,000,000 steps per request and return

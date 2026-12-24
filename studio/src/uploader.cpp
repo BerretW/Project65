@@ -1,5 +1,6 @@
 #include "uploader.hpp"
 #include "p65/intel_hex.hpp"
+#include "p65/p65_image.hpp"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -31,7 +32,7 @@ constexpr int gameEnd = 0x5e00;
 }
 
 Uploader::Uploader(QWidget* parent) : QWidget(parent),
-    mode_(new QComboBox), basicMode_(new QComboBox), ports_(new QComboBox), host_(new QLineEdit("127.0.0.1")),
+    mode_(new QComboBox), basicMode_(new QComboBox), ports_(new QComboBox), baud_(new QComboBox), host_(new QLineEdit("127.0.0.1")),
     port_(new QLineEdit("6551")), connect_(new QPushButton("Connect")),
     upload_(new QPushButton("Upload program...")), cancel_(new QPushButton("Cancel upload")),
     autoRun_(new QCheckBox("Run after LOAD (RAMDisk up to 7920 bytes, GO for larger games)")),
@@ -44,6 +45,9 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     mode_->addItems({"Internal emulator", "Serial hardware", "TCP"});
     mode_->setObjectName("uploadTarget");
     ports_->setObjectName("uploadPort");
+    baud_->setObjectName("uploadBaud");
+    for (const int rate : {19200, 9600, 4800, 2400})
+        baud_->addItem(QString::number(rate), rate);
     auto* refresh = new QPushButton("Refresh");
     host_->setPlaceholderText("TCP host");
     host_->setObjectName("uploadHost");
@@ -51,15 +55,17 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     port_->setObjectName("uploadTcpPort");
     connect_->setObjectName("uploadConnect");
     port_->setMaximumWidth(70);
-    for (auto* widget : std::initializer_list<QWidget*>{mode_, ports_, refresh, host_, port_, connect_})
+    for (auto* widget : std::initializer_list<QWidget*>{mode_, ports_, baud_, refresh, host_, port_, connect_})
         row->addWidget(widget);
     layout->addLayout(row);
     auto* commands = new QHBoxLayout;
     auto* start = new QPushButton("Start $6000");
+    auto* runP65 = new QPushButton("Run P65 (XRUN)");
     auto* monitor = new QPushButton("WozMon");
     auto* reset = new QPushButton("Restart ^R");
-    for (auto* button : {upload_, cancel_, start, monitor, reset}) commands->addWidget(button);
+    for (auto* button : {upload_, cancel_, start, runP65, monitor, reset}) commands->addWidget(button);
     cancel_->setEnabled(false);
+    cancel_->setObjectName("uploadCancel");
     layout->addLayout(commands);
     basicMode_->addItems({"BASIC: convert to RAMDisk from shell", "BASIC: enter text at BASIC prompt"});
     basicMode_->setObjectName("basicUploadMode");
@@ -73,19 +79,30 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     layout->addWidget(status_);
     timer_->setSingleShot(true);
     pump_->setSingleShot(true);
-    connect(timer_, &QTimer::timeout, this, [this] { finish(false, "Upload timed out; check the target firmware and prompt."); });
+    connect(timer_, &QTimer::timeout, this, [this] {
+        if (stage_ == Stage::P65Reply && ++p65Retries_ < 10) {
+            sendP65Block();
+            return;
+        }
+        finish(false, "Upload timed out; check the target firmware and prompt.");
+    });
     connect(pump_, &QTimer::timeout, this, &Uploader::process);
     connect(refresh, &QPushButton::clicked, this, &Uploader::refreshPorts);
     connect(mode_, &QComboBox::currentIndexChanged, this, &Uploader::changeMode);
     connect(connect_, &QPushButton::clicked, this, &Uploader::toggleConnection);
     connect(upload_, &QPushButton::clicked, this, [this] {
-        const auto path = QFileDialog::getOpenFileName(this, "Upload program", {}, "P65 programs (*.bin *.hex *.ihex *.bas)");
+        const auto path = QFileDialog::getOpenFileName(this, "Upload program", {}, "Project65 programs (*.p65 *.bin *.hex *.ihex *.bas)");
         if (!path.isEmpty()) startUpload(path);
     });
     connect(cancel_, &QPushButton::clicked, this, [this] {
+        if (stage_ == Stage::P65Reply) {
+            if (send(QByteArray(2, '\x18'))) finish(false, "P65 upload cancelled.");
+            return;
+        }
         finish(false, "Upload cancelled. The target may need a reset; already queued bytes may still arrive.");
     });
     connect(start, &QPushButton::clicked, this, [this] { sendTerminal("s"); });
+    connect(runP65, &QPushButton::clicked, this, [this] { sendTerminal("XRUN\r"); });
     connect(monitor, &QPushButton::clicked, this, [this] { sendTerminal("m"); });
     connect(reset, &QPushButton::clicked, this, [this] { sendTerminal(QByteArray(1, '\x12')); });
     connect(serial_, &QSerialPort::readyRead, this, [this] { receive(serial_->readAll()); });
@@ -101,6 +118,7 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
         const auto text = serial_->errorString();
         if (error == QSerialPort::ResourceError) {
             serial_->close();
+            baud_->setEnabled(true);
             connect_->setText("Connect");
         }
         if (stage_ != Stage::Idle) finish(false, "Serial error: " + text);
@@ -136,6 +154,7 @@ void Uploader::changeMode() {
     const bool serial = mode_->currentIndex() == 1;
     const bool tcp = mode_->currentIndex() == 2;
     ports_->setEnabled(serial);
+    baud_->setEnabled(serial);
     host_->setEnabled(tcp);
     port_->setEnabled(tcp);
     connect_->setEnabled(serial || tcp);
@@ -144,17 +163,19 @@ void Uploader::changeMode() {
 void Uploader::toggleConnection() {
     if (stage_ != Stage::Idle) { emit message("Wait for the upload to finish."); return; }
     if (mode_->currentIndex() == 1) {
-        if (serial_->isOpen()) { serial_->close(); connect_->setText("Connect"); status_->setText("Disconnected"); return; }
+        if (serial_->isOpen()) { serial_->close(); baud_->setEnabled(true); connect_->setText("Connect"); status_->setText("Disconnected"); return; }
         if (ports_->currentIndex() < 0) { emit message("Select a serial port."); return; }
         serial_->setPortName(ports_->currentData().toString());
-        if (!serial_->setBaudRate(19200) || !serial_->setDataBits(QSerialPort::Data8)
+        const int rate = baud_->currentData().toInt();
+        if (!serial_->setBaudRate(rate) || !serial_->setDataBits(QSerialPort::Data8)
             || !serial_->setParity(QSerialPort::NoParity) || !serial_->setStopBits(QSerialPort::OneStop)
             || !serial_->setFlowControl(QSerialPort::NoFlowControl)
             || !serial_->open(QIODevice::ReadWrite)) {
             emit message("Cannot open serial port: " + serial_->errorString()); return;
         }
         connect_->setText("Disconnect");
-        status_->setText("Serial connected — 19200 baud, 8N1");
+        baud_->setEnabled(false);
+        status_->setText(QString("Serial connected — %1 baud, 8N1").arg(rate));
     } else if (mode_->currentIndex() == 2) {
         if (tcp_->state() != QAbstractSocket::UnconnectedState) { tcp_->abort(); return; }
         bool ok = false;
@@ -234,7 +255,19 @@ bool Uploader::startUpload(const QString& path) {
         payload_.append(encoded.toHex().toUpper());
         payload_.append("\r\n");
     };
-    if (path.endsWith(".bin", Qt::CaseInsensitive)) {
+    if (path.endsWith(".p65", Qt::CaseInsensitive)) {
+        try {
+            p65::parseP65({reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                          static_cast<std::size_t>(bytes.size())});
+        } catch (const std::invalid_argument& error) {
+            emit message(QString::fromUtf8(error.what()));
+            return false;
+        }
+        payload_ = bytes;
+        p65Retries_ = 0;
+        p65Eot_ = false;
+        stage_ = Stage::P65Prompt;
+    } else if (path.endsWith(".bin", Qt::CaseInsensitive)) {
         if (bytes.size() == 8192) {
             payload_ = bytes;
             stage_ = Stage::BinDelay;
@@ -348,7 +381,7 @@ bool Uploader::startUpload(const QString& path) {
             basicUpload_ = true;
             stage_ = Stage::HexPrompt;
         }
-    } else { emit message("Select a .bin, .hex, .ihex or .bas file."); return false; }
+    } else { emit message("Select a .p65, .bin, .hex, .ihex or .bas file."); return false; }
     mode_->setEnabled(false); basicMode_->setEnabled(false); autoRun_->setEnabled(false); upload_->setEnabled(false);
     cancel_->setEnabled(true); progress_->setValue(0);
     timer_->start(15000);
@@ -357,11 +390,84 @@ bool Uploader::startUpload(const QString& path) {
         pump_->start(300);
     } else if (stage_ == Stage::HexPrompt) {
         if (!send("LOAD\r")) return false;
+    } else if (stage_ == Stage::P65Prompt) {
+        if (!send("XLOAD SERIAL\r")) return false;
     } else if (!send("\r")) return false;
     return true;
 }
 
+void Uploader::sendP65Block() {
+    p65Eot_ = offset_ == payload_.size();
+    timer_->start(1500);
+    if (p65Eot_) {
+        send(QByteArray(1, '\x04'));
+        return;
+    }
+    const auto number = static_cast<std::uint8_t>(offset_ / 128 + 1);
+    QByteArray frame(133, '\x1a');
+    frame[0] = '\x01';
+    frame[1] = static_cast<char>(number);
+    frame[2] = static_cast<char>(number ^ 0xff);
+    const auto count = std::min<qsizetype>(128, payload_.size() - offset_);
+    std::copy_n(payload_.constData() + offset_, count, frame.data() + 3);
+    std::uint16_t crc = 0;
+    for (int i = 3; i < 131; ++i) {
+        crc ^= static_cast<std::uint16_t>(static_cast<unsigned char>(frame[i]) << 8);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = static_cast<std::uint16_t>((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0));
+    }
+    frame[131] = static_cast<char>(crc >> 8);
+    frame[132] = static_cast<char>(crc);
+    send(frame);
+}
+
+void Uploader::processP65() {
+    if (pending_.contains('\x18') || pending_.contains("?EXRAM") || pending_.contains("?Cmd:")) {
+        finish(false, "AppartusOS rejected or cancelled the P65 upload.");
+        return;
+    }
+    if (stage_ == Stage::P65Prompt) {
+        if (!pending_.contains("XLOAD SERIAL\r\nC")) return;
+        pending_.clear();
+        stage_ = Stage::P65Reply;
+        sendP65Block();
+        return;
+    }
+    if (stage_ == Stage::P65Reply) {
+        if (p65Eot_ && pending_.contains("EXRAM OK")) {
+            finish(true, "P65 validated and loaded. Use XRUN to start it.");
+            return;
+        }
+        const auto ack = pending_.indexOf('\x06');
+        const auto nak = pending_.indexOf('\x15');
+        if (nak >= 0 && (ack < 0 || nak < ack)) {
+            pending_.clear();
+            if (++p65Retries_ >= 10) {
+                if (send(QByteArray(2, '\x18'))) finish(false, "P65 retry limit reached.");
+            } else sendP65Block();
+            return;
+        }
+        if (ack < 0) return;
+        pending_.remove(0, ack + 1);
+        if (!p65Eot_) {
+            offset_ = std::min(offset_ + 128, payload_.size());
+            progress();
+            p65Retries_ = 0;
+            sendP65Block();
+            return;
+        }
+        stage_ = Stage::P65Result;
+        timer_->start(15000);
+    }
+    if (pending_.contains("EXRAM OK"))
+        finish(true, "P65 validated and loaded. Use XRUN to start it.");
+}
+
 void Uploader::process() {
+    if (stage_ == Stage::P65Prompt || stage_ == Stage::P65Reply || stage_ == Stage::P65Result) {
+        processP65();
+        return;
+    }
     const auto consume = [this](const QByteArray& marker) {
         const auto at = pending_.indexOf(marker);
         if (at < 0) return false;

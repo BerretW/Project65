@@ -48,15 +48,19 @@ int main(int argc, char** argv) {
         require(directory.isValid(), "temporary directory");
         Uploader uploader;
         auto* autoRun = uploader.findChild<QCheckBox*>("uploadAutoRun");
-        require(autoRun, "auto-run control");
+        auto* cancel = uploader.findChild<QPushButton*>("uploadCancel");
+        require(autoRun && cancel, "upload controls");
         bool done = false, success = false;
         QString result;
         QObject::connect(&uploader, &Uploader::uploadFinished, &app, [&](bool ok, const QString& text) {
             done = true; success = ok; result = text;
         });
         QByteArray sent;
-        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, BasicFull, Binary } device = Device::Hex;
+        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, BasicFull, Binary, P65 } device = Device::Hex;
         bool basicStarted = false;
+        int frames = 0;
+        bool holdP65 = false;
+        QByteArray firstFrame;
         QObject::connect(&uploader, &Uploader::emulatorInput, &app, [&](const QByteArray& data) {
             sent.append(data);
             QByteArray response;
@@ -75,6 +79,13 @@ int main(int argc, char** argv) {
                 else if (data == "DIR\r") response = "# NAME     SIZE LOAD  TYPE\r\n0 PROGRAM  0001 3000 [RUN]\r\n> ";
                 else if (data.startsWith("SAVE ")) response = device == Device::BasicFull
                     ? "?RAMDisk full or bad args.\r\n> " : "Saved.\r\n> ";
+            } else if (device == Device::P65) {
+                if (data == "XLOAD SERIAL\r") response = "XLOAD SERIAL\r\nC";
+                else if (data == QByteArray(1, '\x04')) response = "\x06" "EXRAM OK\r\n> ";
+                else if (data.size() == 133) {
+                    if (++frames == 1) firstFrame = data;
+                    if (!holdP65) response = frames == 1 ? "\x15" : "\x06";
+                }
             } else if (device == Device::Basic) {
                 if (data == "\r") {
                     response = "\r\nBASIC> ";
@@ -86,6 +97,25 @@ int main(int argc, char** argv) {
         });
         const auto bad = fixture(directory, "bad.hex", ":013000006000\n:00000001FF\n");
         require(!uploader.startUpload(bad) && sent.isEmpty(), "reject corrupt HEX before transmission");
+        const auto p65 = QByteArray::fromHex(
+            "50363543014000014100000000408001fcf367da0000000048454c4c4f000000"
+            "000000000000000000000000000000000000000000000000000000000000000060");
+        device = Device::P65;
+        const auto p65Path = fixture(directory, "hello.p65", p65);
+        require(uploader.startUpload(p65Path), "start P65");
+        require(waitFor([&] { return done; }) && success && frames == 2, "P65 NAK retry and result");
+        const qsizetype prefix = QByteArray("XLOAD SERIAL\r").size();
+        require(firstFrame.left(3) == QByteArray::fromHex("0101fe") &&
+                firstFrame.mid(3, p65.size()) == p65 && firstFrame[130] == '\x1a'
+                && firstFrame.right(2) == QByteArray::fromHex("b4d7")
+                && sent.mid(prefix + 133, 133) == firstFrame && sent.endsWith('\x04'),
+                "P65 binary frame, CRC16, padding, identical retransmission and EOT");
+        done = false; sent.clear(); frames = 0; holdP65 = true;
+        require(uploader.startUpload(p65Path) && waitFor([&] { return frames != 0; }), "start cancellable P65");
+        cancel->click();
+        require(done && !success && result.contains("cancelled") && sent.endsWith("\x18\x18"),
+                "P65 cancellation sends two CAN bytes");
+        done = false; sent.clear(); device = Device::Hex;
         const auto hex = fixture(directory, "program.hex", ":01300000606F\n:00000001FF\n");
         require(uploader.startUpload(hex), "start HEX");
         uploader.sendTerminal("must not interleave");

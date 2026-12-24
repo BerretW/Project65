@@ -66,6 +66,29 @@ Vlastní zero-page proměnné umisťujte do `$80-$FF`; OS ABI zabírá `$40-$53`
 runtime/BASIC používají další nižší adresy. Paměť v `$8000-$BFFF` nepovažujte
 za rozšířenou RAM, kterou lze bezpečně použít.
 
+## EXRAM-512 a formát P65
+
+Studio umí volitelně simulovat kartu EXRAM-512 na V11:
+
+```bat
+studio\output\p65studio-cli.exe --board v11-2-1 --exram --interactive Firmware\output\APPARTUS_OS.bin
+```
+
+Při zapnuté emulaci je okno `$8000-$BFFF` mapováno do právě vybrané 16KB banky.
+Zápis na `$C080-$C09F` vybere banku podle adresy zápisu, nikoli podle hodnoty
+datového bajtu. Čtení tohoto registru banku nemění a nevrací její číslo.
+Emulace je vypnutá ve výchozím stavu a při resetu se vybírá banka 0. EXRAM
+rezervuje expanzní chip-selecty CS8 a CS9.
+
+Souborový formát a samostatný packer jsou popsány v
+[P65_FILE_FORMAT.md](../P65_FILE_FORMAT.md). Volitelný
+[EXRAM build AppartusOS](README.md#exram-512-and-p65) přidává nahrávání z SD i
+přes XMODEM a příkaz `XRUN`. V [návodu pro bankované hry](../P65_GAME_DEVELOPMENT.md)
+jsou příklady, nastavení linkeru a pravidla volání mezi bankami. Běžné
+nebankované aplikace nadále používají RAM `$1800-$5DFF`.
+
+## Kostra nebankovaného programu
+
 Základní kostra vstupu z ACIA může vypadat takto:
 
 ```asm

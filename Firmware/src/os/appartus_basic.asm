@@ -5941,6 +5941,9 @@ kw_ticks:  .byte "TICKS",0
 kw_let:    .byte "LET",0
 kw_dim:    .byte "DIM",0
 kw_if:     .byte "IF",0
+.if P65_ENABLE_EXRAM
+.segment "RODATA"
+.endif
 kw_then:   .byte "THEN",0
 kw_step:   .byte "STEP",0
 kw_next:   .byte "NEXT",0

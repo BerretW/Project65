@@ -1,4 +1,5 @@
-@echo on
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
 REM ============================================================
 REM  AppartusOS V11 - build script
 REM
@@ -17,9 +18,25 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
 
 REM ROM feature switches: RENUM is optional and off in the default image.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
-if not defined P65_ENABLE_AUTO set P65_ENABLE_AUTO=1
-if not defined P65_ENABLE_VFS set P65_ENABLE_VFS=1
-if not defined P65_ENABLE_PACK set P65_ENABLE_PACK=1
+if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
+if not defined P65_WDC_ACIA set P65_WDC_ACIA=0
+if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (
+    echo ERROR: P65_ENABLE_EXRAM must be 0 or 1
+    exit /b 1
+)
+if not "%P65_WDC_ACIA%"=="0" if not "%P65_WDC_ACIA%"=="1" (
+    echo ERROR: P65_WDC_ACIA must be 0 or 1
+    exit /b 1
+)
+set "EXRAM_OBJECTS="
+set "OPTIONAL_DEFAULT=1"
+if "%P65_ENABLE_EXRAM%"=="1" (
+    set "EXRAM_OBJECTS=appartus_exram.o appartus_p65.o"
+    set "OPTIONAL_DEFAULT=0"
+)
+if not defined P65_ENABLE_AUTO set "P65_ENABLE_AUTO=%OPTIONAL_DEFAULT%"
+if not defined P65_ENABLE_VFS set "P65_ENABLE_VFS=%OPTIONAL_DEFAULT%"
+if not defined P65_ENABLE_PACK set "P65_ENABLE_PACK=%OPTIONAL_DEFAULT%"
 if not "%P65_ENABLE_RENUM%"=="0" if not "%P65_ENABLE_RENUM%"=="1" (
     echo CHYBA: P65_ENABLE_RENUM musi byt 0 nebo 1
     exit /b 1
@@ -36,95 +53,115 @@ if not "%P65_ENABLE_PACK%"=="0" if not "%P65_ENABLE_PACK%"=="1" (
     echo CHYBA: P65_ENABLE_PACK musi byt 0 nebo 1
     exit /b 1
 )
+if "%P65_ENABLE_EXRAM%"=="1" if not "%P65_ENABLE_AUTO%%P65_ENABLE_VFS%%P65_ENABLE_PACK%%P65_ENABLE_RENUM%"=="0000" (
+    echo CHYBA: EXRAM se nevejde do 16 KiB ROM spolu s AUTO, VFS, PACK nebo RENUM.
+    echo Nastav P65_ENABLE_AUTO, P65_ENABLE_VFS, P65_ENABLE_PACK a P65_ENABLE_RENUM na 0 nebo je nech nenastavene.
+    exit /b 1
+)
 
-REM Zjisti cestu ke cc65 knihovnam
-for /f "tokens=*" %%i in ('where cc65') do set CC65_FULL=%%i
-for %%i in ("%CC65_FULL%") do set CC65_BINDIR=%%~dpi
-set CC65_LIB=%CC65_BINDIR%..\lib\none.lib
-echo Pouzivam cc65 knihovnu: %CC65_LIB%
+for %%T in (cc65.exe ca65.exe ld65.exe) do if "%%~$PATH:T"=="" (
+    echo CHYBA: %%T neni na PATH. Nainstaluj cc65 a pridej jeho adresar bin na PATH.
+    exit /b 1
+)
+pushd "%~dp0" || (
+    echo CHYBA: Nelze otevrit adresar firmwaru.
+    exit /b 1
+)
+if "%P65_ENABLE_EXRAM%"=="1" (
+    echo Profil: AppartusOS EXRAM-512 / P65
+) else (
+    echo Profil: AppartusOS standard - bez EXRAM
+)
 
 REM Vytvor vystupni adresare
-if not exist "output" mkdir output
-if not exist "lst"    mkdir lst
+if not exist "output\" (mkdir output || goto :build_failed)
+if not exist "lst\"    (mkdir lst    || goto :build_failed)
 
 REM Vycisti predchozi build
 del /Q .\output\*.*  2>nul
 
-cd .\src
+cd .\src || goto :build_failed
 
 REM ----------------------------------------------------------
 REM  Kompilace C souboru
 REM ----------------------------------------------------------
 cc65 -t none -O --cpu 65C02 main_appartus.c
-if errorlevel 1 ( echo CHYBA: cc65 main_appartus.c & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: cc65 main_appartus.c & goto :build_failed )
 
 REM ----------------------------------------------------------
 REM  Assembler - spolecne moduly
 REM ----------------------------------------------------------
 ca65 --cpu 65c02 -D P65_NO_LIB_CRT0=1 crt0_p65.asm -o ..\output\crt0_p65.o -l ..\lst\crt0_p65.lst
-if errorlevel 1 ( echo CHYBA: ca65 crt0_p65.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 crt0_p65.asm & goto :build_failed )
 
 ca65 --cpu 65c02 main_appartus.s    -o ..\output\main_appartus.o   -l ..\lst\main_appartus.lst
-if errorlevel 1 ( echo CHYBA: ca65 main_appartus.s & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 main_appartus.s & goto :build_failed )
 
-ca65 --cpu 65c02 acia.asm           -o ..\output\acia.o            -l ..\lst\acia.lst
-if errorlevel 1 ( echo CHYBA: ca65 acia.asm & cd .. & exit /b 1 )
+ca65 --cpu 65c02 -D P65_WDC_ACIA=%P65_WDC_ACIA% -D CPU_MHZ=%P65_CPU_MHZ% acia.asm -o ..\output\acia.o -l ..\lst\acia.lst
+if errorlevel 1 ( echo CHYBA: ca65 acia.asm & goto :build_failed )
 
 ca65 --cpu 65c02 ihex.asm           -o ..\output\ihex.o            -l ..\lst\ihex.lst
-if errorlevel 1 ( echo CHYBA: ca65 ihex.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 ihex.asm & goto :build_failed )
 
 ca65 --cpu 65c02 utils.asm          -o ..\output\utils.o           -l ..\lst\utils.lst
-if errorlevel 1 ( echo CHYBA: ca65 utils.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 utils.asm & goto :build_failed )
 
 ca65 --cpu 65c02 picovga.asm        -o ..\output\picovga.o
-if errorlevel 1 ( echo CHYBA: ca65 picovga.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 picovga.asm & goto :build_failed )
 
 ca65 --cpu 65c02 routines.asm       -o ..\output\routines.o        -l ..\lst\routines.lst
-if errorlevel 1 ( echo CHYBA: ca65 routines.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 routines.asm & goto :build_failed )
 
 ca65 --cpu 65c02 vectors.asm        -o ..\output\vectors.o
-if errorlevel 1 ( echo CHYBA: ca65 vectors.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 vectors.asm & goto :build_failed )
 
 ca65 --cpu 65c02 interrupts.asm     -o ..\output\interrupts.o      -l ..\lst\interrupts.lst
-if errorlevel 1 ( echo CHYBA: ca65 interrupts.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 interrupts.asm & goto :build_failed )
 
 ca65 --cpu 65c02 zeropage.asm       -o ..\output\zeropage.o
-if errorlevel 1 ( echo CHYBA: ca65 zeropage.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 zeropage.asm & goto :build_failed )
 
 ca65 --cpu 65c02 jumptable.asm      -o ..\output\jumptable.o       -l ..\lst\jumptable.lst
-if errorlevel 1 ( echo CHYBA: ca65 jumptable.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 jumptable.asm & goto :build_failed )
 
 REM ----------------------------------------------------------
 REM  Assembler - AppartusOS moduly
 REM ----------------------------------------------------------
 ca65 --cpu 65c02 os\appartus_zp.asm          -o ..\output\appartus_zp.o         -l ..\lst\appartus_zp.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_zp.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 appartus_zp.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_ramdisk.asm -o ..\output\appartus_ramdisk.o -l ..\lst\appartus_ramdisk.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_fileio.asm -o ..\output\appartus_fileio.o -l ..\lst\appartus_fileio.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o ..\output\appartus_shell.o -l ..\lst\appartus_shell.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & cd .. & exit /b 1 )
+ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o ..\output\appartus_shell.o -l ..\lst\appartus_shell.lst
+if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% os\appartus_tick.asm -o ..\output\appartus_tick.o -l ..\lst\appartus_tick.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_tick.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 appartus_tick.asm & goto :build_failed )
 
 ca65 --cpu 65c02 os\appartus_sd.asm -o ..\output\appartus_sd.o -l ..\lst\appartus_sd.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & goto :build_failed )
 
-ca65 --cpu 65c02 os\appartus_jmptbl_ext.asm  -o ..\output\appartus_jmptbl_ext.o -l ..\lst\appartus_jmptbl_ext.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & cd .. & exit /b 1 )
+ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% os\appartus_jmptbl_ext.asm -o ..\output\appartus_jmptbl_ext.o -l ..\lst\appartus_jmptbl_ext.lst
+if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_RENUM=%P65_ENABLE_RENUM% -D P65_ENABLE_AUTO=%P65_ENABLE_AUTO% os\appartus_basic.asm -o ..\output\appartus_basic.o -l ..\lst\appartus_basic.lst
-if errorlevel 1 ( echo CHYBA: ca65 appartus_basic.asm & cd .. & exit /b 1 )
+ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_RENUM=%P65_ENABLE_RENUM% -D P65_ENABLE_AUTO=%P65_ENABLE_AUTO% os\appartus_basic.asm -o ..\output\appartus_basic.o -l ..\lst\appartus_basic.lst
+if errorlevel 1 ( echo CHYBA: ca65 appartus_basic.asm & goto :build_failed )
 
-REM Presun vygenerovane .s soubory
-move /Y *.s ..\output  1>nul
+if "%P65_ENABLE_EXRAM%"=="1" (
+    ca65 --cpu 65c02 os\appartus_exram.asm -o ..\output\appartus_exram.o -l ..\lst\appartus_exram.lst
+    if errorlevel 1 ( echo CHYBA: ca65 appartus_exram.asm & goto :build_failed )
+    ca65 --cpu 65c02 os\appartus_p65.asm -o ..\output\appartus_p65.o -l ..\lst\appartus_p65.lst
+    if errorlevel 1 ( echo CHYBA: ca65 appartus_p65.asm & goto :build_failed )
+)
 
-cd ..\output
+REM Presun vygenerovaneho .s souboru
+move /Y main_appartus.s ..\output 1>nul || goto :build_failed
+
+cd ..\output || goto :build_failed
 
 REM ----------------------------------------------------------
 REM  Linker
@@ -158,19 +195,24 @@ ld65 -C ..\config\appartus_os.cfg ^
      appartus_tick.o ^
      appartus_sd.o ^
      appartus_basic.o ^
-     %CC65_LIB% ^
+     %EXRAM_OBJECTS% ^
+     --lib none.lib ^
      -o APPARTUS_OS.bin
-if errorlevel 1 ( echo CHYBA: ld65 linker & cd .. & exit /b 1 )
+if errorlevel 1 ( echo CHYBA: ld65 linker & goto :build_failed )
 for %%F in (APPARTUS_OS.bin) do if not "%%~zF"=="16384" (
     echo CHYBA: APPARTUS_OS.bin musi mit presne 16384 bajtu ^(16 KiB banka^)
-    cd ..
-    exit /b 1
+    goto :build_failed
 )
 
-cd ..
+popd
 
 echo.
 echo ============================================================
-echo  Hotovo: Firmware\output\APPARTUS_OS.bin
-echo  Map:    Firmware\output\appartus_os.map
+echo  Hotovo: "%~dp0output\APPARTUS_OS.bin"
+echo  Map:    "%~dp0output\appartus_os.map"
 echo ============================================================
+exit /b 0
+
+:build_failed
+popd
+exit /b 1

@@ -1,6 +1,7 @@
 #include "cli_session.hpp"
 #include "p65/disassembler.hpp"
 #include "p65/intel_hex.hpp"
+#include "p65/p65_image.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -125,6 +126,8 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
                 ? machine.galConfigName() : std::string_view{})
             << ",\"registers\":";
         registers(out, machine.registers());
+        if (machine.exramEnabled())
+            out << ",\"exram_bank\":" << unsigned(machine.exramBank());
     } else if (name == "reset") {
         endArguments(in);
         machine.reset();
@@ -152,6 +155,13 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         if (machine.registers().halted) reason = "halted";
         out << ",\"steps\":" << steps << ",\"reason\":" << jsonString(reason) << ",\"registers\":";
         registers(out, machine.registers());
+    } else if (name == "break-bank") {
+        const auto bank = number(token(in), 10, p65::Board::exramBankCount - 1);
+        const auto address = number(token(in), 16, 0xffff);
+        const auto state = token(in);
+        endArguments(in);
+        if (state != "on" && state != "off") throw std::invalid_argument("Breakpoint state must be on or off");
+        machine.setBankBreakpoint(static_cast<std::uint8_t>(bank), static_cast<std::uint16_t>(address), state == "on");
     } else if (name == "break") {
         const auto address = number(token(in), 16, 0xffff);
         const auto state = token(in);
@@ -193,6 +203,36 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         endArguments(in);
         writeRam(machine, static_cast<std::uint16_t>(address), bytes);
         out << ",\"bytes_written\":" << bytes.size();
+    } else if (name == "load-p65") {
+        if (!machine.exramEnabled()) throw std::invalid_argument("EXRAM is not enabled.");
+        const auto bytes = readFile(remainingPath(in), p65::Board::exramSize);
+        const auto image = p65::parseP65(bytes);
+        if (!machine.loadExram(bytes)) throw std::runtime_error("EXRAM write failed.");
+        out << ",\"bytes_written\":" << image.size << ",\"name\":" << jsonString(image.name)
+            << ",\"banks\":" << unsigned(image.banks) << ",\"entry_bank\":" << unsigned(image.entryBank)
+            << ",\"entry\":" << image.entryAddress;
+    } else if (name == "sd-import-p65") {
+        const auto target = token(in);
+        const auto bytes = readFile(remainingPath(in), p65::Board::exramSize);
+        const auto image = p65::parseP65(bytes);
+        const auto base = std::string_view(target).substr(target.starts_with('/') ? 1 : 0);
+        if (!target.starts_with('/') || !base.ends_with(".P65") || base.size() < 5
+            || base.size() > 12 || base.substr(0, base.size() - 4).find_first_not_of(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string_view::npos)
+            throw std::invalid_argument("Expected a root FAT path such as /GAME.P65.");
+        machine.addVolatileSdFile(target, bytes);
+        out << ",\"bytes_written\":" << image.size;
+    } else if (name == "read-bank") {
+        if (!machine.exramEnabled()) throw std::invalid_argument("EXRAM is not enabled.");
+        const auto bank = number(token(in), 10, p65::Board::exramBankCount - 1);
+        const auto address = number(token(in), 16, 0xbfff);
+        const auto count = number(token(in), 10, 4096);
+        endArguments(in);
+        if (!count || address < 0x8000 || address + count > 0xc000)
+            throw std::invalid_argument("Read must fit inside one EXRAM bank.");
+        const auto offset = bank * p65::Board::exramBankSize + address - 0x8000;
+        out << ",\"bank\":" << bank << ",\"address\":" << address << ",\"physical\":" << offset
+            << ",\"hex\":" << jsonString(hexString(machine.exram().subspan(offset, count)));
     } else if (name == "load-bin") {
         const auto address = number(token(in), 16, 0xffff);
         const auto bytes = readFile(remainingPath(in), machine.ramSize());
@@ -225,6 +265,27 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(count));
         bytes.resize(machine.receiveSerial(bytes));
         out << ",\"hex\":" << jsonString(hexString(bytes));
+    } else if (name == "video-log") {
+        const auto state = token(in);
+        endArguments(in);
+        if (state != "on" && state != "off") throw std::invalid_argument("Video log state must be on or off");
+        machine.enableVideoLog(state == "on");
+    } else if (name == "sprite-log") {
+        const auto limit = number(token(in), 10, p65::Machine::spriteLogCapacity);
+        endArguments(in);
+        out << ",\"sprites\":[";
+        bool first = true;
+        for (const auto& event : machine.spriteLog(limit)) {
+            if (!first) out << ',';
+            first = false;
+            out << "{\"opcode\":" << unsigned(event.opcode) << ",\"id\":" << unsigned(event.sprite)
+                << ",\"status\":" << unsigned(event.status) << ",\"x\":" << event.x
+                << ",\"y\":" << unsigned(event.y) << ",\"color\":" << unsigned(event.color)
+                << ",\"visible\":" << unsigned(event.visible)
+                << ",\"bitmap_hex\":" << jsonString(hexString(std::span(event.bitmap).first(event.bitmapLength)))
+                << '}';
+        }
+        out << ']';
     } else if (name == "video") {
         endArguments(in);
         const auto video = machine.videoMemory();

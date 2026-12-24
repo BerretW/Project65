@@ -264,6 +264,31 @@ automation session. Select v11 and PicoVGA on CS15 with:
 See [studio/README.md](studio/README.md) for CLI commands, build and test
 details, hardware upload, and emulation limitations.
 
+### EXRAM-512 and P65 images
+
+Studio's V11 CLI can optionally model the 512 KiB, 32-bank EXRAM card. Enable
+it with `--exram`; the bank window is `$8000-$BFFF` and writes to `$C080-$C09F`
+select banks 0–31. This reserves expansion selects CS8 and CS9, so other mapped
+devices cannot use those slots while EXRAM is enabled.
+
+```powershell
+.\studio\output\p65studio-cli.exe --board v11-2-1 --exram --interactive Firmware\output\APPARTUS_OS.bin
+```
+
+The standalone Python packer creates and validates P65 v1 images and can also
+export a `$FF`-padded 512 KiB flash image:
+
+```powershell
+python .\tools\p65pack.py --name HELLO --entry-bank 0 --entry-address 0x8040 `
+  .\HELLO.P65 .\build\bank00.bin
+```
+
+See [P65_FILE_FORMAT.md](P65_FILE_FORMAT.md) for the header, CRC, bank-file
+layout and packer usage. The optional [EXRAM AppartusOS build](Firmware/README.md#exram-512-and-p65)
+loads P65 from SD or serial and runs applications with `XRUN`. See the
+[banked game examples](P65_GAME_DEVELOPMENT.md) and
+[serial upload guide](P65_SERIAL_UPLOAD.md).
+
 ---
 
 ## Tools

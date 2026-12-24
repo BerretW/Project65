@@ -197,6 +197,9 @@ private:
 // Single-owner, not thread-safe. tick returns asserted line levels, not edges.
 class Board final : public CpuBus {
 public:
+    static constexpr std::size_t exramBankSize = 0x4000;
+    static constexpr std::size_t exramBankCount = 32;
+    static constexpr std::size_t exramSize = exramBankSize * exramBankCount;
     explicit Board(BoardRevision revision = BoardRevision::V10_2_1);
     BoardRevision revision() const { return revision_; }
     bool loadRom(std::span<const std::uint8_t> bytes);
@@ -206,6 +209,12 @@ public:
     bool writeRam(std::uint16_t address, std::uint8_t value);
     bool assignPicoVgaSlot(std::uint8_t slot);
     bool assignIoDeviceMap(const IoDeviceMap& map);
+    bool enableExram(bool enabled = true);
+    bool exramEnabled() const { return exramEnabled_; }
+    std::uint8_t exramBank() const { return exramBank_; }
+    std::span<const std::uint8_t> exram() const { return exram_; }
+    bool loadExram(std::span<const std::uint8_t> bytes);
+    void resetExramBank() { exramBank_ = 0; }
     const IoDeviceMap& ioDeviceMap() const { return ioDeviceMap_; }
     std::optional<std::uint8_t> picoVgaSlot() const { return ioDeviceMap_.picoVgaSlot; }
     std::optional<std::uint16_t> ioBase() const;
@@ -244,6 +253,7 @@ private:
     };
     BoardRevision revision_;
     std::array<std::uint8_t, 0xc000> ram_{};
+    std::vector<std::uint8_t> exram_;
     std::array<std::uint8_t, 0x4000> rom_{};
     std::size_t romLength_ = 0;
     BoardAcia acia_;
@@ -254,6 +264,8 @@ private:
     std::array<GalSelects, 512> galDecodeTable_{};
     IoDeviceMap ioDeviceMap_;
     std::uint8_t irqActive_ = 0;
+    std::uint8_t exramBank_ = 0;
+    bool exramEnabled_ = false;
     bool videoLogEnabled_ = false;
     std::uint64_t cycles_ = 0;
     std::deque<BoardVideoWrite> videoLog_;

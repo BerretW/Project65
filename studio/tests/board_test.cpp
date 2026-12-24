@@ -147,6 +147,55 @@ void volatilePgaSd() {
     require(status == 10, ("PicoVGA SD mount command response: " +
         std::to_string(status)).c_str());
 }
+void exram512() {
+    p65::Board board(p65::BoardRevision::V11_1_1);
+    require(board.exram().empty() && !board.exramEnabled(),
+        "EXRAM is unallocated and disabled by default");
+    require(board.enableExram() && board.exramEnabled(), "enable V11 EXRAM model");
+    require(board.exram().size() == 0x80000, "EXRAM model allocates exactly 512 KiB");
+    require(!board.peek(0xc080), "bank register is not readable through peek");
+    board.write(0x8000, 0x10);
+    require(board.peek(0x8000) == 0x10, "bank zero maps at $8000");
+
+    for (std::uint8_t bank = 0; bank < p65::Board::exramBankCount; ++bank) {
+        board.write(static_cast<std::uint16_t>(0xc080 + bank), 0xff);
+        require(board.exramBank() == bank, "bank selected by register address");
+        board.write(0x8000, bank);
+        board.write(0xbfff, static_cast<std::uint8_t>(~bank));
+    }
+    for (std::uint8_t bank = 0; bank < p65::Board::exramBankCount; ++bank) {
+        board.write(static_cast<std::uint16_t>(0xc080 + bank), 0);
+        require(board.read(0x8000) == bank
+            && board.read(0xbfff) == static_cast<std::uint8_t>(~bank),
+            "all 32 EXRAM banks remain isolated through both window edges");
+    }
+    board.write(0xc09f, 0);
+    require(board.exramBank() == 31, "bank register ignores its data value");
+    require(board.read(0xc09f) == 0xff && board.exramBank() == 31,
+        "reading bank register neither selects nor reports a bank");
+    board.write(0xc07f, 5);
+    board.write(0xc0a0, 6);
+    require(board.exramBank() == 31, "writes outside bank register range are ignored");
+    board.write(0x8000, 0x5a);
+    require(board.read(0x8000) == 0x5a, "bank 31 last window tested");
+    board.resetExramBank();
+    require(board.exramBank() == 0 && board.read(0x8000) == 0,
+        "reset restores bank zero without clearing its contents");
+
+    std::vector<std::uint8_t> image(p65::Board::exramSize, 0xa5);
+    require(board.loadExram(image) && board.exram().back() == 0xa5,
+        "load a full-capacity EXRAM image");
+    image.push_back(0);
+    require(!board.loadExram(image) && board.exram().back() == 0xa5,
+        "reject oversized EXRAM image without modifying memory");
+
+    auto conflict = p65::IoDeviceMap{0, 1, 2, 8};
+    require(!board.assignIoDeviceMap(conflict), "reject device map colliding with EXRAM registers");
+    require(board.enableExram(false) && board.assignIoDeviceMap(conflict),
+        "release register chip selects when EXRAM is disabled");
+    p65::Board v10;
+    require(!v10.enableExram(), "EXRAM model is V11-only");
+}
 void peripherals() {
     p65::Board b;
     b.write(0xcc8e, 0xc0); b.write(0xcc84, 0); b.write(0xcc85, 0);
@@ -352,6 +401,7 @@ int main() {
         programmableGalMap();
         editableIoDeviceMap();
         volatilePgaSd();
+        exram512();
         peripherals();
         viaBehavior();
         videoAndPicoVga();

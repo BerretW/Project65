@@ -27,7 +27,7 @@ configure_file(src/gal_default.hpp.in
 
 add_library(EmulatorCore STATIC
     src/board.cpp src/gal.cpp src/machine.cpp src/disassembler.cpp
-    src/intel_hex.cpp src/prg.cpp src/srecord.cpp
+    src/intel_hex.cpp src/prg.cpp src/srecord.cpp src/p65_image.cpp
     ../Studio2/devices/native/src/pga_fat_volume.cpp
     ../Studio2/devices/native/src/pga_sd_service.cpp
     ../Studio2/devices/native/third_party/fatfs/ff.c
