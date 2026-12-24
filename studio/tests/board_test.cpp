@@ -39,6 +39,33 @@ void mapsAndRom() {
     require(p65::isV11Revision(v11_2.revision()) && v11_2.loadRam(0x7ffe, std::span{bytes}),
         "v11-2-1 RAM and profile");
 }
+void profileBoundaries() {
+    using enum p65::BoardRevision;
+    const std::array<std::uint8_t, 2> bytes{0x55, 0xaa};
+    for (const auto revision : {V10_2_1, V11_1_1, V11_2_1}) {
+        p65::Board board(revision);
+        const std::uint16_t limit = revision == V10_2_1 ? 0xc000 : 0x8000;
+        require(board.loadRam(limit - 2, bytes) && board.read(limit - 1) == 0xaa,
+            "RAM load can end on the final byte");
+        require(!board.loadRam(limit - 1, bytes) && board.read(limit - 1) == 0xaa,
+            "crossing the RAM boundary must not overwrite the final byte");
+        require(board.writeRam(limit - 1, 0x42) && !board.writeRam(limit, 0x43),
+            "RAM editor respects the selected profile's boundary");
+        if (revision == V10_2_1) {
+            require(!board.assignPicoVgaSlot(15) && board.picoVgaBase() == 0xcf00,
+                "V10 uses fixed PicoVGA decoding");
+        } else {
+            require(board.assignPicoVgaSlot(15) && board.picoVgaBase() == 0xc0f0,
+                "V11 maps CS15 to $C0F0");
+            board.write(0xc0f0, 'A');
+            require(board.assignPicoVgaSlot(3), "move PicoVGA to CS3");
+            board.write(0xc0f0, 'X');
+            board.write(0xc030, 'B');
+            require(board.picoVga().characters[0] == 'A' && board.picoVga().characters[1] == 'B',
+                "only the newly selected PicoVGA address accepts writes after remapping");
+        }
+    }
+}
 void programmableGalMap() {
     p65::Board board(p65::BoardRevision::V11_1_1);
     require(board.galConfigName() == "Project65", "default GAL configuration is embedded");
@@ -349,6 +376,7 @@ void cpuIntegration() {
 int main() {
     try {
         mapsAndRom();
+        profileBoundaries();
         programmableGalMap();
         editableIoDeviceMap();
         volatilePgaSd();
