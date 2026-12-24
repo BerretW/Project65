@@ -1,14 +1,15 @@
 """Desktop editor for PicoVGA tile and sprite assets."""
 
 import tkinter as tk
+from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
 from assets import (Asset, Meta, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_META_CELLS, MAX_META_SIZE, MAX_PROJECT_BYTES, SIZES,
-                    Project, Source, auto_palette, decode_image, identifier_base, pack_image,
-                    rectangle_assets, rgb333_hex, unique_name)
+                    Project, Source, auto_palette, decode_image, meta_asset_names, name_new_meta_assets,
+                    next_asset_name, pack_image, rectangle_assets, rgb333_hex)
 from meta_editor import MetaEditor
 from palette_picker import choose_rgb333
 from pixel_editor import PixelEditor, key_to_alpha
@@ -31,10 +32,12 @@ class Editor(tk.Tk):
         self.meta_preview_photo = None
         self.preview_asset = None
         self.meta_preview_palette = None
+        self.visible_assets = []
         self.kind = tk.StringVar(value="tile")
         self.key = tk.BooleanVar(value=False)
         self.palette = tk.IntVar(value=0)
         self.palette_scope = tk.StringVar(value="Celý obrázek")
+        self.show_meta_assets = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Načtěte PNG/BMP do knihovny.")
         self.build_ui()
         self.saved_state = self.project.dumps()
@@ -95,6 +98,8 @@ class Editor(tk.Tk):
         self.cell_info.pack(anchor="w", pady=4)
 
         ttk.Label(right, text="VÝSTUPNÍ ASSETY  ·  pořadí dlaždic určuje jejich ID").pack(anchor="w")
+        ttk.Checkbutton(right, text="Zobrazit části metaobjektů", variable=self.show_meta_assets,
+                        command=self.refresh).pack(anchor="w")
         self.output = tk.Listbox(right, exportselection=False, height=12)
         self.output.pack(fill="both", expand=True, pady=5)
         self.output.bind("<<ListboxSelect>>", lambda _: self.show_asset())
@@ -122,7 +127,12 @@ class Editor(tk.Tk):
         meta_row.pack(fill="x", pady=(4, 0))
         for text, command in (("Nový", self.add_meta), ("Upravit", self.edit_meta), ("Odebrat", self.remove_meta)):
             ttk.Button(meta_row, text=text, width=7, command=command).pack(side="left", padx=(0, 3))
-        ttk.Button(meta_controls, text="Přiřadit paletu všem", command=self.assign_meta_palette).pack(anchor="w", pady=(4, 0))
+        meta_actions = ttk.Frame(meta_controls)
+        meta_actions.pack(fill="x", pady=(4, 0))
+        ttk.Button(meta_actions, text="Přejmenovat", command=self.rename_meta).pack(side="left")
+        ttk.Button(meta_actions, text="Přiřadit paletu všem", command=self.assign_meta_palette).pack(side="left", padx=4)
+        ttk.Button(meta_controls, text="Přejmenovat části podle metaobjektu",
+                   command=self.rename_meta_parts).pack(anchor="w", pady=(4, 0))
         meta_visual = ttk.Frame(meta_panel)
         meta_visual.pack(side="left", padx=(8, 0))
         self.meta_preview_info = ttk.Label(meta_visual, text="Náhled metaobjektu")
@@ -162,22 +172,38 @@ class Editor(tk.Tk):
         selection = self.sources.curselection()
         return selection[0] if selection else None
 
-    def asset_index(self):
+    def selected_output_asset(self):
         selection = self.output.curselection()
-        return selection[0] if selection else None
+        return self.visible_assets[selection[0]] if selection and selection[0] < len(self.visible_assets) else None
+
+    def asset_index(self):
+        selected = self.selected_output_asset()
+        return next((i for i, asset in enumerate(self.project.assets) if asset is selected), None)
+
+    def select_output_asset(self, asset):
+        self.output.selection_clear(0, "end")
+        row = next((i for i, item in enumerate(self.visible_assets) if item is asset), None)
+        if row is not None:
+            self.output.selection_set(row)
+            self.output.see(row)
 
     def refresh(self):
-        source_index, asset_index = self.source_index(), self.asset_index()
+        source_index, selected_asset = self.source_index(), self.selected_output_asset()
         self.sources.delete(0, "end")
         for source in self.project.sources:
             self.sources.insert("end", f"{source.name}  [{source.size}×{source.size}]")
         self.output.delete(0, "end")
+        self.visible_assets = []
+        meta_names = {name for meta in self.project.metas for name in meta.cells if name is not None}
         tile_id = 0
         for asset in self.project.assets:
             source = self.project.sources[asset.source]
             prefix = f"T{tile_id:03}" if source.kind == "tile" else "SPR"
             tile_id += source.kind == "tile"
-            self.output.insert("end", f"{prefix}  {asset.name}  ·  P{asset.palette}")
+            if self.show_meta_assets.get() or asset.name not in meta_names:
+                self.visible_assets.append(asset)
+                self.output.insert("end", f"{prefix}  {asset.name}  ·  P{asset.palette}"
+                                   + ("  ·  META" if asset.name in meta_names else ""))
         meta_index = self.metas.curselection()
         self.metas.delete(0, "end")
         for meta in self.project.metas:
@@ -186,8 +212,11 @@ class Editor(tk.Tk):
             self.metas.selection_set(meta_index[0])
         if source_index is not None and source_index < len(self.project.sources):
             self.sources.selection_set(source_index)
-        if asset_index is not None and asset_index < len(self.project.assets):
-            self.output.selection_set(asset_index)
+        if selected_asset is not None:
+            self.select_output_asset(selected_asset)
+        if self.preview_asset is not None and not any(
+                asset is self.preview_asset for asset in self.visible_assets):
+            self.preview_asset = None
         self.show_source()
         self.show_asset_preview()
         self.show_meta()
@@ -367,16 +396,20 @@ class Editor(tk.Tk):
         self.refresh()
         self.status.set("Vybrané buňky byly vymazány.")
 
-    def add_cells(self, cells):
+    def add_cells(self, cells, *, ask_name=False):
         index = self.source_index()
         if index is None:
             return
         source = self.project.sources[index]
         used = {a.name.lower() for a in self.project.assets}
-        base = identifier_base(Path(source.name).stem)
         additions = []
         for x, y in cells:
-            name = unique_name(f"{base}_{x}_{y}", used)
+            name = next_asset_name(source.kind, used)
+            if ask_name:
+                name = simpledialog.askstring("Nový asset", "ca65 identifikátor:",
+                                              initialvalue=name, parent=self)
+                if name is None:
+                    return
             additions.append(Asset(name, index, x, y, self.palette.get()))
         if len(additions) + len(self.project.assets) > MAX_ASSETS:
             messagebox.showerror("Assety", "Příliš mnoho assetů v projektu.", parent=self)
@@ -398,16 +431,22 @@ class Editor(tk.Tk):
         index, x0, y0, x1, y1 = self.selection
         width, height = x1 - x0 + 1, y1 - y0 + 1
         if width == height == 1:
-            self.add_cells([(x0, y0)])
+            self.add_cells([(x0, y0)], ask_name=True)
             return
         if width > MAX_META_SIZE or height > MAX_META_SIZE or width * height > MAX_META_CELLS:
             messagebox.showerror("Metaobjekt", f"Metaobjekt může mít nejvýše {MAX_META_CELLS} buněk a rozměr nejvýše {MAX_META_SIZE}.", parent=self)
             return
         source = self.project.sources[index]
+        name = simpledialog.askstring("Nový metaobjekt", "ca65 identifikátor:",
+                                      initialvalue=next_asset_name(
+                                          source.kind, {meta.name.lower() for meta in self.project.metas}),
+                                      parent=self)
+        if name is None:
+            return
         additions, cells = rectangle_assets(self.project.sources, self.project.assets, index,
                                              x0, y0, width, height, self.palette.get())
-        used = {meta.name.lower() for meta in self.project.metas}
-        name = unique_name(f"{identifier_base(Path(source.name).stem)}_{x0}_{y0}_{width}x{height}", used)
+        cells = name_new_meta_assets(name, source.kind, additions, cells,
+                                     self.project.assets, self.project.sources)
         meta = Meta(name, source.kind, width, height, cells)
         candidate = Project(self.project.sources, self.project.assets + additions,
                             self.project.palettes, self.project.metas + [meta])
@@ -445,7 +484,10 @@ class Editor(tk.Tk):
 
     def new_asset(self):
         kind = self.kind.get()
-        name = simpledialog.askstring("Nový asset", "ca65 identifikátor:", parent=self)
+        name = simpledialog.askstring("Nový asset", "ca65 identifikátor:",
+                                      initialvalue=next_asset_name(
+                                          kind, {asset.name.lower() for asset in self.project.assets}),
+                                      parent=self)
         if name is None:
             return
         size = SIZES[kind]
@@ -470,14 +512,16 @@ class Editor(tk.Tk):
 
     def move_asset(self, delta):
         index = self.asset_index()
-        if index is None or not 0 <= index + delta < len(self.project.assets):
+        selection = self.output.curselection()
+        if index is None or not selection or not 0 <= selection[0] + delta < len(self.visible_assets):
             return
         assets = self.project.assets
-        assets[index], assets[index + delta] = assets[index + delta], assets[index]
+        target = self.visible_assets[selection[0] + delta]
+        target_index = next(i for i, asset in enumerate(assets) if asset is target)
+        selected = assets[index]
+        assets[index], assets[target_index] = assets[target_index], assets[index]
         self.refresh()
-        self.output.selection_clear(0, "end")
-        self.output.selection_set(index + delta)
-        self.output.see(index + delta)
+        self.select_output_asset(selected)
 
     def rename_asset(self):
         index = self.asset_index()
@@ -507,7 +551,11 @@ class Editor(tk.Tk):
         if source_index is None:
             messagebox.showinfo("Metaobjekt", "Nejprve vyberte zdroj obrázku pro určení typu.", parent=self)
             return
-        name = simpledialog.askstring("Metaobjekt", "Název metaobjektu:", parent=self)
+        kind = self.project.sources[source_index].kind
+        name = simpledialog.askstring("Metaobjekt", "Název metaobjektu:",
+                                      initialvalue=next_asset_name(
+                                          kind, {meta.name.lower() for meta in self.project.metas}),
+                                      parent=self)
         if name is None:
             return
         width = simpledialog.askinteger("Metaobjekt", f"Šířka v buňkách (1–{MAX_META_SIZE}):",
@@ -521,7 +569,7 @@ class Editor(tk.Tk):
         if width * height > MAX_META_CELLS:
             messagebox.showerror("Metaobjekt", f"Metaobjekt může mít nejvýše {MAX_META_CELLS} buněk.", parent=self)
             return
-        MetaEditor(self, Meta(name, self.project.sources[source_index].kind, width, height,
+        MetaEditor(self, Meta(name, kind, width, height,
                               [None] * (width * height)))
 
     def edit_meta(self):
@@ -530,6 +578,70 @@ class Editor(tk.Tk):
             index = selected[0]
             meta = self.project.metas[index]
             MetaEditor(self, Meta(meta.name, meta.kind, meta.width, meta.height, list(meta.cells)), index)
+
+    def rename_meta(self):
+        selected = self.metas.curselection()
+        if not selected:
+            messagebox.showinfo("Metaobjekt", "Nejprve vyberte metaobjekt.", parent=self)
+            return
+        meta = self.project.metas[selected[0]]
+        name = simpledialog.askstring("Přejmenovat metaobjekt", "ca65 identifikátor:",
+                                      initialvalue=meta.name, parent=self)
+        if name is None or name == meta.name:
+            return
+        old = meta.name
+        meta.name = name
+        try:
+            self.project.validate()
+        except ValueError as exc:
+            meta.name = old
+            messagebox.showerror("Název metaobjektu", str(exc), parent=self)
+            return
+        self.refresh()
+        self.status.set(f"Metaobjekt {old} přejmenován na {name}.")
+
+    def rename_meta_parts(self):
+        selected = self.metas.curselection()
+        if not selected:
+            messagebox.showinfo("Metaobjekt", "Nejprve vyberte metaobjekt.", parent=self)
+            return
+        index = selected[0]
+        meta = self.project.metas[index]
+        shared = {name for i, other in enumerate(self.project.metas) if i != index
+                  for name in other.cells if name is not None}
+        eligible = list(dict.fromkeys(name for name in meta.cells if name is not None and name not in shared))
+        keep = [asset for asset in self.project.assets if asset.name not in eligible]
+        names = meta_asset_names(meta.name, meta.kind,
+                                 ((asset, self.project.sources[asset.source].kind) for asset in keep),
+                                 len(eligible))
+        mapping = {old: new for old, new in zip(eligible, names) if old != new}
+        skipped = len({name for name in meta.cells if name is not None and name in shared})
+        if not mapping:
+            messagebox.showinfo("Části metaobjektu",
+                                f"Žádné části není třeba přejmenovat. Sdílených částí ponecháno: {skipped}.",
+                                parent=self)
+            return
+        assets = [replace(asset, name=mapping.get(asset.name, asset.name)) for asset in self.project.assets]
+        metas = [replace(item, cells=[mapping.get(name, name) for name in item.cells])
+                 for item in self.project.metas]
+        candidate = Project(self.project.sources, assets, self.project.palettes, metas)
+        try:
+            candidate.validate()
+        except ValueError as exc:
+            messagebox.showerror("Části metaobjektu", str(exc), parent=self)
+            return
+        if not messagebox.askyesno(
+                "Přejmenovat části",
+                f"Přejmenovat {len(mapping)} částí? Sdílených částí ponecháno: {skipped}.\n\n"
+                "Změní se symboly v exportu; externí programy používající původní názvy "
+                "bude nutné upravit.", parent=self):
+            return
+        for asset in self.project.assets:
+            asset.name = mapping.get(asset.name, asset.name)
+        for item in self.project.metas:
+            item.cells = [mapping.get(name, name) for name in item.cells]
+        self.refresh()
+        self.status.set(f"Přejmenováno částí: {len(mapping)}; sdílených ponecháno: {skipped}.")
 
     def remove_meta(self):
         selected = self.metas.curselection()

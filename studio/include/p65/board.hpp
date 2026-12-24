@@ -96,6 +96,7 @@ private:
 struct BoardPicoSprite {
     std::uint16_t x = 0;
     std::uint8_t y = 0, color = 0, palette = 0;
+    std::uint8_t width = 16, height = 16, flip = 0;
     bool enabled = false, multicolor = false;
     std::array<std::uint8_t, 128> bitmap{};
 };
@@ -175,6 +176,7 @@ private:
     std::uint8_t pgaTarget_ = 0, pgaGroup_ = 0, pgaOpcode_ = 0, pgaPacketLength_ = 0;
     std::uint8_t pgaPacketPosition_ = 0, pgaPalettePosition_ = 0, pgaStatus_ = 0, pgaResult_ = 0;
     std::uint8_t pgaResponseBank_ = 0, pgaTextPalette_ = 0;
+    std::uint8_t pgaTransformStatus_ = 0, pgaCollisionResult_ = 0;
     bool pgaGraphicsEnabled_ = false, pgaEscapePending_ = false;
     ExtendedPacketState pgaPacketState_ = ExtendedPacketState::Idle;
     void clear();

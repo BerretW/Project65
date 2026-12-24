@@ -109,6 +109,7 @@ private:
 struct BoardPicoSprite {
     std::uint16_t x = 0;
     std::uint8_t y = 0, color = 0;
+    std::uint8_t palette = 0, width = 16, height = 16, flip = 0;
     bool enabled = false, multicolor = false;
     std::array<std::uint8_t, 128> bitmap{};
 };
@@ -128,7 +129,7 @@ struct BoardSpriteCommand {
 struct BoardPicoVga {
     static constexpr std::size_t cells = 1000;
     std::array<std::uint8_t, cells> characters{}, attributes{};
-    std::array<BoardPicoSprite, 4> sprites{};
+    std::vector<BoardPicoSprite> sprites = std::vector<BoardPicoSprite>(256);
     std::uint16_t address = 0;
     std::uint8_t x = 0, y = 0, color = 2, control = 5;
     bool colorMemory = false, spriteProtocol = true;
@@ -154,6 +155,7 @@ private:
     PgaSdPacketDecoder sdDecoder_;
     bool sdEscape_ = false;
     std::uint8_t responseBank_ = 0;
+    std::uint8_t transformStatus_ = 0, collisionResult_ = 0;
     void clear();
     void nextRow();
     void right();

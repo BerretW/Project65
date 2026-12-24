@@ -323,6 +323,7 @@ void BoardPicoVga::initializePgaPalette() {
 void BoardPicoVga::reset() {
     characters.fill(' '); attributes.fill(2);
     std::fill(sprites.begin(), sprites.end(), BoardPicoSprite{});
+    for (auto& sprite : sprites) sprite.width = sprite.height = 16;
     address = 0; x = y = 0; color = 2; control = 5; colorMemory = false;
     opcode_.reset(); spriteEvent_.reset(); packet_.clear(); started_ = std::chrono::steady_clock::now();
     sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
@@ -334,6 +335,7 @@ void BoardPicoVga::reset() {
     pgaCursor_ = 0; pgaTarget_ = pgaGroup_ = pgaOpcode_ = pgaPacketLength_ = 0;
     pgaPacketPosition_ = pgaPalettePosition_ = pgaStatus_ = pgaResult_ = 0;
     pgaResponseBank_ = pgaTextPalette_ = 0;
+    pgaTransformStatus_ = pgaCollisionResult_ = 0;
     pgaGraphicsEnabled_ = pgaEscapePending_ = false;
     pgaPacketState_ = ExtendedPacketState::Idle;
     if (sd_) sd_->reset();
@@ -357,6 +359,7 @@ void BoardPicoVga::setSpriteProtocol(bool enabled) {
     if (spriteProtocol != enabled) {
         spriteProtocol = enabled; opcode_.reset(); spriteEvent_.reset(); packet_.clear();
         std::fill(sprites.begin(), sprites.end(), BoardPicoSprite{});
+        for (auto& sprite : sprites) sprite.width = sprite.height = 16;
         sdEscape_ = false;
     }
 }
@@ -421,6 +424,9 @@ std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
         case 1: return pgaStatus_;
         case 2: return pgaResult_;
         case 3: return 0;
+        case 9: return 83;
+        case 10: return pgaTransformStatus_;
+        case 11: return pgaCollisionResult_;
         default: return 0xff;
         }
     }
@@ -446,8 +452,8 @@ void BoardPicoVga::write(std::uint16_t reg, std::uint8_t value) {
     const auto index = reg & 15;
     if (index == 14) {
         if (sd_) {
-            if (value <= 8) responseBank_ = value;
-        } else if (value <= 3) {
+            if (value <= 11) responseBank_ = value;
+        } else if (value <= 11) {
             pgaResponseBank_ = value;
         }
         return;
@@ -479,14 +485,91 @@ std::optional<BoardSpriteCommand> BoardPicoVga::takeSpriteEvent() {
 bool BoardPicoVga::receiveSprite(std::uint8_t v) {
     if (!opcode_) { if (v != 0x1b) return false; opcode_ = std::uint8_t{0}; return true; }
     if (*opcode_ == 0) {
-        if (v < 1 || v > 3) { BoardSpriteCommand e; e.opcode = v; e.status = 2; spriteEvent_ = e; }
-        if (v >= 1 && v <= 3) opcode_ = v; else opcode_.reset();
+        if (v != 1 && v != 2 && v != 3 && v != 11 && v != 12) {
+            BoardSpriteCommand e; e.opcode = v; e.status = 2; spriteEvent_ = e;
+            opcode_.reset();
+        } else {
+            opcode_ = v;
+        }
         packet_.clear(); return true;
     }
     packet_.push_back(v);
     const auto op = *opcode_;
-    const std::size_t size = op == 1 ? 38 : op == 2 ? 5 : 133;
+    const std::size_t size = op == 1 ? 38 : op == 2 ? 5 : op == 3 ? 133 : op == 11 ? 4 : 2;
     if (packet_.size() == size) {
+        if (op == 11) {
+            BoardSpriteCommand e;
+            e.opcode = op; e.sprite = packet_[0]; e.status = 1;
+            spriteEvent_ = e;
+            const bool idValid = packet_[0] < sprites.size();
+            const bool widthValid = packet_[1] == 8 || packet_[1] == 16 || packet_[1] == 32;
+            const bool heightValid = packet_[2] == 8 || packet_[2] == 16 || packet_[2] == 32;
+            const bool flagsValid = packet_[3] <= 3;
+            if (!idValid || !widthValid || !heightValid || !flagsValid) {
+                pgaTransformStatus_ = 1;
+                opcode_.reset();
+                return true;
+            }
+            auto& sprite = sprites[packet_[0]];
+            sprite.width = packet_[1]; sprite.height = packet_[2]; sprite.flip = packet_[3];
+            pgaTransformStatus_ = 0;
+            opcode_.reset();
+            return true;
+        }
+        if (op == 12) {
+            BoardSpriteCommand e;
+            e.opcode = op; e.sprite = packet_[0]; e.status = 1;
+            spriteEvent_ = e;
+            pgaCollisionResult_ = 0;
+            if (packet_[0] < sprites.size() && packet_[1] < sprites.size()) {
+                const auto& a = sprites[packet_[0]];
+                const auto& b = sprites[packet_[1]];
+                if (packet_[0] != packet_[1] && a.enabled && b.enabled) {
+                    const auto overlap =
+                        a.x < b.x + b.width && b.x < a.x + a.width &&
+                        a.y < b.y + b.height && b.y < a.y + a.height;
+                    if (overlap) {
+                        auto sourceIndex = [](const BoardPicoSprite& s, std::size_t dx, std::size_t dy) {
+                            std::size_t sx = dx * 16 / s.width;
+                            std::size_t sy = dy * 16 / s.height;
+                            if ((s.flip & 1) != 0) sx = 15 - sx;
+                            if ((s.flip & 2) != 0) sy = 15 - sy;
+                            return sy * 16 + sx;
+                        };
+                        const std::uint16_t ax0 = a.x;
+                        const std::uint16_t ay0 = a.y;
+                        const std::uint16_t bx0 = b.x;
+                        const std::uint16_t by0 = b.y;
+                        const std::uint16_t x0 = ax0 > bx0 ? ax0 : bx0;
+                        const std::uint16_t y0 = ay0 > by0 ? ay0 : by0;
+                        const std::uint16_t ax1 = static_cast<std::uint16_t>(ax0 + a.width);
+                        const std::uint16_t ay1 = static_cast<std::uint16_t>(ay0 + a.height);
+                        const std::uint16_t bx1 = static_cast<std::uint16_t>(bx0 + b.width);
+                        const std::uint16_t by1 = static_cast<std::uint16_t>(by0 + b.height);
+                        const std::uint16_t x1 = ax1 < bx1 ? ax1 : bx1;
+                        const std::uint16_t y1 = ay1 < by1 ? ay1 : by1;
+                        for (std::uint16_t y = y0; y < y1 && !pgaCollisionResult_; ++y) {
+                            for (std::uint16_t x = x0; x < x1; ++x) {
+                                const auto ai = sourceIndex(a, x - ax0, y - ay0);
+                                const auto bi = sourceIndex(b, x - bx0, y - by0);
+                                auto opaque = [](const BoardPicoSprite& s, std::size_t i) {
+                                    if (!s.multicolor) {
+                                        const auto sx = i % 16, sy = i / 16;
+                                        return (s.bitmap[sy * 2 + sx / 8] & (0x80 >> (sx % 8))) != 0;
+                                    }
+                                    const auto byte = s.bitmap[(i / 16) * 8 + (i % 16) / 2];
+                                    const auto index = (i % 16) % 2 == 0 ? byte >> 4 : byte & 15;
+                                    return index != 0;
+                                };
+                                if (opaque(a, ai) && opaque(b, bi)) pgaCollisionResult_ = 1;
+                            }
+                        }
+                    }
+                }
+            }
+            opcode_.reset();
+            return true;
+        }
         const auto px = std::uint16_t(packet_[1] | (packet_[2] << 8));
         const bool valid = packet_[2] <= 1
             && px < 320 && packet_[3] < 240;

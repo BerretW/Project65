@@ -374,18 +374,22 @@ void Machine::renderVideo(std::span<std::uint32_t> pixels) const {
 
     for (const auto& sprite : pico.sprites) {
         if (!sprite.enabled) continue;
-        for (std::size_t sy = 0; sy < 16; ++sy) {
-            for (std::size_t sx = 0; sx < 16; ++sx) {
+        for (std::size_t sy = 0; sy < sprite.height; ++sy) {
+            for (std::size_t sx = 0; sx < sprite.width; ++sx) {
                 const auto x = static_cast<std::size_t>(sprite.x) + sx;
                 const auto y = static_cast<std::size_t>(sprite.y) + sy;
                 if (x >= width || y >= height) continue;
+                auto sourceX = sx * 16 / sprite.width;
+                auto sourceY = sy * 16 / sprite.height;
+                if (sprite.flip & 1) sourceX = 15 - sourceX;
+                if (sprite.flip & 2) sourceY = 15 - sourceY;
                 std::uint8_t color = sprite.color;
                 if (sprite.multicolor) {
-                    const auto byte = sprite.bitmap[sy * 8 + sx / 2];
-                    const auto index = static_cast<std::uint8_t>(sx % 2 == 0 ? byte >> 4 : byte & 15);
+                    const auto byte = sprite.bitmap[sourceY * 8 + sourceX / 2];
+                    const auto index = static_cast<std::uint8_t>(sourceX % 2 == 0 ? byte >> 4 : byte & 15);
                     if (index < 1 || index > 8) continue;
                     color = index - 1;
-                } else if ((sprite.bitmap[sy * 2 + sx / 8] & (0x80 >> (sx % 8))) == 0) {
+                } else if ((sprite.bitmap[sourceY * 2 + sourceX / 8] & (0x80 >> (sourceX % 8))) == 0) {
                     continue;
                 }
                 pixels[y * width + x] = colors[color & 7];

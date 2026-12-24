@@ -6,7 +6,8 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from assets import Project, rectangle_assets, render_asset
+from assets import Project, name_new_meta_assets, rectangle_assets, render_asset
+from meta_pixel_editor import MetaPixelEditor
 from meta_transform import MetaTransform
 
 
@@ -19,6 +20,8 @@ class MetaEditor(tk.Toplevel):
         self.pending = []
         self.pending_sources = []
         self.replaced_names = set()
+        self.transform_offset = (0, 0)
+        self.transformed = False
         self.photos = []
         self.title(f"{'Metatil' if meta.kind == 'tile' else 'Metasprite'}: {meta.name}")
         self.transient(parent)
@@ -30,8 +33,13 @@ class MetaEditor(tk.Toplevel):
         self.selector = ttk.Combobox(controls, textvariable=self.choice, state="readonly", width=32)
         self.selector.pack(side="left")
         ttk.Button(controls, text="Naplnit obdélníkem ze zdroje", command=self.fill_rectangle).pack(side="left", padx=6)
-        ttk.Button(controls, text="Posunout / zmenšit…", command=self.transform).pack(side="left")
         ttk.Label(self, text="Obdélník začíná vybranou buňkou zdroje v hlavním okně.", padding=8).pack(anchor="w")
+        tools = ttk.Frame(self, padding=(8, 0))
+        tools.pack(fill="x")
+        ttk.Button(tools, text="Upravit pixely…", command=self.edit_pixels).pack(side="left")
+        ttk.Button(tools, text="Posunout / zmenšit…", command=self.transform).pack(side="left", padx=6)
+        self.transform_info = ttk.Label(self, text="")
+        self.transform_info.pack(anchor="w", padx=8)
         container = ttk.Frame(self, padding=8)
         container.pack(fill="both", expand=True)
         canvas = tk.Canvas(container, width=min(meta.width * 74 + 16, 740),
@@ -121,6 +129,9 @@ class MetaEditor(tk.Toplevel):
         except ValueError as exc:
             messagebox.showerror("Metaobjekt", str(exc), parent=self)
             return
+        cells = name_new_meta_assets(self.meta.name, self.meta.kind, additions, cells,
+                                     self.parent.project.assets + self.pending,
+                                     self.parent.project.sources + self.pending_sources)
         self.pending.extend(additions)
         self.meta.cells = cells
         self.refresh()
@@ -128,14 +139,25 @@ class MetaEditor(tk.Toplevel):
     def transform(self):
         MetaTransform(self)
 
-    def apply_transform(self, source, assets, cells):
+    def edit_pixels(self):
+        MetaPixelEditor(self)
+
+    def apply_transform(self, source, assets, cells, dx, dy, show_offset=True):
         original_names = {asset.name for asset in self.parent.project.assets}
         self.replaced_names.update(name for name in self.meta.cells if name in original_names)
+        cells = name_new_meta_assets(self.meta.name, self.meta.kind, assets, cells,
+                                     self.parent.project.assets + self.pending,
+                                     self.parent.project.sources + self.pending_sources)
         self.pending_sources.append(source)
         self.pending.extend(assets)
         self.meta.width = source.image.width // source.size
         self.meta.height = source.image.height // source.size
         self.meta.cells = cells
+        if show_offset:
+            self.transformed = True
+            self.transform_offset = (self.transform_offset[0] + dx, self.transform_offset[1] + dy)
+            self.transform_info.config(text=f"Provedený posun obsahu: "
+                                            f"{self.transform_offset[0]:+}, {self.transform_offset[1]:+} px")
         self.build_grid()
         self.refresh()
 
@@ -170,8 +192,7 @@ class MetaEditor(tk.Toplevel):
         except ValueError as exc:
             messagebox.showerror("Metaobjekt", str(exc), parent=self)
             return
-        selected = self.parent.asset_index()
-        selected_asset = self.parent.project.assets[selected] if selected is not None else None
+        selected_asset = self.parent.selected_output_asset()
         self.parent.output.selection_clear(0, "end")
         if self.parent.preview_asset is not None and not any(
                 asset is self.parent.preview_asset for asset in candidate.assets):
@@ -179,10 +200,13 @@ class MetaEditor(tk.Toplevel):
         self.parent.project = candidate
         self.parent.refresh()
         if selected_asset is not None:
-            selected = next((i for i, asset in enumerate(candidate.assets) if asset is selected_asset), None)
-            if selected is not None:
-                self.parent.output.selection_set(selected)
+            self.parent.select_output_asset(selected_asset)
         self.parent.metas.selection_clear(0, "end")
         self.parent.metas.selection_set(len(metas) - 1 if self.index is None else self.index)
         self.parent.select_meta()
+        if self.transformed:
+            dx, dy = self.transform_offset
+            self.parent.status.set(f"Metaobjekt uložen; posun obsahu: {dx:+}, {dy:+} px.")
+        elif self.pending_sources:
+            self.parent.status.set("Metaobjekt s upravenými pixely uložen.")
         self.destroy()

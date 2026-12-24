@@ -30,6 +30,16 @@ přenášet bez původních PNG/BMP.
    již existující buňky se stejnou paletou se znovu použijí. Tlačítko
    **Přidat všechny buňky** přidává jednotlivé assety bez metaobjektu.
    Assety lze odebrat, přejmenovat a měnit jejich pořadí.
+   Při vytvoření jednotlivého assetu nebo metaobjektu lze zadat vlastní
+   ca65 identifikátor; výchozí názvy jsou `S1`, `S2`… pro sprity a `T1`,
+   `T2`… pro dlaždice. Běžné assety a metaobjekty mají samostatné číselné
+   řady. Hromadně přidávané buňky se pojmenují automaticky.
+   Nové části metaobjektu dostávají názvy podle jeho názvu, například
+   `T1_1`, `T1_2`; při kolizi se použije další volné číslo.
+   Části použité v metaobjektech jsou ve výstupním seznamu standardně
+   skryté; zobrazí je **Zobrazit části metaobjektů**. Skrytí mění pouze
+   seznam, nikoli export nebo ID dlaždic. Šipky přesouvají asset mezi
+   sousedními viditelnými položkami; jejich pořadí v exportu se tím mění.
    Pomocí **Nový asset** lze vytvořit prázdnou dlaždici nebo sprite podle
    zvoleného typu a palety. **Upravit pixely** otevře vybraný výstupní asset
    (také dvojklikem): levým tlačítkem a tažením kreslete vybranou barvou,
@@ -61,13 +71,41 @@ přenášet bez původních PNG/BMP.
    Vytvoření palety i úprava její barvy obnoví náhled ve vybrané
    paletě, ale samy o sobě ji assetům nepřiřazují.
 4. V části **Metaobjekty** lze vytvořený metaobjekt upravit nebo založit
-   nový zadáním názvu a rozměrů. V editoru mřížky vyberte existující asset
+   nový zadáním názvu a rozměrů. Vybraný metaobjekt lze také přejmenovat
+   tlačítkem **Přejmenovat**; změní se tím jeho symbol `p65_meta_nazev`
+   v exportu. Tlačítko **Přejmenovat části podle metaobjektu** po potvrzení
+   upraví názvy existujících částí, které nejsou sdílené s jiným metaobjektem.
+   Stejný asset použitý vícekrát v jednom metaobjektu zůstává jediným
+   assetem. Změní se jeho exportované symboly, které může používat externí
+   kód; pořadí ani ID dlaždic se nemění. Znovu použité existující části
+   se při vytváření metaobjektu automaticky nepřejmenovávají.
+   V editoru mřížky vyberte existující asset
    stejného typu a kliknutím jej vložte do buňky; volba **(prázdné)** buňku
    vyprázdní. Tlačítko **Naplnit obdélníkem ze zdroje** začíná vybranou
    buňkou v hlavním okně. Výběr v seznamu zobrazí hotový metaobjekt vedle
    seznamu; šachovnice označuje průhlednost. Přepnutí palety dočasně zobrazí
    všechny části v této paletě, aniž by ji přiřadilo.
    Dlaždice použité v metatilech se započítávají do limitu 256 dlaždic.
+   Tlačítko **Upravit pixely** otevře celý metaobjekt jako jeden obraz:
+   vyberte paletu a barvu, levým tlačítkem kreslete a pravým mažte.
+   Index 0 je průhledný; k dispozici jsou také zpět, vymazání, zvětšení
+   a posuvníky pro velké metaobjekty. Žluté čáry označují hranice buněk.
+   **Použít** přenese změny do editoru mřížky, který je pak nutné uložit.
+   Původní sdílené assety se nepřepisují; nezměněné buňky se znovu použijí.
+   Změněná buňka musí mít všechny neprůhledné barvy v jedné paletě,
+   jinak editor změnu odmítne a umožní ji opravit.
+   V editoru metaobjektu otevřete **Posunout / zmenšit**: šipky posouvají
+   obsah po pixelech (nebo po zvoleném kroku), aniž by ořízly obraz.
+   **Oříznout průhledné okraje** přesune obraz vlevo nahoru a zmenší mřížku
+   na nejmenší potřebný počet buněk. Náhled ukazuje i posun vůči původnímu
+   počátku; souřadnice vykreslení ve vlastním programu případně upravte o
+   opačný posun. Výsledné části jsou nové assety, původní zdroje se nemění.
+   Při uložení lze potvrdit odstranění původních částí nepoužitých jinými
+   metaobjekty, čímž se zmenší i export. Editor neví, zda je používá externí
+   kód; odstranění také může změnit ID dalších dlaždic. Bez odstranění
+   původní assety v exportu zůstávají. Pokud se po posunu v jedné buňce
+   sejdou barvy, které nelze přesně vyjádřit žádnou jednou paletou,
+   editor změnu odmítne; upravte palety nebo posun.
 5. Uložte projekt jako `.p65assets.json` a exportujte `assets.inc65`.
    Projekt zahrnuje i zdroje, které ještě nejsou ve výstupu. Starší projekty
    bez metaobjektů zůstávají použitelné.

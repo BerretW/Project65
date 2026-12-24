@@ -41,8 +41,8 @@ nejsou další režimy registru COLOR ani příkazy pro zvuk.
   funkční zvuk, vrstvy a SD; dlouhodobá spolehlivost a provoz při všech
   kombinacích zátěže ověřeny nejsou. Stabilní soubor je přesnou kopií
   testovaného sestavení a v metadatech proto stále nese `A5-dev`.
-  Vývojová verze A6 přidává transformace spritů a dosud nebyla ověřena
-  na desce.
+  Vývojová verze A6 přidává transformace spritů a dotaz na kolizi dvou
+  spritů podle neprůhledných pixelů. Dosud nebyla ověřena na desce.
   HDMI není implementováno.
 
 
@@ -144,7 +144,7 @@ Všechny přístupy jsou **jednobajtové**. Pro jinou bázi změňte `BA`, ne of
 | `BA+11` | `$C0FB` | SPR_Y | Pracovní souřadnice Y | Pracovní Y |
 | `BA+12` | `$C0FC` | SPR_VISIBLE | 0 = skrýt, nenulová hodnota = zobrazit | Pracovní viditelnost (0/1) |
 | `BA+13` | `$C0FD` | SPR_APPLY / STATUS | Jen zápis 1 potvrdí X, Y a viditelnost najednou, bez změny bitmapy | Výsledek posledního výběru nebo potvrzení: 0 OK, 1 neplatné ID, 2 poloha mimo obraz |
-| `BA+14` | `$C0FE` | RESPONSE_BANK | 0 = SPR_MAX_ID (výchozí), 1 = stav grafiky, 2 = načtený bajt, 3 = čas rendereru. A5 přidává 4–6 = SD, 7 = audio, 8 = diagnostika sběrnice. A6 přidává 9–10 pro transformace spritů. | Obsah vybrané banky; v bance 0 vždy 255 |
+| `BA+14` | `$C0FE` | RESPONSE_BANK | 0 = SPR_MAX_ID (výchozí), 1 = stav grafiky, 2 = načtený bajt, 3 = čas rendereru. A5 přidává 4–6 = SD, 7 = audio, 8 = diagnostika sběrnice. A6 přidává 9–10 pro transformace spritů a 11 pro výsledek kolize. | Obsah vybrané banky; v bance 0 vždy 255 |
 | `BA+15` | `$C0FF` | TEXT_PALETTE / API_ID | Vybere jednu textovou paletu 0–15; jiný zápis se ignoruje | `$A6` (166), `$A5` (165) nebo starší `$A4` (164), nikoli ID zvolené palety |
 
 Detekce: na známé bázi nejprve **pouze přečtěte** `BA+15`. Ve starém
@@ -899,6 +899,94 @@ Bez pokrytí vrstvou se ukáže index 0 textové palety. Souřadnice v mapě:
 `(obrazový_pixel + scroll) modulo 512`, pro každou osu zvlášť. Kladné X
 posouvá obrázek doleva. Neprůhledný L5 zakryje spodní vrstvy i v okraji.
 
+### Názvosloví dlaždic, tilesetu a map
+
+- **Dlaždice (tile):** jeden 8 × 8 obrazový vzor. Každý pixel dlaždice má
+  index 0–15, ale ne vlastní konečnou barvu; výsledná barva je vybrána z
+  palety buněk.
+- **Tileset (atlas dlaždic):** společné paměťové pole až 256 dlaždic
+  o identifikátorech `0–255`. Bitmapa dlaždice `ID` začíná na bajtu
+  `32 × ID`. Má 8 řádků po 4 bajtech; horní nibble každého bajtu je levý
+  pixel, dolní nibble pravý pixel. Index 0 dlaždice funguje jako
+  průhledná dlaždice v obou tilemapách.
+- **Tilemapa:** mřížka 64 × 64 buněk samostatná pro BG0 a BG1. Každá buňka
+  obsahuje právě dvě hodnoty:
+  - `ID_dlaždice`, hodnota 0–255,
+  - `paleta`, hodnota 0–15.
+- **Metatile:** skupina několika dlaždic vytvářející větší herní prvek, např.
+  2 × 2 dlaždice = 16 × 16 pixelů. PicoVGA metatile nezná jako samostatný
+  typ objektu; hostitelský program zapíše a spravuje jednotlivé dlaždice
+  mapy. To stejné platí pro metatile složený ze spriteů.
+- **Paleta dlaždicové buňky:** přesměrovává 16 indexů bitmapy přes jednu ze
+  16 palet barev. Tato paleta je uložená v tilemapě, tedy jednotlivá buňka
+  může mít jinou paletu než sousední buňka, i když obě zobrazují stejný
+  `ID_dlaždice`.
+- **Dlaždicová vrstva:** vyhodnocení tilemapy scanline po scanline. V BG0 a
+  BG1 lze nezávisle měnit posun, ale ne měnit velikost dlaždic; dlaždice
+  zůstávají 8 × 8.
+- **Atlasový slot:** konkrétní pozice dlaždice v tilesetu. Změna bitmapy
+  atlasového slotu se projeví ve všech buňkách, které na tento slot odkazují.
+  Změna buňky je rychlejší než nahrávání stejné bitmapy do více pozic.
+
+Tilemapa tedy říká: *„Do této mřížkové buňky vlož tuto dlaždici z atlasu a
+použij tuto 16barevnou paletu.“* Tileset definuje tvary, tilemapa definuje
+jejich rozmístění a palety.
+
+**Adresování mapové buňky**
+
+Adresa buňky BG0 nebo BG1 na souřadnicích `X,Y` je:
+
+```text
+adresa = 2 × (64 × Y + X)
+```
+
+Obsah na této adrese je:
+
+```text
+bajt0 = ID dlaždice  (0–255)
+bajt1 = číslo palety  (0–15)
+```
+
+Rozměry mapy jsou 64 × 64, souřadnice proto musí být 0–63. Zápis každé
+mapové položky musí být sudý a v párech, protože každá buňka zabírá dva bajty.
+
+Pro zápis jedné buňky je nejprve potřeba nastavit kurzor příkazem `op=3`,
+potom poslat blok příkazem `op=4`:
+
+```text
+ESC,8,3,4, cílová_vrstva, LO(adresa), byte1(adresa), byte2(adresa)
+ESC,8,4,2, ID_dlaždice, číslo_palety
+```
+
+Cílová vrstva je `1` pro BG0 nebo `2` pro BG1. Adresu 24 bitů zapisuje
+`op=3` jako little-endian: `LO(adresa), byte1(adresa), byte2(adresa)`.
+
+Například změna buňky na `(X,Y)=(20,10)` mapy BG0 na dlaždici 42 a paletu 3
+má adresu `2 × (64 × 10 + 20) = 1280` a zápis v BASICu:
+
+```basic
+BA = 49392
+POKE BA,27 : POKE BA,8 : POKE BA,3 : POKE BA,4
+POKE BA,1 : POKE BA,0 : POKE BA,5 : POKE BA,0
+POKE BA,27 : POKE BA,8 : POKE BA,4 : POKE BA,2
+POKE BA,42 : POKE BA,3
+```
+
+Změna palety za běhu nevyžaduje nový nahrávatelný tileset ani nový přenos
+bitmapy. Důležité je změnit pouze druhý bajt mapové buňky:
+
+```text
+původní_buňka = [42, 3]
+animovaná_buňka = [42, 7]
+```
+
+Pro blikající květinu nebo mák lze proto stejnou dlaždici opakovaně překreslit
+různými paletami; pro paletovou animaci není potřeba měnit `ID_dlaždice`.
+Obecně lze měnit každý snímek i `ID_dlaždice`, nebo obě položky najednou.
+Změna live mapy se projeví na nejbližším vykreslovaném snímku; `op=2`
+zajišťuje commit konfigurace vrstev, nikoli přenos nebo překreslení obsahu
+tilemapy.
+
 **Každý paket:** na `BA+0` pošlete `$1B,$08,op,N` a přesně `N` datových bajtů.
 `N` je délka dat, ne celého paketu. Všechna vícebajtová čísla jsou little-endian.
 Chybné pakety se spotřebují celé, nic nezapíší a nastaví stav 2.
@@ -996,6 +1084,7 @@ hodnota zobrazuje. Vymazání textové obrazovky sprity neskryje.
 | Nahrát vícebarevný sprite | `$1B,$03,ID,X_LO,X_HI,Y,bitmapa[128],EN` | 135 |
 | Vybrat paletu spritu (jen PGA2350) | `$1B,$07,ID,paleta` | 4 |
 | Změnit velikost a zrcadlení (jen vývojový PGA2350) | `$1B,$0B,ID,šířka,výška,příznaky` | 6 |
+| Dotaz na kolizi dvou spritů (jen vývojový PGA2350) | `$1B,$0C,ID_A,ID_B` | 4 |
 | Nahradit znak 8 × 8 | `$1B,$04,kód,bitmapa[8]` | 11 |
 | Obnovit původní znak | `$1B,$05,kód` | 3 |
 
@@ -1003,6 +1092,19 @@ Po resetu má každý sprite paletu 0. Paket `$07` lze poslat před nahráním
 bitmapy i kdykoli po něm. Platí jen pro zadané ID, nevyžaduje nový přenos
 pixelů a přežije přesun, skrytí i nahrání další bitmapy. Číslo palety mimo
 0–15 se ignoruje.
+
+### Metatily a složené sprity
+
+[Demo metatilů a složeného spritu](../examples/pga2350-metatile-metasprite.bas)
+vytvoří pozadí z opakovaných skupin 2 × 2 dlaždic a pohybující se loď
+32 × 32 ze čtyř spritů 16 × 16. Jde o běžné dlaždice a sprity, které hostitel
+umístí vedle sebe; firmware je nespravuje jako jeden objekt. Pohyb proto
+vyžaduje čtyři samostatné příkazy a není atomický. Kolize je nutné řešit
+pro jednotlivé sprity nebo pro celý objekt na hostiteli.
+
+Demo vyžaduje A6, přepíše dlaždice 1–4, mapu BG0 a sprity 0–3. Příprava celé
+mapy v BASICu může trvat; po dokončení animace se vrátí do terminálového režimu.
+Při předčasném přerušení může být pro návrat do výchozího stavu potřeba reset.
 
 ### Velikost a zrcadlení — vývojový firmware PGA2350
 
@@ -1062,6 +1164,39 @@ výřez se musí přesunout na odpovídající roh. Například zadejte postupn�
 `32`, Enter, `8`, Enter, `1`, Enter: vznikne široký nízký sprite s výřezem
 vpravo nahoře. Test zobrazuje povolené hodnoty i zadané nastavení. Pro ukončení
 zadejte šířku 0. Vývojovou verzi zatím nepovažujte za hardwarově ověřenou.
+
+### Dotaz na kolizi spritů — vývojový firmware PGA2350
+
+Paket `$1B,$0C,ID_A,ID_B` jednorázově porovná masky dvou spritů. Výsledek
+čtěte z banky `11`: **0** znamená bez průniku a **1** průnik. Po čtení vraťte
+banku 0. Dotaz na stejné ID vrací 0; skrytý sprite se neúčastní kolize.
+Používají se aktuální souřadnice a rozměry po transformaci (šířka a výška
+nezávisle 8, 16 nebo 32) i zrcadlení. Kolize nastane jen tam, kde se překryjí
+dva neprůhledné pixely. Dotyk hran nestačí. U vícebarevného spritu je index 0
+průhledný; u jednobarevného rozhoduje bit bitmapy, nikoli barva spritu.
+
+Výsledek popisuje pouze poslední úplný paket kolizního dotazu. Nový dotaz
+přepíše předchozí výsledek; nejde o automatické sledování kolizí ani seznam
+párů. Na kolizi zapnutých spritů 0 a 1 se z BASICu zeptáte takto:
+
+```basic
+10 BA=49392:POKE BA,27:POKE BA,12:POKE BA,0:POKE BA,1
+20 POKE BA+14,11:R=PEEK(BA+14):POKE BA+14,0
+30 IF R=1 THEN PRINT "KOLIZE"
+```
+
+Pro test průhledného rohu, dotyku hran, změny rozměrů a skrytých spritů použijte
+[test kolizí](../examples/pga2350-sprite-collision.bas). Je určen pro A6
+firmware s API ID 166.
+
+### Dvou-snímková animace spritu
+
+[BASIC demo animace](../examples/pga2350-sprite-animation.bas) načte dvě
+varianty jednobarevného spritu, střídá jejich viditelnost a pohybuje je po
+obrazovce. Před odesláním dvou krátkých paketů pro přepnutí čeká na VBLANK
+(bit 0 stavového portu `BA+0`). Při pomalém hostiteli, který nestihne oba
+pakety odeslat během VBLANK, může být vidět trhnutí. Zastavte program příkazem
+`BREAK`.
 
 [Interaktivní test palet spritů](../examples/pga2350-sprite-palettes.bas)
 spusťte po resetu. Test přepíše palety 1–15; paletu 0 ponechá pro čitelný text.
@@ -1176,8 +1311,9 @@ Zápis znaku přes terminál by kód 1 místo zobrazení ignoroval.
 
 V terminálovém režimu tvoří textová plocha jednu mřížku 40 × 25 buněk,
 každou se dvěma barvami. PGA2350 od A4 navíc poskytuje dvě samostatné
-posuvné dlaždicové mapy v šestivrstevném režimu. Detekce kolizí není
-implementována.
+posuvné dlaždicové mapy v šestivrstevném režimu. Kolize spritu s dlaždicí
+(například hráče se zdí) řeší hra podle průchodnosti polí mapy. Dotaz A6
+testuje pouze dvojici spritů.
 
 ### Měření doby vykreslení
 

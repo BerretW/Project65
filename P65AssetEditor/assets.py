@@ -6,7 +6,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 from io import BytesIO
 import json
-from pathlib import Path
 import re
 
 from PIL import Image, UnidentifiedImageError
@@ -137,13 +136,56 @@ def unique_name(base, used):
     return name
 
 
+def next_asset_name(kind, used):
+    prefix = "S" if kind == "sprite" else "T"
+    number = 1
+    while f"{prefix}{number}".lower() in used:
+        number += 1
+    name = f"{prefix}{number}"
+    used.add(name.lower())
+    return name
+
+
+def meta_asset_names(meta_name, kind, existing_assets, count):
+    base = meta_name if LABEL.fullmatch(meta_name) else identifier_base(meta_name)
+    symbols = set()
+    for asset, asset_kind in existing_assets:
+        symbol = f"p65_asset_{asset.name.lower()}"
+        symbols.update((symbol, f"{symbol}_palette"))
+        if asset_kind == "tile":
+            symbols.add(f"{symbol}_id")
+    result = []
+    number = 1
+    while len(result) < count:
+        suffix = f"_{number}"
+        name = base[:64 - len(suffix)] + suffix
+        symbol = f"p65_asset_{name.lower()}"
+        proposed = {symbol, f"{symbol}_palette"}
+        if kind == "tile":
+            proposed.add(f"{symbol}_id")
+        if not proposed.intersection(symbols):
+            result.append(name)
+            symbols.update(proposed)
+        number += 1
+    return result
+
+
+def name_new_meta_assets(meta_name, kind, additions, cells, existing_assets, sources):
+    names = meta_asset_names(meta_name, kind,
+                             ((asset, sources[asset.source].kind) for asset in existing_assets),
+                             len(additions))
+    mapping = {asset.name: name for asset, name in zip(additions, names)}
+    for asset in additions:
+        asset.name = mapping[asset.name]
+    return [mapping.get(name, name) for name in cells]
+
+
 def rectangle_assets(sources, assets, source_index, x0, y0, width, height, palette):
     source = sources[source_index]
     if (width < 1 or height < 1 or x0 < 0 or y0 < 0
             or x0 + width > source.image.width // source.size
             or y0 + height > source.image.height // source.size):
         raise ValueError("Obdélník přesahuje zdrojový obrázek.")
-    base = identifier_base(Path(source.name).stem)
     used = {asset.name.lower() for asset in assets}
     existing = {(a.x, a.y): a for a in assets if a.source == source_index and a.palette == palette}
     additions, cells = [], []
@@ -151,7 +193,7 @@ def rectangle_assets(sources, assets, source_index, x0, y0, width, height, palet
         for x in range(x0, x0 + width):
             asset = existing.get((x, y))
             if asset is None:
-                asset = Asset(unique_name(f"{base}_{x}_{y}", used), source_index, x, y, palette)
+                asset = Asset(next_asset_name(source.kind, used), source_index, x, y, palette)
                 additions.append(asset)
             cells.append(asset.name)
     return additions, cells

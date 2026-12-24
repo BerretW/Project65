@@ -15,6 +15,25 @@ def key_to_alpha(image, key):
     return result
 
 
+def line_points(start, end):
+    x, y = start
+    target_x, target_y = end
+    dx, dy = abs(target_x - x), -abs(target_y - y)
+    sx, sy = (1 if x < target_x else -1), (1 if y < target_y else -1)
+    error = dx + dy
+    while True:
+        yield x, y
+        if (x, y) == (target_x, target_y):
+            return
+        twice = 2 * error
+        if twice >= dy:
+            error += dy
+            x += sx
+        if twice <= dx:
+            error += dx
+            y += sy
+
+
 class PixelEditor(tk.Toplevel):
     def __init__(self, parent, source, asset, new=False):
         super().__init__(parent)
@@ -94,24 +113,11 @@ class PixelEditor(tk.Toplevel):
         index = 0 if erase else self.color
         pixel = ((0, 0, 0, 0) if index == 0 else
                  tuple(value * 255 // 7 for value in self.palette[index]) + (255,))
-        x0, y0 = self.previous if self.previous is not None else (x, y)
-        dx, dy = abs(x - x0), -abs(y - y0)
-        sx, sy = (1 if x0 < x else -1), (1 if y0 < y else -1)
-        error = dx + dy
         changed = False
-        while True:
+        for x0, y0 in line_points(self.previous if self.previous is not None else (x, y), (x, y)):
             if self.image.getpixel((x0, y0)) != pixel:
                 self.image.putpixel((x0, y0), pixel)
                 changed = True
-            if (x0, y0) == (x, y):
-                break
-            twice = 2 * error
-            if twice >= dy:
-                error += dy
-                x0 += sx
-            if twice <= dx:
-                error += dx
-                y0 += sy
         self.previous = (x, y)
         if changed:
             self.render()
@@ -147,7 +153,7 @@ class PixelEditor(tk.Toplevel):
             self.parent.output.selection_clear(0, "end")
             self.parent.refresh()
             self.parent.sources.selection_set(len(candidate.sources) - 1)
-            self.parent.output.selection_set(len(candidate.assets) - 1)
+            self.parent.select_output_asset(self.asset)
             self.parent.select_source()
             self.parent.show_asset()
         else:

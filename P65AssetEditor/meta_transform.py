@@ -5,15 +5,14 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from assets import Asset, SIZES, Source, identifier_base, rgb333, unique_name
+from assets import Asset, SIZES, Source, identifier_base, next_asset_name, rgb333
 
 
-def split_meta_image(project, meta, image, source_index):
+def split_meta_image(project, meta, image, source_index, *, original=None, preferred_palette=None, label="posun"):
     size = SIZES[meta.kind]
     width, height = image.width // size, image.height // size
     by_name = {asset.name: asset for asset in project.assets}
     preferred = list(dict.fromkeys(by_name[name].palette for name in meta.cells if name is not None))
-    palette_order = preferred + [index for index in range(16) if index not in preferred]
     palette_colors = [{tuple(color) for color in palette[1:]} for palette in project.palettes]
     used = {asset.name.lower() for asset in project.assets}
     base = identifier_base(meta.name)
@@ -21,18 +20,27 @@ def split_meta_image(project, meta, image, source_index):
     for y in range(height):
         for x in range(width):
             part = image.crop((x * size, y * size, (x + 1) * size, (y + 1) * size))
+            old_name = meta.cells[y * width + x] if original is not None else None
+            if original is not None and part.tobytes() == original.crop(
+                    (x * size, y * size, (x + 1) * size, (y + 1) * size)).tobytes():
+                cells.append(old_name)
+                continue
             colors = {rgb333(pixel) for pixel in part.getdata() if pixel[3] >= 128}
             if not colors:
                 cells.append(None)
                 continue
+            first = ([by_name[old_name].palette] if old_name is not None else [])
+            if preferred_palette is not None:
+                first.append(preferred_palette)
+            palette_order = list(dict.fromkeys(first + preferred + list(range(16))))
             palette = next((index for index in palette_order if colors <= palette_colors[index]), None)
             if palette is None:
                 raise ValueError(f"Buňka {x}, {y} obsahuje barvy z více palet, "
                                  "které nelze přesně vyjádřit žádnou jednou paletou.")
-            name = unique_name(f"{base}_posun_{x}_{y}", used)
+            name = next_asset_name(meta.kind, used)
             assets.append(Asset(name, source_index, x, y, palette))
             cells.append(name)
-    source = Source(f"{base}_posun.png", meta.kind, image.copy())
+    source = Source(f"{base}_{label}.png", meta.kind, image.copy())
     return source, assets, cells
 
 
@@ -75,7 +83,7 @@ class MetaTransform(tk.Toplevel):
     def render(self):
         size = SIZES[self.parent.meta.kind]
         width, height = self.image.size
-        scale = min(384 / width, 384 / height, 8)
+        scale = min(384 / width, 384 / height)
         dimensions = (max(1, round(width * scale)), max(1, round(height * scale)))
         preview = Image.new("RGB", dimensions, "#d4d4d4")
         draw = ImageDraw.Draw(preview)
@@ -140,7 +148,7 @@ class MetaTransform(tk.Toplevel):
         except ValueError as exc:
             messagebox.showerror("Posun metaobjektu", str(exc), parent=self)
             return
-        self.parent.apply_transform(source, assets, cells)
+        self.parent.apply_transform(source, assets, cells, self.offset_x, self.offset_y)
         self.close()
 
     def close(self):
