@@ -31,9 +31,27 @@ jobs:
         run: ctest --test-dir output/studio-ci -C Debug --output-on-failure
       - name: P65 format tests
         run: python tools/test_p65_format.py
-      - name: Install cc65
+      - name: Check out cc65
         if: runner.os == 'Windows'
-        run: choco install cc65 --no-progress -y
+        uses: actions/checkout@v4
+        with:
+          repository: cc65/cc65
+          ref: 568b49d4794efd9e65b376452a2ea2883dde4363
+          path: output/cc65
+          persist-credentials: false
+      - name: Locate MSBuild
+        if: runner.os == 'Windows'
+        uses: microsoft/setup-msbuild@v2
+      - name: Build cc65 tools and none.lib
+        if: runner.os == 'Windows'
+        working-directory: output/cc65
+        run: |
+          msbuild src\cc65.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          make -C libsrc -j4 none QUIET=1 SHELL=cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$PWD\bin" >> $env:GITHUB_PATH
+          "CC65_HOME=$PWD" >> $env:GITHUB_ENV
       - name: Build default firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_appartus.bat
