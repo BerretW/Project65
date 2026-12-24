@@ -95,8 +95,8 @@ $env:P65_ENABLE_EXRAM = '1'
 In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
 `build_appartus.bat`. Check that the build prints
 `Profil: AppartusOS EXRAM-512 / P65`: both profiles write the same output
-filename. For hardware with a WDC ACIA that needs
-transmit pacing, also set `P65_WDC_ACIA=1` as described in the serial guide.
+filename. All firmware profiles use the Rockwell R6551 at 19200 baud,
+8N1. The driver polls TDRE before writing each byte.
 
 `XLOAD filename.P65` uses the A5/A6 SD service; `XLOAD SERIAL` uses XMODEM-CRC.
 `XRUN` calls the verified entry and `XBANK` takes decimal 0–31. `XINFO`
@@ -110,10 +110,11 @@ in `HELP` (also `?`).
 EXRAM is not tested automatically at boot. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 [P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
-Measured with the 4 MHz WDC-paced profile: the ROM image is exactly 16 KiB;
-RODATA ends at `$FEF4` (11 bytes before `$FF00`), the extended jump table
-ends at `$FF89`, and ROMTAIL ends at `$FFF9`, immediately before the vectors.
-With ACIA polling, RODATA ends at `$FEFB` (4 bytes before `$FF00`). BSS ends
+At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
+The standard build leaves 810 bytes between the end of RODATA (`$FBD5`)
+and the jump table at `$FF00`. The EXRAM build leaves 297 bytes after
+`$FDD6`. Its extended jump table ends at `$FF89`, and ROMTAIL ends at
+`$FFF9`, immediately before the vectors. EXRAM profile BSS ends
 at `$1529`, below application working RAM at `$1800`. No new zero-page
 locations are reserved;
 the loader borrows shell pointers while it owns the command. The normal
