@@ -63,7 +63,7 @@ pushd "%~dp0Firmware\src" || (
     exit /b 1
 )
 if "%P65_ENABLE_EXRAM%"=="1" (
-    echo Profil: AppartusOS EXRAM-512 / P65
+    echo Profil: AppartusOS EXRAM / P65
 ) else (
     echo Profil: AppartusOS standard - bez EXRAM
 )

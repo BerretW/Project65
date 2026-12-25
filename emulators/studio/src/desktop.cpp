@@ -1882,8 +1882,8 @@ public:
         auto* quit = fileMenu->addAction("Quit");
         connect(quit, &QAction::triggered, this, &QWidget::close);
         auto* boardMenu = menuBar()->addMenu("Board");
-        auto* enableExram = boardMenu->addAction("Attach EXRAM-512");
-        auto* detachExram = boardMenu->addAction("Detach EXRAM-512");
+        auto* enableExram = boardMenu->addAction("Attach EXRAM");
+        auto* detachExram = boardMenu->addAction("Detach EXRAM");
         auto* inspectExram = boardMenu->addAction("Inspect EXRAM bank...");
         auto* bankBreakpoint = boardMenu->addAction("Set EXRAM bank breakpoint...");
         connect(enableExram, &QAction::triggered, this, [this] { emit exramRequested(true); });

@@ -1,20 +1,21 @@
 .setcpu "65C02"
 
 .export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
-.export _ex_read, _ex_write, _ex_info
+.export _ex_read, _ex_write, _ex_info, _ex_count
 .importzp os_ptr, rd_dst
 
 .segment "BSS"
 _ex_bank: .res 1
+_ex_count: .res 1
 saved0:   .res 1
-saved31:  .res 1
+saved8:   .res 1
 verify:   .res 1
 previous: .res 1
 
 .segment "CODE"
 ; A = bank, C = invalid. X clobbered.
 _ex_select:
-    CMP #32
+    CMP _ex_count
     BCS @end
     TAX
     STA $C080,X
@@ -28,7 +29,7 @@ _ex_get:
 
 _ex_info:
     JSR _ex_probe
-    LDA #32
+    LDA _ex_count
     LDX #$40
     RTS
 
@@ -40,7 +41,7 @@ _ex_write:
     LDY #1
 access:
     PHA
-    CPX #32
+    CPX _ex_count
     BCS @bad
     LDA os_ptr+1
     CMP #$80
@@ -67,7 +68,7 @@ access:
 
 ; A = target bank, os_ptr = target address. The target returns with RTS.
 _ex_call:
-    CMP #32
+    CMP _ex_count
     BCS @bad
     LDX os_ptr+1
     CPX #$80
@@ -94,46 +95,59 @@ _ex_call:
 @jump:
     JMP (os_ptr)
 
-; Reversible probe: distinct signatures detect open bus and bank aliasing.
+; Probe banks 0 and 8, restoring both bytes and the original bank.
 _ex_probe:
     LDA _ex_bank
     STA previous
-    LDA #0
-    JSR _ex_select
+    STZ _ex_count
+    STZ $C080
     LDA $8000
     STA saved0
-    LDA #31
-    JSR _ex_select
+    STZ $C088
     LDA $8000
-    STA saved31
+    STA saved8
     LDA #$A5
     STA $8000
+    CMP $8000
+    BNE @restore
     STZ $C080
     LDA #$5A
     STA $8000
     CMP $8000
-    BNE @failed
-    STZ $C09F
+    BNE @restore
+    STZ $C088
     LDA #$A5
     CMP $8000
-    BEQ @restore
-@failed:
-    CLC
+    BEQ @large
+    LDA #$5A
+    CMP $8000
+    BNE @restore
+    LDA #8
+    BRA @detected
+@large:
+    LDA #32
+@detected:
+    STA _ex_count
 @restore:
-    PHP
-    STZ $C09F
-    LDA saved31
+    STZ $C088
+    LDA saved8
     STA $8000
     STZ $C080
     LDA saved0
     STA $8000
-    LDA previous
-    JSR _ex_select
-    PLP
+    LDX previous
+    STA $C080,X
+    LDA _ex_count
+    CMP #1                      ; C=1 when detected
     RTS
 
 ; Destructive passes distinguish data bits, window address bits and bank bits.
 _ex_test:
+    JSR _ex_probe
+    BCS :+
+    SEC
+    RTS
+:
     LDX #2
 @phase:
     STZ verify
@@ -173,7 +187,7 @@ _ex_test:
     BNE @byte
     INC _ex_bank
     LDA _ex_bank
-    CMP #32
+    CMP _ex_count
     BCC @pass
     LDA verify
     EOR #$80

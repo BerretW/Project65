@@ -8,7 +8,8 @@ bank, restores the interrupt mask, clears decimal mode and returns to the
 shell. Do not retain addresses of temporary kernel state.
 
 For cross-bank calls, set `OS_ZP_OSPTR` to a logical `$8000–$BFFF` target,
-put the bank (0–31) in A and `JSR OS_BANK_CALL`. The target returns with `RTS`.
+put the bank (less than the detected count) in A and `JSR OS_BANK_CALL`. The
+target returns with `RTS`.
 The original bank is saved on the hardware stack, so nested calls work
 without a global return address. Each pending bank call uses seven bytes
 including the caller's `JSR`; budget additional stack for application calls

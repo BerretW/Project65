@@ -134,14 +134,14 @@ OS_SD_COMMAND = $FF6F
 OS_SD_OPEN    = $FF72
 OS_SD_IO      = $FF75
 
-; P65 EXRAM build only. A=0..31 for select/call; C=1 invalid.
+; P65 EXRAM build only. Select/call require A < detected bank count; C=1 invalid.
 ; BANK_CALL takes OS_ZP_OSPTR = target ($8000-$BFFF); target returns with RTS.
 OS_EXRAM_SELECT = $FF78
 OS_EXRAM_BANK   = $FF7B  ; A = software mirror (not a hardware read)
 OS_BANK_CALL    = $FF7E
 OS_EXRAM_READ   = $FF81  ; X=bank, OS_ZP_OSPTR=address; returns A=byte
 OS_EXRAM_WRITE  = $FF84  ; X=bank, OS_ZP_OSPTR=address, A=byte
-OS_EXRAM_INFO   = $FF87  ; C=1 reversible probe passed; A=32 banks, X=$40 pages per bank
+OS_EXRAM_INFO   = $FF87  ; C=1 probe passed; A=8 or 32 banks (0 on failure), X=$40
 
 ; ============================================================
 ; Part 3 – OS zero page variable addresses

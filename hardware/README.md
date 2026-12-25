@@ -21,7 +21,7 @@ GAL22V10 dekodéru je [`GAL/gal.pld`](GAL/gal.pld).
 | Adresa | Zařízení |
 |---|---|
 | `$0000–$7FFF` | Interní RAM |
-| `$8000–$BFFF` | Okna MMU, volitelně EXRAM-512 |
+| `$8000–$BFFF` | Okna MMU, volitelně EXRAM |
 | `$C000–$C00F` | ACIA |
 | `$C010–$C01F` | VIA |
 | `$C020–$C02F` | IRQ latch |
@@ -69,5 +69,5 @@ na MMU okno. Před současným osazením ověř jejich sdílený výběr a sběr
 
 - [PicoVGA: registry a grafický protokol](picovga/PicoVGA-dokumentace.md)
 - [PGA2350: SD protokol A5/A6](picovga/PGA2350-SD.md)
-- [EXRAM-512: firmware API](../docs/p65/EXRAM_KERNEL_API.md)
+- [EXRAM: firmware API](../docs/p65/EXRAM_KERNEL_API.md)
 - Starší TMS9918A a GameDuino jsou v [archivu Eagle](../archive/10_2_1/eagle/).

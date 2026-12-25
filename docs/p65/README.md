@@ -1,4 +1,4 @@
-# P65 a EXRAM-512
+# P65 a EXRAM
 
 - [Vývoj bankovaných her](P65_GAME_DEVELOPMENT.md) – ukázky, linker a spuštění.
 - [Formát souboru `.P65`](P65_FILE_FORMAT.md) – hlavička, banky a packer.

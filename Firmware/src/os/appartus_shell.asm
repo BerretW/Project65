@@ -343,7 +343,12 @@ _shell_loop:
 @message:
     JMP _shell_reply
 @info:
+    JSR _ex_probe
     LDA _ex_bank
+    JSR _print_byte
+    LDA #'/'
+    JSR _acia_putc
+    LDA _ex_count
     JSR _print_byte
     LDA p65_valid
     BNE @loaded
@@ -1067,7 +1072,7 @@ str_help:
     .byte "SAVE <n> <a> <sz> [DATA]",13,10
 .if P65_ENABLE_EXRAM
     .byte "XLOAD file|SERIAL XRUN XBANK 0-31 XTEST XINFO",13,10
-    .byte "XINFO (hex): bank name banks size[4] entry[3] ABI HW",13,10
+    .byte "XINFO (hex): bank/count name banks size[4] entry[3] ABI HW",13,10
 .endif
     .byte 0
 str_fmt_confirm:

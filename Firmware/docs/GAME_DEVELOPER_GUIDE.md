@@ -66,9 +66,9 @@ Vlastní zero-page proměnné umisťujte do `$80-$FF`; OS ABI zabírá `$40-$53`
 runtime/BASIC používají další nižší adresy. Paměť v `$8000-$BFFF` nepovažujte
 za rozšířenou RAM, kterou lze bezpečně použít.
 
-## EXRAM-512 a formát P65
+## EXRAM a formát P65
 
-Studio umí volitelně simulovat kartu EXRAM-512 na V11:
+Studio umí volitelně simulovat kartu EXRAM na V11:
 
 ```bat
 output\studio\p65studio-cli.exe --board v11-2-1 --exram --interactive output\firmware\APPARTUS_OS.bin

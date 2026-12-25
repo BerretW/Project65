@@ -35,7 +35,7 @@ CRC32 uses the standard reflected CRC-32/ISO-HDLC algorithm (polynomial
 
 | Bit | Mask | Resource |
 |---:|---:|---|
-| 0 | `$00000001` | EXRAM-512 |
+| 0 | `$00000001` | EXRAM |
 | 1 | `$00000002` | PicoVGA |
 | 2 | `$00000004` | Audio hardware |
 | 3 | `$00000008` | Keyboard |
@@ -46,6 +46,7 @@ The v1 packer rejects undefined flag bits and hardware requirement bits. ABI
 compatibility and hardware availability are checked by the EXRAM build of
 AppartusOS. It supports the EXRAM, identifiable PicoVGA A4/A5/A6, and A5/A6 SD
 bits; audio, keyboard and joystick requirements are rejected.
+The image's bank count must also fit the detected EXRAM capacity.
 
 ## Creating an image
 

@@ -21,7 +21,7 @@ void printUsage(std::ostream& out) {
            "Options:\n"
            "  --board v10|v11|v11-2-1 Select BigBoard 10-2-1, 11-1-1 or 11-2-1 (default: v10)\n"
            "  --pico-slot CS        Assign PicoVGA to CS3-CS15 (v11 only)\n"
-           "  --exram               Enable the V11 EXRAM-512 model\n"
+           "  --exram               Enable the V11 EXRAM model\n"
            "  --pga-sd-volatile     Attach a blank volatile FAT SD image (requires --pico-slot)\n"
            "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n";
 }

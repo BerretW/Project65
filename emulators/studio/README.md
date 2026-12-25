@@ -14,11 +14,11 @@ and expansion slots before the ROM path, for example:
 `--board` accepts `v10` (default), `v11` (11-1-1 compatibility), or
 `v11-2-1` (BigBoard 11-2-1); the v11 options `--pico-slot`
 assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
-Add `--exram` to enable the optional V11 EXRAM-512 model. It provides 32
+Add `--exram` to enable the optional V11 EXRAM model. It provides 32
 16 KiB banks in `$8000-$BFFF`; writes to `$C080-$C09F` select a bank by address.
 That register range reserves CS8 and CS9 and conflicts with any device mapped
 there. The model is disabled by default. In Qt, use **Board → Attach
-EXRAM-512** and **Inspect EXRAM bank...**. **File → Import P65 into EXRAM...**
+EXRAM** and **Inspect EXRAM bank...**. **File → Import P65 into EXRAM...**
 validates and copies the image; its optional raw debug jump does not set
 up a firmware return frame. For normal launch, send a `.p65` through the
 uploader and click **Run P65 (XRUN)** on an EXRAM AppartusOS ROM.

@@ -1,6 +1,6 @@
 .setcpu "65C02"
 .macpack longbranch
-.import _ex_probe, _ex_select, _ex_call, _ex_bank, _sd_open, _sd_io
+.import _ex_probe, _ex_select, _ex_call, _ex_bank, _ex_count, _sd_open, _sd_io
 .import _tick_read, _acia_putc
 .importzp os_ptr, rd_src, rd_dst
 .export _p65_sd, _p65_serial, _p65_run, _p65_reset, p65_valid, p65_header
@@ -30,8 +30,8 @@ signature: .byte "P65C",1,64,0
 .segment "CODE"
 _p65_reset:
     STZ p65_valid
-    LDA #0
-    JMP _ex_select
+    STZ _ex_bank
+    JMP _ex_probe
 
 ; A = present requirements, C = unsupported by this machine.
 requirements:
@@ -62,6 +62,9 @@ _p65_run:
     LDA p65_valid
     BEQ @bad
     JSR _ex_probe
+    BCC @bad
+    LDA _ex_count
+    CMP p65_header+7
     BCC @bad
     JSR compare_header
     BNE @bad
@@ -190,6 +193,9 @@ begin:
     JSR requirements
     jcs invalid
     JSR _ex_probe
+    jcc invalid
+    LDA _ex_count
+    CMP pending+7
     jcc invalid
     STZ p65_valid
     STZ bank

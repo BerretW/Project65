@@ -81,7 +81,7 @@ read-enable and data bus in the schematic; do not populate both devices together
 | `$C080-$C0FF` | ISA CS8-CS15 expansion windows |
 | `$C100-$FFFF` | Selected 39SF010 ROM bank |
 
-## EXRAM-512 and P65
+## EXRAM and P65
 
 The default firmware is unchanged. The EXRAM profile retains BASIC,
 Intel HEX, RAMDisk and BASIC SD commands. Its 16 KiB ROM requires optional
@@ -97,28 +97,32 @@ $env:P65_ENABLE_EXRAM = '1'
 
 In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
 `build_appartus.bat`. Check that the build prints
-`Profil: AppartusOS EXRAM-512 / P65`: both profiles write the same output
+`Profil: AppartusOS EXRAM / P65`: both profiles write the same output
 filename. All firmware profiles use the Rockwell R6551 at 19200 baud,
 8N1. The driver polls TDRE before writing each byte.
 
 `XLOAD filename.P65` uses the A5/A6 SD service; `XLOAD SERIAL` uses XMODEM-CRC.
-`XRUN` calls the verified entry and `XBANK` takes decimal 0–31. `XINFO`
-shows the current bank and either `NO P65` or the validated image's name
-and hex metadata in header byte order. It does not test the EXRAM card.
-`XTEST` erases all banks only after `Y`; `N` cancels.
+`XRUN` calls the verified entry and `XBANK` takes a decimal bank number within
+the detected capacity (0–7 or 0–31). `XINFO` probes the card and shows the
+current bank and detected bank count in hexadecimal, for example `00/08` for
+128 KiB or `00/20` for 512 KiB. It then shows either `NO P65` or the
+validated image's name and hex metadata in header byte order. A count of `00`
+means the probe failed. `XTEST` erases all detected banks only after `Y`; `N` cancels.
 The confirmation ignores CR/LF, and any other key repeats the prompt.
 If the test fails after confirmation, check that EXRAM is attached.
 The EXRAM profile includes these commands and the `XINFO` field order
 in `HELP` (also `?`).
-EXRAM is not tested automatically at boot. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
+The EXRAM profile probes at boot; the reversible probe is not a full memory
+test. P65 images larger than the detected capacity are rejected before
+loading. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 [P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
 At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
 The standard build leaves 1053 bytes between the end of RODATA (`$FAE2`)
-and the jump table at `$FF00`. The EXRAM build leaves 545 bytes after
-`$FCDE`. Its extended jump table ends at `$FF89`, and ROMTAIL ends at
+and the jump table at `$FF00`. The EXRAM build leaves 469 bytes after
+`$FD2A`. Its extended jump table ends at `$FF89`, and ROMTAIL ends at
 `$FFF9`, immediately before the vectors. EXRAM profile BSS ends
-at `$1529`, below application working RAM at `$1800`. No new zero-page
+at `$152A`, below application working RAM at `$1800`. No new zero-page
 locations are reserved;
 the loader borrows shell pointers while it owns the command. The normal
 `XRUN` trampoline uses the page-1 stack, not the software stack.
