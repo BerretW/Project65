@@ -6,8 +6,6 @@ module exram_cpld (
     input  wire        PHI2,
     input  wire        RW,
     input  wire        RESET_N,
-    input  wire        MEMR,
-    input  wire        MEMW,
     output wire        R_CS,
     output wire        R_R,
     output wire        R_W
@@ -22,7 +20,6 @@ module exram_cpld (
     reg  write_q;
     reg  [13:0] addr_q;
 
-    // MEMR/MEMW are already derived from PHI2 and RW in the board decoder.
     // RW and PHI2 are the unambiguous clocked memory-cycle inputs here.
     assign window_sel = (A[15:14] == 2'b10);
     assign bank_sel = (A[15:5] == 11'b1100_0000_100); // $C080-$C09F
