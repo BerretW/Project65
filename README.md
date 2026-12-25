@@ -8,7 +8,7 @@ a PCB revize 11-2-2.
 
 | Oblast | Obsah |
 |---|---|
-| [Hardware](hardware/README.md) | Schéma, PCB, GAL dekodér, adresní mapa a dokumentace PicoVGA |
+| [Hardware](hardware/README.md) | Schéma, adresní mapa, manuály systémů a obvodů a dokumentace PicoVGA |
 | [Firmware](Firmware/README.md) | Minimal ROM, AppartusOS, přepínače sestavení a testy |
 | [Studio](emulators/studio/README.md) a [Studio2](emulators/Studio2/README.md) | Dva samostatné emulátory s debuggerem, terminálem a vlastním CLI |
 | [Vývoj her a aplikací](Firmware/docs/GAME_DEVELOPER_GUIDE.md) | Aplikační ABI a postup pro běžné programy běžící v RAM |

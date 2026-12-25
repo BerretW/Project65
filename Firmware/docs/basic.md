@@ -388,6 +388,8 @@ Zastaví běh programu; z promptu lze pokračovat příkazem `CONT`.
 ### 4.13 POKE
 
 Zapíše hodnotu do paměti na zadanou adresu.
+Příklady ovládání VIA, IRQ, joysticku a sedmisegmentovky na desce 11-2-1
+jsou v [manuálech hardware](../../hardware/README.md#manuály-systémů).
 
 ```basic
 10 POKE 40960, 255

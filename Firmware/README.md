@@ -75,7 +75,10 @@ read-enable and data bus in the schematic; do not populate both devices together
 | `$C000-$C00F` | R6551 ACIA |
 | `$C010-$C01F` | Single W65C22 VIA (IRQ1, parallel port) |
 | `$C020-$C02F` | IRQ status latch |
-| `$C030-$C0FF` | ISA CS3-CS15 expansion windows |
+| `$C030-$C03F` | CS3: joystick input on 11-2-1 |
+| `$C040-$C04F` | CS4: seven-segment display write on 11-2-1 |
+| `$C050-$C07F` | CS5-CS7 decoder outputs are unconnected in the schematic |
+| `$C080-$C0FF` | ISA CS8-CS15 expansion windows |
 | `$C100-$FFFF` | Selected 39SF010 ROM bank |
 
 ## EXRAM-512 and P65
@@ -122,10 +125,11 @@ the loader borrows shell pointers while it owns the command. The normal
 
 ## 11.2 hardware revision
 
-The 11.2.1 schematic and 11.2.2 layout add board-level resources that are not
-part of the firmware's current address map: joystick selection, DMA bus
-signals, a 7-segment display and an IRQ/status LED. The firmware therefore uses
-the same ACIA, VIA, IRQ-latch and expansion addresses shown above.
+The 11.2.1 schematic and 11.2.2 layout add a joystick input, DMA bus
+signals, a 7-segment display and an IRQ/status LED. CS3 and CS4 are not
+connected to the ISA slots, but a card decoding those addresses from the
+bus can conflict with the joystick or display. The firmware retains its ACIA,
+VIA and IRQ-latch addresses. See the [hardware system manuals](../hardware/README.md#manuály-systémů).
 
 Compared with 11.1.1, 11.2.1/11.2.2 uses a fixed 4 MHz system clock instead of
 the 32 MHz source and 16/8/4/2 MHz jumper selection. Firmware builds must
