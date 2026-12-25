@@ -31,6 +31,9 @@ The desktop build's CLI is `output\studio2\build\p65studio2-cli.exe`. Qt and SDL
 remain optional for the core and CLI. For the device boot tests, first run
 `build_minimal.bat` and `build_appartus.bat`, then run CTest against the build
 directory, for example `ctest --test-dir output\studio2\build --output-on-failure`.
+Studio2 desktop exposes EXRAM-512 under the Machine menu. The CLI accepts
+`--exram` for V11 profiles; the 512 KiB card maps 32 banks at `$8000-$BFFF`
+and is selected by writes to `$C080-$C09F`.
 
 ## Desktop workspace
 

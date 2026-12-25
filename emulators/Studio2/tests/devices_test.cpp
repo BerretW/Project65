@@ -241,6 +241,36 @@ int main(int argc, char** argv) {
         v11.picoVga().write(0, 'A');
         v10.picoVga().write(0, 'B');
 
+        p65::Board exramBoard(p65::BoardRevision::V11_1_1);
+        if (!exramBoard.enableExram() || exramBoard.exram().size() != p65::Board::exramSize)
+            return 29;
+        exramBoard.write(0x8000, 0x10);
+        if (exramBoard.peek(0x8000) != std::optional<std::uint8_t>{0x10})
+            return 30;
+        for (std::uint8_t bank = 0; bank < p65::Board::exramBankCount; ++bank) {
+            exramBoard.write(static_cast<std::uint16_t>(0xc080 + bank), 0xff);
+            if (exramBoard.exramBank() != bank)
+                return 31;
+            exramBoard.write(0x8000, bank);
+        }
+        exramBoard.write(0xc09f, 0);
+        if (exramBoard.exramBank() != 31 || exramBoard.read(0x8000) != 31)
+            return 32;
+        exramBoard.resetExramBank();
+        if (exramBoard.exramBank() != 0 ||
+            exramBoard.read(0x8000) != 0)
+            return 33;
+
+        p65::Board board112(p65::BoardRevision::V11_2_1);
+        board112.setJoystickInput(0x44);
+        board112.setSevenSegment(0xf9);
+        if (board112.peek(0xc030) != std::optional<std::uint8_t>{0x44} ||
+            board112.sevenSegment() != 0xf9)
+            return 34;
+        board112.write(0xc041, 0x80);
+        if (board112.sevenSegment() != 0x80)
+            return 35;
+
         std::cout << "Studio2 native Project65 device tests passed\n";
         return 0;
     } catch (const std::exception& error) {

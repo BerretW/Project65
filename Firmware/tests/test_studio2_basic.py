@@ -45,12 +45,24 @@ def test_basic(cli, rom):
         assert "BASIC>" in output()
         send(
             "10 DIM D(130):FOR I=0 TO 3:D(I)=2^I:NEXT I\r"
-            "20 PRINT D(0);\",\";D(3):END\r"
+            "20 PRINT D(0);\",\";D(3);\",\";0b11001110;\",\";0B11001110:END\r"
             "RUN\r"
         )
         command("cpu.run", steps=4000000)
         text = output()
-        assert "\r\n1,8\r\nReady." in text, text
+        assert "\r\n1,8,206,206\r\nReady." in text, text
+        send("NEW\r10 PRINT 0B11001110\r")
+        command("cpu.run", steps=1000000)
+        output()
+        command("memory.write", address=0x2009, value=ord("b"))
+        send("RUN\r")
+        command("cpu.run", steps=1000000)
+        text = output()
+        assert "\r\n206\r\nReady." in text, text
+        send("NEW\r10 INPUT A:PRINT A:END\rRUN\r0b11001110\r")
+        command("cpu.run", steps=4000000)
+        text = output()
+        assert "? 0B11001110\r\n206\r\nReady." in text, text
         command("quit")
     finally:
         process.stdin.close()

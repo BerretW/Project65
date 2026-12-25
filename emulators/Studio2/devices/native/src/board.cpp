@@ -589,6 +589,7 @@ bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
     for (const auto slot : slots) {
         if (!slot) continue;
         if (*slot > 15 || assigned[*slot]) return false;
+        if (exramEnabled_ && (*slot == 8 || *slot == 9)) return false;
         assigned[*slot] = true;
     }
     if (!mappedIoDevices_.empty() && ioBase_) {
@@ -600,6 +601,29 @@ bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
         }
     }
     ioDeviceMap_ = map;
+    return true;
+}
+bool Board::enableExram(bool enabled) {
+    if (!isV11Revision(revision_)) return false;
+    if (enabled) {
+        const std::array slots{ioDeviceMap_.aciaSlot, ioDeviceMap_.viaSlot,
+                               ioDeviceMap_.irqLatchSlot, ioDeviceMap_.picoVgaSlot};
+        if (std::any_of(slots.begin(), slots.end(), [](const auto slot) {
+                return slot && (*slot == 8 || *slot == 9);
+            }))
+            return false;
+    }
+    if (exramEnabled_ != enabled) {
+        if (enabled) exram_.resize(exramSize);
+        else exram_.clear();
+        exramEnabled_ = enabled;
+        exramBank_ = 0;
+    }
+    return true;
+}
+bool Board::loadExram(std::span<const std::uint8_t> bytes) {
+    if (!exramEnabled_ || bytes.size() > exram_.size()) return false;
+    std::copy(bytes.begin(), bytes.end(), exram_.begin());
     return true;
 }
 bool Board::mapIoDevice(MappedIoDevice device) {
@@ -614,6 +638,8 @@ bool Board::mapIoDevice(MappedIoDevice device) {
         const auto displacement =
             static_cast<std::uint32_t>(device.baseAddress - *ioBase_);
         const auto slot = displacement / 16;
+        if (exramEnabled_ && (slot == 8 || slot == 9))
+            return false;
         if (displacement % 16 != 0 || slot < 3 || slot > 14 ||
             device.size > 16 ||
             displacement + device.size > (slot + 1) * 16)
@@ -707,6 +733,8 @@ std::optional<std::uint16_t> Board::picoVgaBase() const {
     if (!ioDeviceMap_.picoVgaSlot || !ioBase_) return std::nullopt;
     return static_cast<std::uint16_t>(*ioBase_ + *ioDeviceMap_.picoVgaSlot * 16);
 }
+void Board::setJoystickInput(std::uint8_t value) { joystickInput_ = value; }
+void Board::setSevenSegment(std::uint8_t value) { sevenSegment_ = value; }
 Board::GalSelects Board::decodeGal(std::uint16_t address, bool write) const {
     const auto index = static_cast<std::size_t>(address >> 8) * 2 + static_cast<std::size_t>(write);
     return galDecodeTable_[index];
@@ -762,6 +790,9 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
             + static_cast<unsigned>(selects.mmuA) + static_cast<unsigned>(selects.mmuB)
             + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
         if (selectedCount != 1) return std::nullopt;
+        if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff &&
+            (selects.mmuA || selects.mmuB))
+            return exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)];
         if (selects.ram) return ram_[a & 0x7fff];
         if (selects.rom) return rom_[a & 0x3fff];
         if (!selects.io) return std::nullopt;
@@ -770,6 +801,10 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) return acia_.peek(offset);
         if (slotSelected(ioDeviceMap_.viaSlot, a)) return via2_.peek(offset);
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return irqEncoded();
+        if (revision_ == BoardRevision::V11_2_1 && a >= 0xc030 && a <= 0xc03f)
+            return joystickInput_;
+        if (revision_ == BoardRevision::V11_2_1 && a >= 0xc040 && a <= 0xc04f)
+            return 0xff;
         if (picoVgaSelected(a, true)) return pico_.peek(a);
         if (const auto* device = mappedIoDevice(a)) {
             if (!device->peek) return std::nullopt;
@@ -811,12 +846,19 @@ std::uint8_t Board::read(std::uint16_t a) {
         if (selectedCount != 1 || !selects.memRead) return 0xff;
         if (selects.ram) return ram_[a & 0x7fff];
         if (selects.rom) return rom_[a & 0x3fff];
+        if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff &&
+            (selects.mmuA || selects.mmuB))
+            return exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)];
         if (!selects.io) return 0xff;
 
         const auto offset = static_cast<std::uint8_t>(a);
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) return acia_.read(offset);
         if (slotSelected(ioDeviceMap_.viaSlot, a)) return via2_.read(offset);
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return irqEncoded();
+        if (revision_ == BoardRevision::V11_2_1 && a >= 0xc030 && a <= 0xc03f)
+            return joystickInput_;
+        if (revision_ == BoardRevision::V11_2_1 && a >= 0xc040 && a <= 0xc04f)
+            return 0xff;
         if (picoVgaSelected(a, true)) return pico_.read(a);
         if (const auto* device = mappedIoDevice(a)) {
             if (!device->read) return 0xff;
@@ -852,9 +894,22 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
             + static_cast<unsigned>(selects.rom) + static_cast<unsigned>(selects.io);
         if (selectedCount != 1 || !selects.memWrite) return;
         if (selects.ram) { ram_[a & 0x7fff] = v; return; }
+        if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff &&
+            (selects.mmuA || selects.mmuB)) {
+            exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)] = v;
+            return;
+        }
         if (!selects.io) return;
 
         const auto offset = static_cast<std::uint8_t>(a);
+        if (exramEnabled_ && a >= 0xc080 && a <= 0xc09f) {
+            exramBank_ = static_cast<std::uint8_t>(a - 0xc080);
+            return;
+        }
+        if (revision_ == BoardRevision::V11_2_1 && a >= 0xc040 && a <= 0xc04f) {
+            sevenSegment_ = v;
+            return;
+        }
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) { acia_.write(offset, v); return; }
         if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); return; }
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return;
@@ -927,5 +982,9 @@ std::size_t Board::receiveSerial(std::span<std::uint8_t> bytes) {
     for (std::size_t i=0; i<n; ++i) { bytes[i]=acia_.tx.front(); acia_.tx.pop_front(); }
     return n;
 }
-void Board::resetVideo() { pico_.reset(); }
+void Board::resetVideo() {
+    pico_.reset();
+    joystickInput_ = 0xff;
+    sevenSegment_ = 0x00;
+}
 }

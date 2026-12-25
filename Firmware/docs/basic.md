@@ -18,7 +18,7 @@ P65 BASIC je minimalistický line-oriented BASIC pro Project65 SBC.
 
 - všechny hodnoty jsou 16-bitové signed integery
 - záporná čísla jsou podporována
-- čísla lze zapsat desítkově, hexadecimálně s `$` nebo binárně s `0b`
+- čísla lze zapsat desítkově, hexadecimálně s `$` nebo binárně s `0b` či `0B`
 
 Příklady:
 
@@ -260,7 +260,7 @@ Volitelně lze zadat prompt:
 ```
 
 `INPUT` přijímá celé číslo se znaménkem v desítkovém, `$` hexadecimálním
-nebo `0b` binárním zápisu. Neplatný vstup včetně desetinného zlomku vypíše
+nebo `0b`/`0B` binárním zápisu. Neplatný vstup včetně desetinného zlomku vypíše
 `?SYNTAX` a požádá o nové zadání. Za `INPUT` může následovat další příkaz
 oddělený dvojtečkou. Řetězcový vstup přijme nejvýše 255 znaků; při delším
 vstupu vypíše `?RANGE ERROR` a vyžádá nové zadání.

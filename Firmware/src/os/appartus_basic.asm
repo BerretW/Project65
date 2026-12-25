@@ -3330,7 +3330,10 @@ _bas_stmt_input:
     LDY #1
     LDA (bas_ip),Y
     CMP #'B'
+    BEQ @inp_binary_prefix
+    CMP #'b'
     BNE @inp_parse
+@inp_binary_prefix:
     INY
     LDA (bas_ip),Y
     CMP #'0'
@@ -5094,6 +5097,8 @@ _bas_parse_num:
     LDA (bas_ip),Y
     CMP #'B'
     BEQ _bas_parse_bin
+    CMP #'b'
+    BEQ _bas_parse_bin
 @pn:
     LDA (bas_ip)
     CMP #'0'
@@ -5779,7 +5784,7 @@ BRA @dl_copy
 ; ============================================================
 .segment "RODATA"
 
-str_bas_banner: .byte "P65 BASIC v1.3",0
+str_bas_banner: .byte "P65 BASIC v1.4",0
 str_bas_hint:   .byte "NEW LIST RUN LOAD SAVE SDLOAD SDSAVE CLEAR "
 .if P65_ENABLE_AUTO
                 .byte "AUTO "

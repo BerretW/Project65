@@ -38,7 +38,7 @@ json registers(const p65::Machine& machine) {
 
 int machineInteractive(int argc, char** argv) {
     if (argc < 4)
-        throw std::invalid_argument("--machine-interactive requires PROFILE.json ROM.bin [--pico-slot 3-15] [--pga-sd-volatile]");
+        throw std::invalid_argument("--machine-interactive requires PROFILE.json ROM.bin [--pico-slot 3-15] [--exram] [--pga-sd-volatile]");
     const auto profile = studio2::loadProfile(argv[2]);
     if (!profile.valid)
         throw std::invalid_argument(profile.error);
@@ -54,10 +54,13 @@ int machineInteractive(int argc, char** argv) {
 
     std::optional<std::uint8_t> picoSlot;
     bool volatileSd = false;
+    bool exram = false;
     for (int i = 4; i < argc; ++i) {
         const std::string_view option(argv[i]);
         if (option == "--pga-sd-volatile" && !volatileSd) {
             volatileSd = true;
+        } else if (option == "--exram" && !exram) {
+            exram = true;
         } else if (option == "--pico-slot" && !picoSlot && i + 1 < argc) {
             const std::string_view argument(argv[++i]);
             unsigned value = 0;
@@ -86,6 +89,8 @@ int machineInteractive(int argc, char** argv) {
 
     p65::Machine machine(revision);
     machine.configureBoard(revision, picoSlot);
+    if (exram && !machine.enableExram())
+        throw std::invalid_argument("--exram requires a V11 board with free CS8/CS9");
     if (volatileSd) machine.enableVolatilePgaSd();
     machine.loadRom(image);
     machine.reset();
@@ -102,6 +107,8 @@ int machineInteractive(int argc, char** argv) {
             if (command == "machine.status") {
                 response = {{"ok", true}, {"profile", profile.profileId},
                             {"registers", registers(machine)}};
+                if (machine.exramEnabled())
+                    response["exram_bank"] = machine.exramBank();
             } else if (command == "machine.reset") {
                 machine.reset();
                 response = {{"ok", true}, {"registers", registers(machine)}};

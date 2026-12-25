@@ -282,6 +282,22 @@ private:
         addAction(machine, "Run / pause", [this] { toggleRun(); }, QKeySequence("F5"));
         addAction(machine, "Step instruction", [this] { stepInstruction(); }, QKeySequence("F7"));
         addAction(machine, "Reset", [this] { resetMachine(); }, QKeySequence("Ctrl+F5"));
+        addAction(machine, "Attach EXRAM-512", [this] {
+            if (!machine_->enableExram()) {
+                reportError("EXRAM-512 requires a V11 board and free chip selects CS8/CS9.");
+                return;
+            }
+            machine_->reset();
+            refreshViews();
+        });
+        addAction(machine, "Detach EXRAM-512", [this] {
+            if (!machine_->enableExram(false))
+                reportError("EXRAM-512 is not available on this board.");
+            else {
+                machine_->reset();
+                refreshViews();
+            }
+        });
 
         auto* view = menuBar()->addMenu("&View");
         auto* debug = menuBar()->addMenu("&Debug");
@@ -300,10 +316,13 @@ private:
                                           : index == 1 ? p65::BoardRevision::V11_1_1
                                                        : p65::BoardRevision::V10_2_1;
             try {
+                const bool exramWasEnabled = machine_->exramEnabled();
                 if (p65::isV11Revision(board))
                     machine_->configureBoard(board, 15);
                 else
                     machine_->configureBoard(board);
+                if (exramWasEnabled && p65::isV11Revision(board))
+                    machine_->enableExram();
                 machine_->reset();
                 refreshLuaAddresses();
                 refreshViews();

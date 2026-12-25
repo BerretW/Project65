@@ -169,6 +169,9 @@ private:
 // Single-owner, not thread-safe. tick returns asserted line levels, not edges.
 class Board final : public CpuBus {
 public:
+    static constexpr std::size_t exramBankSize = 0x4000;
+    static constexpr std::size_t exramBankCount = 32;
+    static constexpr std::size_t exramSize = exramBankSize * exramBankCount;
     explicit Board(BoardRevision revision = BoardRevision::V10_2_1);
     BoardRevision revision() const { return revision_; }
     bool loadRom(std::span<const std::uint8_t> bytes);
@@ -178,6 +181,16 @@ public:
     bool writeRam(std::uint16_t address, std::uint8_t value);
     bool assignPicoVgaSlot(std::uint8_t slot);
     bool assignIoDeviceMap(const IoDeviceMap& map);
+    void setJoystickInput(std::uint8_t value);
+    std::uint8_t joystickInput() const { return joystickInput_; }
+    void setSevenSegment(std::uint8_t value);
+    std::uint8_t sevenSegment() const { return sevenSegment_; }
+    bool enableExram(bool enabled = true);
+    bool exramEnabled() const { return exramEnabled_; }
+    std::uint8_t exramBank() const { return exramBank_; }
+    std::span<const std::uint8_t> exram() const { return exram_; }
+    bool loadExram(std::span<const std::uint8_t> bytes);
+    void resetExramBank() { exramBank_ = 0; }
     bool mapIoDevice(MappedIoDevice device);
     bool unmapIoDevice(std::string_view instanceId);
     std::optional<std::string> takeIoDeviceError();
@@ -219,6 +232,7 @@ private:
     };
     BoardRevision revision_;
     std::array<std::uint8_t, 0xc000> ram_{};
+    std::vector<std::uint8_t> exram_;
     std::array<std::uint8_t, 0x4000> rom_{};
     std::size_t romLength_ = 0;
     BoardAcia acia_;
@@ -231,6 +245,10 @@ private:
     std::vector<MappedIoDevice> mappedIoDevices_;
     mutable std::optional<std::string> ioDeviceError_;
     std::uint8_t irqActive_ = 0;
+    std::uint8_t joystickInput_ = 0xff;
+    std::uint8_t sevenSegment_ = 0x00;
+    std::uint8_t exramBank_ = 0;
+    bool exramEnabled_ = false;
     bool videoLogEnabled_ = false;
     std::uint64_t cycles_ = 0;
     std::deque<BoardVideoWrite> videoLog_;

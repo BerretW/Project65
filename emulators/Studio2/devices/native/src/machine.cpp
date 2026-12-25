@@ -71,6 +71,18 @@ BoardRevision Machine::boardRevision() const { return board_.revision(); }
 bool Machine::configureIoDeviceMap(const IoDeviceMap& map) {
     return board_.assignIoDeviceMap(map);
 }
+bool Machine::enableExram(bool enabled) { return board_.enableExram(enabled); }
+bool Machine::exramEnabled() const { return board_.exramEnabled(); }
+std::uint8_t Machine::exramBank() const { return board_.exramBank(); }
+std::span<const std::uint8_t> Machine::exram() const { return board_.exram(); }
+bool Machine::loadExram(std::span<const std::uint8_t> bytes) { return board_.loadExram(bytes); }
+bool Machine::startExram(std::uint8_t bank, std::uint16_t entry) {
+    if (!board_.exramEnabled() || bank >= Board::exramBankCount ||
+        entry < 0x8000 || entry >= 0xc000 || cpu_->waiting || cpu_->halted)
+        return false;
+    board_.write(static_cast<std::uint16_t>(0xc080 + bank), 0);
+    return board_.exramBank() == bank && setPc(entry);
+}
 bool Machine::mapIoDevice(MappedIoDevice device) {
     if (!board_.mapIoDevice(device))
         return false;
@@ -121,6 +133,7 @@ void Machine::reset() {
             throw std::runtime_error(device.instanceId + ": " + error);
     }
     board_.resetVideo();
+    board_.resetExramBank();
     board_.setCycleCount(cpu_->cycles);
     watchHit_.reset();
     watchpointsArmed_ = false;
