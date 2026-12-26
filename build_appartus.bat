@@ -11,6 +11,96 @@ REM
 REM  Pozadavky: cc65 (cc65, ca65, ld65) na PATH
 REM ============================================================
 
+REM Select a named profile for an interactive build. Explicit feature
+REM variables and CI builds retain the existing non-interactive behaviour.
+if not "%~1"=="" set "P65_BUILD_PROFILE=%~1"
+if defined P65_BUILD_PROFILE goto :profile_select
+if defined P65_ENABLE_EXRAM goto :profile_no_prompt
+if defined P65_ENABLE_AUTO goto :profile_no_prompt
+if defined P65_ENABLE_VFS goto :profile_no_prompt
+if defined P65_ENABLE_PACK goto :profile_no_prompt
+if defined P65_ENABLE_RENUM goto :profile_no_prompt
+if defined CI goto :profile_no_prompt
+if defined GITHUB_ACTIONS goto :profile_no_prompt
+
+echo.
+echo Profily AppartusOS:
+echo   A - Standardni AppartusOS
+echo   B - EXRAM / P65 (kompaktni)
+echo   C - EXRAM / P65 + VFS (HW test)
+echo   D - EXRAM / P65 (vsechny volitelne funkce)
+choice /c ABCD /n /m "Vyberte profil [A-D]: "
+if errorlevel 4 goto :profile_choice_d
+if errorlevel 3 goto :profile_choice_c
+if errorlevel 2 goto :profile_choice_b
+if errorlevel 1 goto :profile_choice_a
+goto :profile_invalid
+
+:profile_choice_a
+set "P65_BUILD_PROFILE=A"
+goto :profile_select
+:profile_choice_b
+set "P65_BUILD_PROFILE=B"
+goto :profile_select
+:profile_choice_c
+set "P65_BUILD_PROFILE=C"
+goto :profile_select
+:profile_choice_d
+set "P65_BUILD_PROFILE=D"
+goto :profile_select
+
+:profile_select
+if /I "%P65_BUILD_PROFILE%"=="A" goto :profile_standard
+if /I "%P65_BUILD_PROFILE%"=="B" goto :profile_exram
+if /I "%P65_BUILD_PROFILE%"=="C" goto :profile_exram_vfs
+if /I "%P65_BUILD_PROFILE%"=="D" goto :profile_exram_full
+goto :profile_invalid
+
+:profile_standard
+set "P65_BUILD_PROFILE_NAME=Standard AppartusOS"
+set "P65_ENABLE_EXRAM=0"
+set "P65_ENABLE_AUTO=1"
+set "P65_ENABLE_VFS=1"
+set "P65_ENABLE_PACK=1"
+set "P65_ENABLE_RENUM=0"
+goto :profile_selected
+
+:profile_exram
+set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (compact)"
+set "P65_ENABLE_EXRAM=1"
+set "P65_ENABLE_AUTO=0"
+set "P65_ENABLE_VFS=0"
+set "P65_ENABLE_PACK=0"
+set "P65_ENABLE_RENUM=0"
+goto :profile_selected
+
+:profile_exram_vfs
+set "P65_BUILD_PROFILE_NAME=EXRAM / P65 + VFS"
+set "P65_ENABLE_EXRAM=1"
+set "P65_ENABLE_AUTO=0"
+set "P65_ENABLE_VFS=1"
+set "P65_ENABLE_PACK=0"
+set "P65_ENABLE_RENUM=0"
+goto :profile_selected
+
+:profile_exram_full
+set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce)"
+set "P65_ENABLE_EXRAM=1"
+set "P65_ENABLE_AUTO=1"
+set "P65_ENABLE_VFS=1"
+set "P65_ENABLE_PACK=1"
+set "P65_ENABLE_RENUM=1"
+goto :profile_selected
+
+:profile_no_prompt
+goto :profile_selected
+
+:profile_invalid
+echo CHYBA: Neplatny profil "%P65_BUILD_PROFILE%". Zvolte A, B, C nebo D.
+exit /b 1
+
+:profile_selected
+
 REM Match the selected CPU/VIA clock jumper. Default: 4 MHz.
 if not defined P65_CPU_MHZ set P65_CPU_MHZ=4
 if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"=="8" (
@@ -64,6 +154,7 @@ if "%P65_ENABLE_EXRAM%"=="1" (
 ) else (
     echo Profil: AppartusOS standard - bez EXRAM
 )
+if defined P65_BUILD_PROFILE_NAME echo Vybrano: %P65_BUILD_PROFILE_NAME%
 
 set "PROFILE=standard"
 set "NAME=APPARTUS_OS"
