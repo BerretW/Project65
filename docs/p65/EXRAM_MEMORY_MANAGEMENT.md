@@ -2,10 +2,12 @@
 
 **Status: implemented are the ownership table with ALLOC, FREE, CLAIM and COUNT
 (Phase 3A, [bank ownership](EXRAM_KERNEL_API.md#bank-ownership)),
-`OS_BANK_COPY` (Phase 3B, [block copy](EXRAM_KERNEL_API.md#block-copy)) and the
+`OS_BANK_COPY` (Phase 3B, [block copy](EXRAM_KERNEL_API.md#block-copy)), the
 P65 program lifecycle with `XDEL` and a guarded `XTEST`
-(Phase 3C, [lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle)). BankBASIC,
-the RAMDisk in EXRAM and `XMAP` are still design.** The page fixes the ownership rules and the API that BankBASIC, a
+(Phase 3C, [lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle)) and the
+`XMAP` bank map with an ownership check in `XRUN`
+(Phase 3D, [XMAP](EXRAM_KERNEL_API.md#bank-map-xmap)). BankBASIC and the RAMDisk
+in EXRAM are still design.** The page fixes the ownership rules and the API that BankBASIC, a
 RAMDisk in EXRAM and P65 programs are meant to share.
 
 ## Memory
@@ -76,5 +78,6 @@ should allocate from the highest bank downwards.
 The four ownership calls take 118 bytes of ROM and 32 bytes of internal RAM
 ([details](EXRAM_KERNEL_API.md#cost)). `OS_BANK_COPY` adds 200 bytes of ROM and 131 bytes
 of internal RAM ([details](EXRAM_KERNEL_API.md#cost-1)). The P65 lifecycle adds 137 bytes
-of ROM and no internal RAM ([details](EXRAM_KERNEL_API.md#cost-2)). None of them uses new
-zero page.
+of ROM and no internal RAM ([details](EXRAM_KERNEL_API.md#cost-2)). `XMAP` and the `XRUN`
+owner check add 192 bytes of ROM and no internal RAM
+([details](EXRAM_KERNEL_API.md#cost-3)). None of them uses new zero page.

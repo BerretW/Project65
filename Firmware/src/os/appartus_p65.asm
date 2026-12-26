@@ -2,7 +2,7 @@
 .macpack longbranch
 .include "../kernel_api.inc"
 .import _ex_probe, _ex_select, _ex_call, _ex_bank, _ex_count, _sd_open, _sd_io
-.import _ex_release, _ex_reserve
+.import _ex_release, _ex_reserve, _ex_owners
 .import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
 .importzp os_ptr, rd_src, rd_dst
 .export _p65_sd, _p65_serial, _p65_run, _p65_reset, _p65_unload, p65_valid, p65_header
@@ -78,6 +78,13 @@ _p65_run:
     LDA _ex_count
     CMP p65_header+7
     BCC @bad
+    LDX p65_header+7        ; 1-32: banks 0 to n-1 must still be ours
+@owner:
+    LDA _ex_owners-1,X
+    CMP #BANK_OWNER_P65
+    BNE @stale
+    DEX
+    BNE @owner
     JSR compare_header
     BNE @stale
     LDA p65_header+20
@@ -90,7 +97,7 @@ _p65_run:
     LDA p65_header+12
     JMP _ex_call
 @stale:
-    JSR _p65_unload         ; bank 0 no longer holds the loaded image
+    JSR _p65_unload         ; a bank or the image was lost; frees only P65 banks
 @bad:
     SEC
 @end:

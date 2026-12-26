@@ -235,7 +235,6 @@ the physical board.
 At most one P65 program is loaded. It owns banks 0 to n-1 as owner `$02`, where
 n is the bank count in its header. `XLOAD` from serial and from SD behave the
 same way.
-
 1. **Checks, before anything changes:** header, required hardware, detected bank
    count and ownership of banks 0 to n-1. Each of them must be free or `$02`.
    Any other owner refuses the load with `?EXRAM/P65 ERROR`; the table, EXRAM
@@ -252,8 +251,15 @@ same way.
 prints `EXRAM OK` also when nothing is loaded or the card does not answer.
 
 The same cleanup runs on soft `RESET` and `OS_SHELL` (also when a program
-returns through it) and when `XRUN` finds that bank 0 no longer holds the loaded
-header. A program that ends with `RTS` stays loaded and can be run again.
+returns through it). A program that ends with `RTS` stays loaded and can be run
+again.
+
+`XRUN` runs the program only while every bank 0 to n-1 still has owner `$02`
+and bank 0 still holds the loaded header. If a bank was released or given to
+another owner, `XRUN` prints `?EXRAM/P65 ERROR`, does not enter the program and
+unloads it. Only `$02` banks are released; other owners keep their banks and
+contents. `XINFO` keeps showing the program until `XRUN` or another cleanup.
+A missing card refuses `XRUN` without unloading.
 
 Owner `$02` belongs to the loader. A program that claims additional banks as
 `$02` gets them released with itself; use `$10-$FF` for banks that must survive.
@@ -289,3 +295,58 @@ python Firmware/tests/test_p65_lifecycle.py --cli output/studio-ci/Release/p65st
 
 It passes in Studio on the 32-bank card. The lifecycle has not been run on the
 physical board.
+
+## Bank map: XMAP
+
+The `XMAP` shell command lists the owner of every detected bank:
+
+```text
+> XMAP
+EXRAM: 512 KiB
+BANK: 00 FREE: 1C USED: 04
+00:02 01:02 02:02 03:02
+04:00 05:00 06:00 07:00
+08:00 09:00 0A:00 0B:00
+0C:00 0D:00 0E:00 0F:00
+10:00 11:00 12:00 13:00
+14:00 15:00 16:00 17:00
+18:00 19:00 1A:00 1B:00
+1C:00 1D:00 1E:00 1F:00
+```
+
+- `EXRAM:` is 0, 128 or 512 KiB, i.e. 0, 8 or 32 detected banks.
+- `BANK:` is the selected bank; `FREE:` and `USED:` count banks. All numbers
+  except the capacity are hexadecimal.
+- Each entry is `bank:owner` with the [owner IDs](#bank-ownership): `00` free,
+  `01` kernel, `02` P65 program, `03` BankBASIC, `04` RAMDisk, `10`-`FF`
+  applications.
+- Without a card it prints the two header lines with 0 KiB and no entries.
+
+`XMAP` probes the card like `XINFO`, so banks 0 and 8 are written and restored.
+It changes no EXRAM content, owner, bank selection or P65 program state. It does
+not check the program; a lost `$02` bank shows up here and `XRUN` acts on it.
+
+### Cost
+
+Measured from the linker maps against Phase 3C, compact and all-options profile
+alike:
+
+| Resource | `XMAP` | `XRUN` owner check | Total |
+|---|---:|---:|---:|
+| ROM | 179 bytes | 13 bytes | 192 bytes |
+| Internal RAM (BSS) | 0 | 0 | 0 |
+| Zero page | 0 | 0 | 0 |
+
+Free ROM went from 4587 to 4395 bytes (compact) and from 2040 to 1848 bytes
+(all options). The standard ROM without EXRAM is byte-identical. The public
+jump table did not change.
+
+### Tests
+
+[test_p65_lifecycle.py](../../Firmware/tests/test_p65_lifecycle.py) compares the
+whole `XMAP` output with the owner table and checks that table, selection,
+program state and the probed banks are unchanged: empty and full EXRAM, several
+owners, before and after `XLOAD` and `XDEL`, and no card. It also removes or
+reassigns banks of a loaded program and checks that `XRUN` refuses it. The
+8-bank case runs on a ROM copy whose probe reports 8 banks, or with `--cli128`
+on a mirroring CLI. `XMAP` has not been run on the physical board.

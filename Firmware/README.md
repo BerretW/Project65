@@ -111,7 +111,10 @@ filename. All firmware profiles use the Rockwell R6551 at 19200 baud,
 
 `XLOAD filename.P65` uses the A5/A6 SD service; `XLOAD SERIAL` uses XMODEM-CRC.
 `XRUN` calls the verified entry and `XBANK` takes a decimal bank number within
-the detected capacity (0–7 or 0–31). `XINFO` probes the card and shows the
+the detected capacity (0–7 or 0–31). `XRUN` refuses and unloads a program whose
+banks are no longer all owned by the loader. `XMAP` lists the capacity, current
+bank, free and used counts and the [owner of every bank](../docs/p65/EXRAM_KERNEL_API.md#bank-map-xmap)
+without changing anything. `XINFO` probes the card and shows the
 current bank and detected bank count in hexadecimal, for example `00/08` for
 128 KiB or `00/20` for 512 KiB. It then shows either `NO P65` or the
 validated image's name and hex metadata in header byte order. A count of `00`
@@ -130,8 +133,8 @@ another owner holds, are rejected before loading. A soft `RESET` or
 
 At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
 The standard build leaves 1053 bytes between the end of RODATA (`$FAE2`)
-and the jump table at `$FF00`. The compact EXRAM build leaves 4515 bytes there
-and the all-options build 1968. Its extended jump table ends at `$FF98`, and
+and the jump table at `$FF00`. The compact EXRAM build leaves 4323 bytes there
+and the all-options build 1776. Its extended jump table ends at `$FF98`, and
 ROMTAIL follows it, below the vectors. EXRAM profile BSS ends at `$1517`
 (compact) or `$1590` (all options), below application working RAM at `$1800`.
 No new zero-page locations are reserved;

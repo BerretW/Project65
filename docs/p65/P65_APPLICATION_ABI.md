@@ -9,7 +9,8 @@ shell. Do not retain addresses of temporary kernel state. The program stays
 loaded after `RTS`; returning through `OS_SHELL` or `RESET` unloads it.
 
 The loader reserves the image's banks (0 to n-1) as
-[bank owner](EXRAM_KERNEL_API.md#bank-ownership) `$02`. Before using further
+[bank owner](EXRAM_KERNEL_API.md#bank-ownership) `$02`. `XRUN` refuses and
+unloads a program that no longer owns all of them. Before using further
 banks, get them from `OS_BANK_ALLOC` with an owner `$10-$FF` and free them
 before you return. Banks claimed as `$02` are released when the program is
 unloaded.

@@ -3,7 +3,7 @@
 .export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
 .export _ex_alloc, _ex_free, _ex_claim, _ex_owned, _ex_copy
-.export _ex_release, _ex_reserve, _ex_used
+.export _ex_release, _ex_reserve, _ex_used, _ex_owners
 .import _mem_move
 .importzp os_ptr, rd_src, rd_dst, rd_size_lo, rd_size_hi
 
@@ -12,7 +12,8 @@ CHUNK = 128                     ; BPL loops below need CHUNK <= 128
 .segment "BSS"
 ; Per bank: $00 free, else owner. Zeroed by the hardware reset start-up only, so
 ; a soft RESET ($FF00) keeps it. Keep it first in this module's BSS:
-; test_exram_bank.py finds it there.
+; test_exram_bank.py finds it there. XMAP and XRUN only read it.
+_ex_owners:
 owner_of: .res 32
 _ex_bank: .res 1
 _ex_count: .res 1
