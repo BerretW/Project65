@@ -10,6 +10,7 @@ SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
 FIRMWARE = ROOT / "Firmware"
 sys.path.insert(0, str(ROOT / "tools"))
+from ihex_gen import bin_to_ihex
 from p65_format import BANK_SIZE, build_image
 
 
@@ -18,21 +19,26 @@ def build(output):
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
 
-        def assemble(name, first):
+        def assemble(name, first, config=None):
             obj, raw = work / (name + ".o"), work / (name + ".bin")
-            subprocess.run(["ca65", "-I", str(FIRMWARE / "src"),
+            subprocess.run(["ca65", "-I", str(FIRMWARE / "src"), "--bin-include-dir", str(work),
                             str(SOURCE / (name + ".asm")), "-o", str(obj)], check=True)
-            cfg = FIRMWARE / "config" / ("p65_bank0.cfg" if first else "p65_bank.cfg")
+            cfg = FIRMWARE / "config" / (config or ("p65_bank0.cfg" if first else "p65_bank.cfg"))
             subprocess.run(["ld65", "-C", str(cfg), str(obj), "-o", str(raw)], check=True)
             return raw.read_bytes()
 
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
+        fdc_loader = assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg")
+        (output / "FDC.hex").write_text("\n".join(bin_to_ihex(fdc_loader, 0x1800)) + "\n",
+                                        encoding="ascii")
+        fdc = assemble("p65_fdc_boot", True)
         exramtest = assemble("exramtest", True)
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         for name, banks, hardware in (
             ("HELLO", [hello], 0),
+            ("FDC", [fdc], 1),
             ("HWTEST", [hwtest], 1),
             ("EXRTEST", [exramtest], 1),
             ("BANKDEMO", [bankdemo, assemble("bank1", False)], 0),
