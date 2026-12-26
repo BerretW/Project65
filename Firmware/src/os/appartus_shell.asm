@@ -44,6 +44,7 @@
 
 ; cc65 ZP imports (used by acia/utils)
 .importzp   tmp1, ptr1
+.import _acia_getline
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
@@ -836,54 +837,19 @@ _cmd_reset:
 ; ---------------------------------------------------------------------------
 
 _getline:
+    LDA #<cmd_buf
+    STA os_ptr
+    LDA #>cmd_buf
+    STA os_ptr+1
+    LDA #63
+    STA rd_size_lo
+    LDA #1
+    JSR _acia_getline
     STZ cmd_overflow
-    LDY #0
-@loop:
-    JSR _acia_getc
-.if P65_ENABLE_EXRAM
-    CMP #$18                ; ignore the trailing CAN after XMODEM cancellation
-    BEQ @loop
-.endif
-    CMP #$0D                ; CR = end of line
-    BEQ @done
-    CMP #$0A                ; LF = ignore
-    BEQ @loop
-    CMP #$7F                ; DEL = backspace
-    BEQ @backspace
-    CMP #$08                ; BS
-    BEQ @backspace
-    CPY #63                 ; buffer full?
-    BEQ @too_long
-    ; Convert to uppercase
-    CMP #'a'
-    BCC @store
-    CMP #'z'+1
-    BCS @store
-    AND #$DF
-@store:
-    STA cmd_buf,Y
-    JSR _acia_putc
-    INY
-    BRA @loop
-@too_long:
+    BCC @done
     LDA #1
     STA cmd_overflow
-    BRA @loop
-@backspace:
-    CPY #0
-    BEQ @loop
-    DEY
-    LDA #$08
-    JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
-    LDA #$08
-    JSR _acia_putc
-    BRA @loop
 @done:
-    LDA #0
-    STA cmd_buf,Y           ; null terminate
-    JSR _acia_put_newline
     RTS
 
 ; ---------------------------------------------------------------------------

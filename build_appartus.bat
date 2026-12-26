@@ -15,7 +15,7 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     echo CHYBA: P65_CPU_MHZ musi byt 2, 4 nebo 8
     exit /b 1
 )
-set "P65_ENABLE_EXRAM=1"
+if not defined P65_ENABLE_EXRAM set "P65_ENABLE_EXRAM=0"
 REM ROM feature switches: RENUM is optional and off in the default image.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
@@ -70,6 +70,16 @@ if "%P65_ENABLE_EXRAM%"=="1" (
 
 set "OUT=%~dp0output\firmware"
 set "WORK=%OUT%\appartus"
+if not exist "%WORK%\" (mkdir "%WORK%" || goto :build_failed)
+set "PROFILE=standard"
+set "ROM_NAME=APPARTUS_OS.bin"
+set "MAP_NAME=appartus_os.map"
+if "%P65_ENABLE_EXRAM%"=="1" (
+    set "PROFILE=exram"
+    set "ROM_NAME=APPARTUS_OS_EXRAM.bin"
+    set "MAP_NAME=appartus_os_exram.map"
+)
+set "WORK=%WORK%\%PROFILE%"
 if not exist "%WORK%\" (mkdir "%WORK%" || goto :build_failed)
 
 REM ----------------------------------------------------------
@@ -162,7 +172,7 @@ REM    6. OS moduly
 REM    7. none.lib
 REM ----------------------------------------------------------
 ld65 -C "%~dp0Firmware\config\appartus_os.cfg" ^
-     -m "%OUT%\appartus_os.map" ^
+     -m "%OUT%\%MAP_NAME%" ^
      crt0_p65.o ^
      main_appartus.o ^
      acia.o ^
@@ -184,9 +194,9 @@ ld65 -C "%~dp0Firmware\config\appartus_os.cfg" ^
      appartus_basic.o ^
      %EXRAM_OBJECTS% ^
      --lib none.lib ^
-     -o "%OUT%\APPARTUS_OS.bin"
+     -o "%OUT%\%ROM_NAME%"
 if errorlevel 1 ( echo CHYBA: ld65 linker & goto :build_failed )
-for %%F in ("%OUT%\APPARTUS_OS.bin") do if not "%%~zF"=="16384" (
+for %%F in ("%OUT%\%ROM_NAME%") do if not "%%~zF"=="16384" (
     echo CHYBA: APPARTUS_OS.bin musi mit presne 16384 bajtu ^(16 KiB banka^)
     goto :build_failed
 )
@@ -195,8 +205,8 @@ popd
 
 echo.
 echo ============================================================
-echo  Hotovo: "%OUT%\APPARTUS_OS.bin"
-echo  Map:    "%OUT%\appartus_os.map"
+echo  Hotovo: "%OUT%\%ROM_NAME%"
+echo  Map:    "%OUT%\%MAP_NAME%"
 echo ============================================================
 exit /b 0
 
