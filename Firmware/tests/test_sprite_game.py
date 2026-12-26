@@ -192,7 +192,13 @@ def test_single_hit(cli, rom):
     try:
         studio.enter_basic()
         studio.send(GAME.read_text().replace("\n", "\r") + "RUN\r ")
-        studio.command("run 5000000")
+        # Fire as soon as the game starts; the enemy is then above the player.
+        for _ in range(200):
+            studio.command("run 100000")
+            row = bytes.fromhex(studio.command("video")["characters_hex"])[:40]
+            if row.startswith(b"SCORE:0 "):
+                break
+        assert row.startswith(b"SCORE:0 "), row
         studio.read_serial()
         studio.send(" ")
         studio.command("run 10000000")
