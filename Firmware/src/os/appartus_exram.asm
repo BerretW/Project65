@@ -3,7 +3,7 @@
 .export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
 .export _ex_alloc, _ex_free, _ex_claim, _ex_owned, _ex_copy
-.export _ex_release, _ex_reserve, _ex_used, _ex_owners
+.export _ex_release, _ex_nth, _ex_used, _ex_owners
 .import _mem_move
 .importzp os_ptr, rd_src, rd_dst, rd_size_lo, rd_size_hi
 
@@ -110,7 +110,8 @@ _ex_call:
     JMP (os_ptr)
 
 ; Bank ownership. Only banks below _ex_count are visible to these calls, and
-; probing never changes the table. Owners are $01-$04 and $10-$FF.
+; probing never changes the table. Owners are $01-$04 and $10-$FF; $08-$0F
+; belong to resident modules and only the loader allocates them.
 
 ; C=1 when A is a valid owner. Preserves A, X, Y.
 owner_valid:
@@ -208,30 +209,23 @@ _ex_release:
     BPL @next
     RTS
 
-; A = owner, X = n (1-32): the owner ends up with exactly banks 0 to n-1.
-; C=1 and nothing changes when one of them belongs to somebody else.
-_ex_reserve:
-    PHX
-    DEX
-@check:
-    LDY owner_of,X
-    BEQ @usable
+; A = owner (0 = free), Y = n: C=0, X = the n-th (from 0) lowest detected bank
+; with that owner; C=1 when there are not that many. Preserves A.
+_ex_nth:
+    LDX #0
+@next:
+    CPX _ex_count
+    BCS @end
     CMP owner_of,X
-    BNE @refuse
-@usable:
-    DEX
-    BPL @check
-    JSR _ex_release
-    PLX
-@take:
-    STA owner_of-1,X
-    DEX
-    BNE @take
+    BNE @skip
+    DEY
+    BMI @found
+@skip:
+    INX
+    BRA @next
+@found:
     CLC
-    RTS
-@refuse:
-    PLX
-    SEC
+@end:
     RTS
 
 ; C=1 when any bank has an owner.
@@ -254,7 +248,10 @@ _ex_copy:
     STY copy_to
     LDY #1
     JSR owner_valid
+    BCS @owner
+    CMP #$08                    ; module banks ($08-$0F) may be a target too
     BCC @refuse
+@owner:
     INY                         ; 2
     CPX _ex_count
     BCS @refuse

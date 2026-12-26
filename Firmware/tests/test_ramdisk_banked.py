@@ -10,7 +10,7 @@ import random
 import re
 from pathlib import Path
 
-from test_p65_lifecycle import (APP, FULL, KERNEL, P65, RAMDISK, SMALL, THREE,
+from test_p65_lifecycle import (APP, FULL, KERNEL, MOD, RAMDISK, SMALL, THREE,
                                 Lifecycle)
 
 SOURCE, LIMIT = 0x1800, 0x5800      # internal RAM used as SAVE source
@@ -222,7 +222,7 @@ def test_storage(disk):
 def test_full(disk):
     """Running out of banks changes nothing, and no other owner is touched."""
     banks = disk.banks
-    disk.serial(SMALL)                                  # P65 in bank 0
+    disk.serial(SMALL)                                  # module 1 in bank 0
     sentinels = disk.own(KERNEL, 1) | disk.own(APP, banks - 1)
     others = [bank for bank in range(2, banks - 4)]
     for bank in others:
@@ -245,7 +245,7 @@ def test_full(disk):
         assert disk.snapshot() == before, name
     disk.selected(4)
     disk.intact(sentinels)
-    assert disk.peek(disk.p65_valid) == [1]
+    assert disk.peek(disk.mod_state) == [2]
     disk.check_banks(SMALL)
 
     # A partly possible allocation takes nothing.
@@ -257,12 +257,12 @@ def test_full(disk):
     assert disk.snapshot() == before
 
     # XDEL and FORMAT leave each other's banks alone.
-    disk.shell("XDEL", "EXRAM OK")
+    disk.shell("XDEL ALL", "EXRAM OK")
     disk.check({"ONE": pattern(100, 1)})
     assert disk.table()[0] == 0
     disk.serial(SMALL)
     disk.format()
-    assert disk.peek(disk.p65_valid) == [1] and disk.table()[0] == P65
+    assert disk.peek(disk.mod_state) == [2] and disk.table()[0] == MOD
     assert RAMDISK not in disk.table() and disk.table()[1] == KERNEL
     disk.intact(sentinels)
     disk.check_banks(SMALL)
@@ -282,25 +282,26 @@ def test_p65_conflicts(disk, full_image):
         assert disk.claim(bank, APP)
     disk.save("HIGH", pattern(10, 1))
     assert disk.banks_used() == [2]
-    disk.serial_rejected(THREE)
+    disk.serial_rejected(THREE, b"?NOT ENOUGH BANKS")
     disk.check({"HIGH": pattern(10, 1)})
     disk.shell("XTEST", "EXRAM", 5000000)
     disk.check({"HIGH": pattern(10, 1)})
     for bank in range(3, disk.banks):
         assert disk.free(bank, APP)
+    disk.shell("XDEL ALL", "EXRAM OK")
     if disk.banks == 32:
-        disk.serial_rejected(full_image)
+        disk.serial_rejected(full_image, b"?NOT ENOUGH BANKS")
         disk.check({"HIGH": pattern(10, 1)})
         disk.shell("DEL HIGH", "Deleted.")
         disk.serial(full_image)
-        assert disk.table() == [P65] * 32
+        assert disk.table() == [MOD] * 32
         disk.save("NOPE", b"x", expected="?RAMDisk full")
         disk.check({})
         disk.check_banks(full_image)
     else:
         disk.format()
         disk.serial(THREE)
-        assert disk.table()[:3] == [P65] * 3
+        assert disk.table()[:3] == [MOD] * 3
 
 
 def test_programs(disk):

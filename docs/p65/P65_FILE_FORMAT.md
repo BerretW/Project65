@@ -1,26 +1,50 @@
-# P65 executable format, version 1
+# P65 executable format, version 2
 
 P65 is a transport-independent image format for Project65 applications stored
 in 16 KiB banks. All multi-byte fields are little-endian. The image starts with
-a 64-byte header in bank 0, followed immediately by application bytes.
+a 64-byte header in logical bank 0, followed immediately by application bytes.
+
+**Bank numbers in a version 2 image are logical.** Logical bank 0 is the first
+16 KiB of the image, logical bank 1 the next, and so on. The loader places them
+in any free physical banks, so a program must reach its other banks through
+[`OS_MOD_CALL` or `OS_MOD_BANK`](P65_APPLICATION_ABI.md#calls-between-banks),
+never by physical bank number.
+
+## Three independent versions
+
+| Version | Where | Current | Meaning |
+|---|---|---:|---|
+| Format version | header `$04` | 2 | layout of the file and header |
+| Kernel ABI version | header `$0F`, `P65_KERNEL_ABI` | 2 | oldest kernel the program runs on |
+| Module interface version | header `$39` | 1 | contract between the kernel and a module of that type |
+
+A loader refuses a format it does not know, a minimum ABI newer than its own
+and an interface version other than the one it implements.
 
 ## Header layout
 
-| Offset | Size | Field | Version 1 rule |
+| Offset | Size | Field | Version 2 rule |
 |---:|---:|---|---|
 | `$00` | 4 | Magic | ASCII `P65C` |
-| `$04` | 1 | Format version | `1` |
+| `$04` | 1 | Format version | `2` |
 | `$05` | 1 | Header size | `64` |
-| `$06` | 1 | Flags | Must be zero; no v1 flags are defined |
+| `$06` | 1 | Flags | Must be zero; no flags are defined |
 | `$07` | 1 | Bank count | 1–32; exactly `ceil(image_size / 16384)` |
 | `$08` | 4 | Image size | Includes header; 65–524288 bytes |
-| `$0C` | 1 | Entry bank | Zero-based bank number |
-| `$0D` | 2 | Entry address | Logical address in `$8000-$BFFF` |
-| `$0F` | 1 | Minimum kernel ABI | Minimum supported ABI version |
+| `$0C` | 1 | Entry bank | Logical bank, below the bank count |
+| `$0D` | 2 | Entry address | Address in `$8000-$BFFF` |
+| `$0F` | 1 | Minimum kernel ABI | At most 2 |
 | `$10` | 4 | Image CRC32 | CRC-32/ISO-HDLC over the image |
 | `$14` | 4 | Required hardware | Bit mask below; other bits are invalid |
 | `$18` | 32 | Application name | Printable ASCII, NUL-terminated and zero-padded |
-| `$38` | 8 | Reserved | All zero in version 1 |
+| `$38` | 1 | Module type | `1` APP |
+| `$39` | 1 | Module interface version | `1` |
+| `$3A` | 2 | Initialization entry | Reserved, zero |
+| `$3C` | 2 | Shutdown entry | Reserved, zero |
+| `$3E` | 2 | Extension table | Reserved, zero; future exported services and dependencies |
+
+[Module types](P65_APPLICATION_ABI.md#future-module-types) 2–5 are reserved. The
+loader refuses any value of `$38-$3F` other than `01 01 00 00 00 00 00 00`.
 
 The entry point resolves to
 `entry_bank * $4000 + (entry_address - $8000)` in the image. It must be at or
@@ -42,11 +66,19 @@ CRC32 uses the standard reflected CRC-32/ISO-HDLC algorithm (polynomial
 | 4 | `$00000010` | Joystick |
 | 5 | `$00000020` | SD storage |
 
-The v1 packer rejects undefined flag bits and hardware requirement bits. ABI
+The packer rejects undefined flag bits and hardware requirement bits. ABI
 compatibility and hardware availability are checked by the EXRAM build of
 AppartusOS. It supports the EXRAM, identifiable PicoVGA A4/A5/A6, and A5/A6 SD
-bits; audio, keyboard and joystick requirements are rejected.
-The image's bank count must also fit the detected EXRAM capacity.
+bits; audio, keyboard and joystick requirements are rejected. The image needs
+as many free banks as its bank count.
+
+## Version 1 images
+
+Version 1 addressed banks physically (bank 0 to n-1), which a resident loader
+cannot guarantee. The firmware refuses them with `?OLD P65 (V1)` before it
+changes anything; the Python tools and Studio reject them too. Rebuild the
+program: replace `OS_BANK_CALL` with `OS_MOD_CALL` and fixed bank numbers with
+`OS_MOD_BANK`, then pack it again.
 
 ## Creating an image
 
@@ -61,7 +93,6 @@ python .\tools\p65pack.py `
   --name HELLO `
   --entry-bank 0 `
   --entry-address 0x8040 `
-  --minimum-abi 1 `
   --required-hardware 0 `
   .\HELLO.P65 .\build\bank00.bin
 ```
@@ -80,5 +111,6 @@ python .\tools\p65pack.py `
 ```
 
 The tool checks the bank layout, metadata, entry point and CRC before writing.
+The minimum kernel ABI defaults to 2.
 See the [game development guide](P65_GAME_DEVELOPMENT.md) for assembling
 individual banks and running the result.

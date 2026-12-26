@@ -22,9 +22,12 @@ implies `--exram`) models the 128 KiB card instead: only bank bits 0-2 reach
 the SRAM, so banks 8-31 mirror banks 0-7, as with
 [`hardware/CPLD/exram_cpld.v`](../../hardware/CPLD/exram_cpld.v). In Qt, use **Board → Attach
 EXRAM** and **Inspect EXRAM bank...**. **File → Import P65 into EXRAM...**
-validates and copies the image; its optional raw debug jump does not set
-up a firmware return frame. For normal launch, send a `.p65` through the
-uploader and click **Run P65 (XRUN)** on an EXRAM AppartusOS ROM.
+validates and copies a version 2 image into physical banks 0 to n-1 without
+registering it with the firmware's module manager, so `XRUN` and `XLIST` do not
+see it and it overwrites whatever those banks held. Its optional raw debug jump
+does not set up a firmware return frame. For normal launch, send a `.p65`
+through the uploader and click **Run P65 (XRUN)** on an EXRAM AppartusOS ROM;
+that runs the most recently loaded module.
 **Set EXRAM bank breakpoint...** stops only when both the selected bank
 and logical address match. **Export P65 copy / flash
 image...** makes an unpadded SD copy or an `$FF`-padded flash image.

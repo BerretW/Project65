@@ -37,6 +37,17 @@
 
 .include "../io.inc65"
 .include "appartus_features.inc"
+.if P65_ENABLE_EXRAM
+; As in ../kernel_api.inc, which clashes with io.inc65.
+MOD_SLOTS     = 8
+MOD_OWNER     = $08
+P65_ERR_IMAGE = 1
+
+XS_NONE      = 0            ; xs_arg results
+XS_ALL       = 1
+XS_MISSING   = 2
+XS_AMBIGUOUS = 3
+.endif
 
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
@@ -212,6 +223,7 @@ commands:
     shell_entry "XINFO", _cmd_xinfo
     shell_entry "XTEST", _cmd_xtest
     shell_entry "XMAP", _cmd_xmap
+    shell_entry "XLIST", _cmd_xlist
 .endif
 commands_end:
 .assert commands_end-commands < 256, error, "Shell command table exceeds X index"
@@ -334,21 +346,70 @@ _cmd_xload:
     CMP #0
     BNE @compare
     JSR _p65_serial
-    JMP _shell_x_result
+    BRA @loaded
 @file:
     JSR _p65_sd
+@loaded:
+    BCS @failed
+    TAX                     ; new module ID
+    DEX
+    JSR xs_line
+    CLC
     JMP _shell_x_result
+@failed:
+    CMP #P65_ERR_IMAGE
+    jeq _shell_x_error
+    ASL A                   ; codes 2-4 have their own message
+    TAY
+    LDA xs_load_errors-4,Y
+    LDX xs_load_errors-3,Y
+    JSR _acia_print_nl
+    JMP _shell_loop
 @serial:
     .byte "/SERIAL",0       ; _path_arg has added the slash
 
 _cmd_xrun:
-    JSR _p65_run
+    JSR _ex_probe
+    JSR xs_arg
+    BCC @run
+    CMP #XS_NONE
+    BNE xs_report
+    LDX mod_last            ; XRUN alone: the most recently loaded module
+    jeq _shell_x_error
+    DEX
+@run:
+    JSR _mod_run
     JMP _shell_x_result
 
 _cmd_xdel:
-    JSR _p65_unload         ; also fine when nothing is loaded
+    JSR _ex_probe
+    JSR xs_arg
+    BCC @one
+    CMP #XS_NONE
+    jeq _shell_bad_args
+    CMP #XS_ALL
+    BNE xs_report
+    JSR _mod_unload_all
+    BRA @done
+@one:
+    JSR _mod_delete
+@done:
     CLC
     JMP _shell_x_result
+
+; A = XS_* error from xs_arg.
+xs_report:
+    LDX #>str_p65_missing
+    CMP #XS_AMBIGUOUS
+    BNE :+
+    LDA #<str_p65_ambiguous
+    LDX #>str_p65_ambiguous
+    BRA @print
+:
+    LDA #<str_p65_missing
+@print:
+    JSR _acia_print_nl
+    JMP _shell_loop
 
 _cmd_xtest:
     JSR _ex_used            ; the test would destroy the owner's data
@@ -367,9 +428,9 @@ _cmd_xtest:
     BEQ @confirm
     CMP #'N'
     BNE _cmd_xtest
-    BRA _shell_cancelled
+    JMP _shell_cancelled
 @confirm:
-    JSR _p65_unload
+    JSR _mod_unload_all
     JSR _ex_test
     JMP _shell_x_result
 @used:
@@ -378,6 +439,17 @@ _cmd_xtest:
     JSR _acia_print_nl
     JMP _shell_loop
 
+_cmd_xlist:
+    JSR _ex_probe
+    JSR xs_any
+    BNE @list
+    LDX #MSG_XNONE+1        ; without the leading space
+    JMP _shell_reply
+@list:
+    JSR xs_list
+    JMP _shell_loop
+
+; XINFO: bank/count, then the module list; XINFO id: one module in detail.
 _cmd_xinfo:
     JSR _ex_probe
     LDA _ex_bank
@@ -386,33 +458,220 @@ _cmd_xinfo:
     JSR _acia_putc
     LDA _ex_count
     JSR _print_byte
-    LDA p65_valid
-    BNE @loaded
+    JSR xs_arg
+    BCC @one
+    CMP #XS_NONE
+    BNE xs_report
+    JSR xs_any
+    BNE @all
     LDX #MSG_XNONE
     JMP _shell_reply
-@loaded:
-    LDA #' '
-    JSR _acia_putc
-    LDA #<(p65_header+24)
-    LDX #>(p65_header+24)
-    JSR _acia_puts
+@all:
+    JSR _acia_put_newline
+    JSR xs_list
+    JMP _shell_loop
+@one:
+    JSR _acia_put_newline
+    JSR xs_line
+    JSR _mod_header
+    jcs _shell_x_error
+    STX os_arg1
     LDX #7
 @fields:
-    LDA p65_header,X
-    JSR @field
+    LDA block,X             ; banks size[4] entry[3] ABI
+    JSR xs_field
     INX
     CPX #16
     BNE @fields
-    LDA p65_header+20
-    JSR @field
+    LDA block+20            ; hardware
+    JSR xs_field
+    LDA #' '
+    JSR _acia_putc
+    LDA #'@'
+    JSR _acia_putc
+    LDA os_arg1
+    ORA #MOD_OWNER
+    STA os_arg0
+    LDY #0
+@bank:                      ; physical banks in logical order
+    CPY _ex_count
+    BCS @end
+    LDA _ex_owners,Y
+    CMP os_arg0
+    BNE @other
+    TYA
+    JSR xs_field
+@other:
+    INY
+    BRA @bank
+@end:
     JSR _acia_put_newline
     JMP _shell_loop
-@field:
+
+xs_field:
     PHA
     LDA #' '
     JSR _acia_putc
     PLA
     JMP _print_byte
+
+; Z=1 when no module is loaded.
+xs_any:
+    LDX #MOD_SLOTS-1
+    LDA #0
+@slot:
+    ORA mod_state,X
+    DEX
+    BPL @slot
+    CMP #0
+    RTS
+
+xs_list:
+    LDX #0
+@slot:
+    LDA mod_state,X
+    BEQ @next
+    JSR xs_line
+@next:
+    INX
+    CPX #MOD_SLOTS
+    BNE @slot
+    RTS
+
+; Print "1 APP 02 NAME" for the module in slot X. Preserves X.
+xs_line:
+    PHX
+    TXA
+    CLC
+    ADC #'1'
+    JSR _acia_putc
+    LDY #0
+@type:
+    LDA xs_app,Y
+    BEQ @banks
+    JSR _acia_putc
+    INY
+    BRA @type
+@banks:
+    LDA mod_banks,X
+    JSR _print_byte
+    LDA #' '
+    JSR _acia_putc
+    JSR _mod_header
+    BCS @end
+    LDY #24
+@name:
+    LDA block,Y
+    BEQ @end
+    JSR _acia_putc
+    INY
+    CPY #56
+    BNE @name
+@end:
+    PLX
+    JMP _acia_put_newline
+
+; Module named by the rest of the line: a slot number 1-8 or a name.
+; C=0: X = slot. C=1: A = XS_NONE, XS_ALL, XS_MISSING or XS_AMBIGUOUS.
+xs_arg:
+    LDX parse_idx
+@space:
+    LDA cmd_buf,X
+    BEQ @none
+    CMP #' '
+    BNE @start
+    INX
+    BRA @space
+@none:
+    LDA #XS_NONE
+    SEC
+    RTS
+@start:
+    STX os_arg0
+@find_end:
+    INX
+    LDA cmd_buf,X
+    BNE @find_end
+@trim:
+    DEX
+    LDA cmd_buf,X
+    CMP #' '
+    BEQ @trim
+    INX
+    STZ cmd_buf,X
+    TXA                     ; length 1: a slot number?
+    SEC
+    SBC os_arg0
+    LDX os_arg0
+    CMP #1
+    BNE @not_number
+    LDA cmd_buf,X
+    SEC
+    SBC #'1'
+    CMP #MOD_SLOTS
+    BCS @not_number
+    TAX
+    LDA mod_state,X
+    BEQ @missing
+    CLC
+    RTS
+@not_number:
+    LDY #0
+@all:
+    LDA cmd_buf,X
+    CMP xs_all,Y
+    BNE @by_name
+    INX
+    INY
+    CMP #0
+    BNE @all
+    LDA #XS_ALL
+    SEC
+    RTS
+@by_name:
+    LDA #$FF
+    STA os_arg1             ; matching slot
+    LDX #0
+@slot:
+    LDA mod_state,X
+    BEQ @next
+    JSR _mod_header
+    BCS @next
+    PHX
+    LDX os_arg0
+    LDY #24
+@char:
+    LDA block,Y
+    JSR _con_upper          ; the typed line is upper case
+    CMP cmd_buf,X
+    BNE @differs
+    INX
+    INY
+    CMP #0
+    BNE @char
+    PLX
+    LDA os_arg1
+    BPL @ambiguous
+    STX os_arg1
+    BRA @next
+@differs:
+    PLX
+@next:
+    INX
+    CPX #MOD_SLOTS
+    BNE @slot
+    LDX os_arg1
+    BMI @missing
+    CLC
+    RTS
+@missing:
+    LDA #XS_MISSING
+    SEC
+    RTS
+@ambiguous:
+    LDA #XS_AMBIGUOUS
+    SEC
+    RTS
 .endif
 
 _shell_cancelled:
@@ -866,6 +1125,14 @@ dump_last:  .res 1          ; index of the last byte in the current row
 .if P65_ENABLE_EXRAM
 str_xtest:  .byte "ERASE ALL EXRAM? Y/N",0
 str_xused:  .byte "?EXRAM IN USE",0
+str_p65_legacy:   .byte "?OLD P65 (V1)",0
+str_p65_slots:    .byte "?NO FREE SLOT",0
+str_p65_banks:    .byte "?NOT ENOUGH BANKS",0
+str_p65_missing:  .byte "?NO SUCH P65",0
+str_p65_ambiguous: .byte "?AMBIGUOUS NAME",0
+xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
+xs_app:     .byte " APP ",0
+xs_all:     .byte "ALL",0
 xm_text:
 xm_exram:   .byte "EXRAM: ",0
 xm_none:    .byte "0",0
@@ -895,8 +1162,9 @@ str_help:
     .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10
 .if P65_ENABLE_EXRAM
-    .byte "XLOAD file|SERIAL XRUN XDEL XBANK 0-31 XTEST XINFO XMAP",13,10
-    .byte "XINFO (hex): bank/count name banks size[4] entry[3] ABI HW",13,10
+    .byte "XLOAD file|SERIAL XLIST XRUN [id|name] XDEL id|name|ALL XINFO [id|name]",13,10
+    .byte "XBANK 0-31 XTEST XMAP",13,10
+    .byte "XINFO id (hex): banks size[4] entry[3] ABI HW @ banks",13,10
 .endif
     .byte 0
 str_fmt_confirm:

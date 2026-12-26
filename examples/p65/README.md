@@ -11,18 +11,25 @@
 - optional SD readback and optional PicoVGA character output
 
 The program uses a one-bank image and preserves the two bytes it temporarily
-tests at `$BFFE-$BFFF`. It verifies API rejection of an invalid bank and address.
-It allocates all free banks (owner `$02`), overwrites only those banks and
-releases them again, also after a failure; banks owned by other services are not
-touched. It also replaces the RAMDisk file `HWTEST`. Back up any data that
-matters and rename/remove an existing `HWTEST` file before starting. This is not
-a substitute for the ROM `XTEST`, which tests the entire card including bank 0.
-`XTEST` is refused while a program is loaded; unload it with `XDEL` first.
+tests at `$BFFE-$BFFF` of bank 0. It verifies API rejection of an invalid bank
+and address. It allocates all free banks (owner `$02`), overwrites only those
+banks and releases them again, also after a failure; banks owned by modules,
+the RAMDisk or applications are not touched. It also replaces the RAMDisk file
+`HWTEST`. Back up any data that matters and rename/remove an existing `HWTEST`
+file before starting. This is not a substitute for the ROM `XTEST`, which tests
+the entire card. `XTEST` is refused while anything is loaded; use `XDEL ALL`
+first.
 
 [`exramtest.asm`](exramtest.asm) builds `EXRTEST.P65`, the acceptance test for
-the bank allocator and copy API. The complete physical-board procedure, with
-expected output, is in
+the bank allocator and copy API. [`counter.asm`](counter.asm) builds
+`COUNTER.P65`, which keeps a run counter in its own bank: each `XRUN COUNTER`
+prints one more, so it shows that resident data survives other programs. The
+complete physical-board procedure, with expected output, is in
 [EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md).
+
+All examples are [version 2 images](../../docs/p65/P65_FILE_FORMAT.md) and need
+kernel ABI 2. `BANKDEMO.P65` and `VGADEMO.P65` call their second logical bank
+with `OS_MOD_CALL`.
 
 ## Prepare the board
 
@@ -33,22 +40,27 @@ requires an EXRAM ROM with VFS enabled (`P65_ENABLE_EXRAM=1`,
 `P65_ENABLE_VFS=1`); the default EXRAM profile disables VFS and cannot run
 file-descriptor readback checks.
 
-From the repository root, run `build_p65_examples.bat`; it writes
-`output/examples/p65/HWTEST.P65`, `EXRTEST.P65` and `FULL512.P65`.
+From the repository root, run `build_p65_examples.bat`; it writes the `.P65`
+files and `FDC.hex` to `output/examples/p65`.
 
 ## Floppy loader (82077AA)
 
 `build_examples.py` also builds the floppy loader
 [`p65_fdc_loader.asm`](p65_fdc_loader.asm) as `FDC.P65` and `FDC.hex`. It needs
-the EXRAM firmware, an 82077AA controller at `$C0E0` and a 1.44 MB FAT12 floppy
-with `.P65` files in the root directory; it lists the first nine. It never writes
-to the disk.
+the EXRAM firmware with kernel ABI 2, an 82077AA controller at `$C0E0` and a
+1.44 MB FAT12 floppy with `.P65` files in the root directory; it lists the first
+nine. It never writes to the disk.
 
 - `XLOAD SERIAL` (send `FDC.P65`), then `XRUN`; or `LOAD` (send `FDC.hex`), then
   `GO 1800`.
-- Select a file with `1`-`9` (`0` exits). After `CRC OK` start it with `GO 2200`.
-- The loader stays at `$1800`: `GO 1800` loads another file and replaces the
-  previous one. Do not use `XRUN` for the floppy-loaded program; `XDEL` unloads it.
+- Select a file with `1`-`9` (`0` exits). After `CRC OK - LOADED. XRUN n`, start
+  it with `XRUN n`.
+- Loading goes through the kernel module manager: every file is added as a new
+  module and nothing resident is replaced. Use `XDEL` to make room.
+- The loader runs with interrupts disabled and uses `$1800-$41FF`, so it
+  overwrites BASIC program storage.
+
+The floppy path is not emulated by Studio and has not been run on hardware.
 
 [`fdc.bas`](../basic/fdc.bas) is a controller check from BASIC: reset, specify,
 recalibrate and read ID. It should print `ST0: 32`, `TRACK: 0` and seven result
@@ -108,15 +120,15 @@ SD-capable PicoVGA both should report `?SD ERROR ?NO DEVICE`.
 
 For the P65 SD fixture, use `XLOAD /HWTEST.P65` only after adding the
 `/HWTEST.TXT` fixture. `FULL512.P65` exercises a maximum-sized transfer and
-image CRC on a 32-bank card: start `XLOAD SERIAL`, send the file using
+image CRC on an empty 32-bank card: start `XLOAD SERIAL`, send the file using
 XMODEM-CRC, check for `EXRAM OK`, then run `XRUN` and verify `HELLO FROM P65`.
-An 8-bank/128 KiB card must reject this oversized image without modifying its
-currently loaded image.
+An 8-bank/128 KiB card must reject this oversized image with
+`?NOT ENOUGH BANKS` and keep the resident modules unchanged.
 
 Use [`irq_tick_test`](../irq_tick_test/README.md) with a stopwatch for the
 nominal 100 Hz wall-clock check; `HWTEST.P65` only checks that ticks advance.
 Repeat timing and serial tests at each supported clock/firmware pairing. Run
-`XTEST` before the application test (after `XDEL` if a program is loaded) and
+`XTEST` before the application test (after `XDEL ALL` if anything is loaded) and
 confirm its reported bank count.
 
 Record the board revision, detected bank count, CPU clock, firmware profile,

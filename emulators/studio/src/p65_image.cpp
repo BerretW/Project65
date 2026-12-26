@@ -2,6 +2,7 @@
 
 #include "p65/board.hpp"
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 namespace p65 {
@@ -10,8 +11,10 @@ P65Image parseP65(std::span<const std::uint8_t> bytes) {
     if (bytes.size() < 65 || bytes.size() > Board::exramSize)
         fail("P65 image must contain 65 to 524288 bytes.");
     if (bytes[0] != 'P' || bytes[1] != '6' || bytes[2] != '5' || bytes[3] != 'C'
-        || bytes[4] != 1 || bytes[5] != 64 || bytes[6] != 0)
+        || bytes[5] != 64 || bytes[6] != 0)
         fail("Invalid or unsupported P65 header.");
+    if (bytes[4] == 1) fail("P65 version 1 images are not supported; rebuild them as version 2.");
+    if (bytes[4] != 2) fail("Unsupported P65 format version.");
     const auto le32 = [&](std::size_t offset) {
         std::uint32_t result = 0;
         for (unsigned i = 0; i != 4; ++i)
@@ -26,8 +29,10 @@ P65Image parseP65(std::span<const std::uint8_t> bytes) {
     const auto entry = bytes[12] * Board::exramBankSize + address - 0x8000;
     if (entry < 64 || entry >= size) fail("P65 entry is outside the payload.");
     if (le32(20) & ~std::uint32_t{0x3f}) fail("Undefined P65 hardware requirement.");
-    if (std::any_of(bytes.begin() + 56, bytes.begin() + 64, [](auto b) { return b != 0; }))
-        fail("Nonzero reserved P65 header bytes.");
+    // Module type APP, interface version 1; init, shutdown and extensions unused.
+    constexpr std::array<std::uint8_t, 8> moduleFields{1, 1, 0, 0, 0, 0, 0, 0};
+    if (!std::equal(moduleFields.begin(), moduleFields.end(), bytes.begin() + 56))
+        fail("Unsupported P65 module type, interface or reserved fields.");
     const auto name = bytes.subspan(24, 32);
     const auto end = std::find(name.begin(), name.end(), 0);
     if (end == name.end() || std::any_of(end, name.end(), [](auto b) { return b != 0; })

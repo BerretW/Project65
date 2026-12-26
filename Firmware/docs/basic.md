@@ -194,6 +194,8 @@ neplatná čísla řádků, program se nezmění.
 
 `RENUM` je ve výchozí AppartusOS ROM vypnuté kvůli úspoře místa. Pro jeho
 zapnutí sestavte firmware s `P65_ENABLE_RENUM=1`; jinak příkaz není dostupný.
+V EXRAM buildu se nevejde současně s `AUTO`, VFS a `PACK`, proto ho profil D
+neobsahuje.
 
 ### 3.8 STOP / CONT
 

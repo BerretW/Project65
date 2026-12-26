@@ -136,6 +136,7 @@ def test_capacity(cli, rom, banks):
             maximum = build_image(
                 [bytes(BANK_SIZE) for _ in range(8)],
                 "MAX_128", 0, 0x8040)
+            assert b"EXRAM OK" in studio.send("XDEL ALL\r")
             start(studio)
             assert studio.send(frame(1, maximum[:128])) == b"\x06"
             assert studio.send(b"\x04").startswith(b"\x18\x18")
@@ -149,7 +150,7 @@ def test_capacity(cli, rom, banks):
             assert studio.command("read-bank 0 8000 128")["hex"] == before
             assert b"SHORT" in studio.send("XINFO\r")
             assert b"?EXRAM IN USE" in studio.send("XTEST\r", 1000000)
-            assert b"EXRAM OK" in studio.send("XDEL\r")
+            assert b"EXRAM OK" in studio.send("XDEL ALL\r")
             assert b"ERASE ALL EXRAM?" in studio.send("XTEST\r", 1000000)
             assert b"EXRAM OK" in confirm_exram_test(studio, b"Y")
     finally:
@@ -176,8 +177,8 @@ def test(cli, rom, full):
         for command in ("HELP", "?"):
             help_text = studio.send(command + "\r", 1000000)
             assert b"HELP VER DIR" in help_text and help_text.endswith(b"> "), help_text
-            assert b"XLOAD file|SERIAL XRUN XDEL XBANK 0-31 XTEST XINFO XMAP\r\n" in help_text, help_text
-            assert b"XINFO (hex):" in help_text and b"XHELP" not in help_text, help_text
+            assert b"XLOAD file|SERIAL XLIST XRUN [id|name] XDEL id|name|ALL XINFO [id|name]\r\n" in help_text, help_text
+            assert b"XINFO id (hex):" in help_text and b"XHELP" not in help_text, help_text
         retired_help = studio.send("XHELP\r", 1000000)
         assert b"?EXRAM/P65 ERROR" in retired_help, retired_help
         info = studio.send("XINFO\r")
@@ -198,6 +199,7 @@ def test(cli, rom, full):
         result = studio.send("XTEST\r", 1000000)
         assert b"?EXRAM IN USE" in result and b"ERASE" not in result, result
         assert b"BANKDEMO" in studio.send("XINFO\r", 1000000)
+        assert b"EXRAM OK" in studio.send("XDEL ALL\r", 1000000)
 
         start(studio)
         assert studio.send(frame(1, image[:128])) == b"\x06"

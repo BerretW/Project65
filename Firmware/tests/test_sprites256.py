@@ -314,10 +314,11 @@ def test_direct_dispatch(cli, rom):
     studio = Studio(cli, rom)
     try:
         studio.enter_basic()
-        studio.send("10 PRINT 123\r20 END\rRENUM 100,10\rLIST\r")
-        studio.command("run 4000000")
-        output = studio.read_serial()
-        assert "\r\n100 PRINT 123\r\n110 END\r\n" in output, output
+        if b"RENUM" in Path(rom).read_bytes():  # off in the full EXRAM profile
+            studio.send("10 PRINT 123\r20 END\rRENUM 100,10\rLIST\r")
+            studio.command("run 4000000")
+            output = studio.read_serial()
+            assert "\r\n100 PRINT 123\r\n110 END\r\n" in output, output
         studio.send("NEW\rAUTO 100,10\rPRINT 1\r\x1bLIST\r")
         studio.command("run 4000000")
         output = studio.read_serial()

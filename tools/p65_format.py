@@ -1,17 +1,27 @@
-"""P65 v1 image construction and validation."""
+"""P65 version 2 image construction and validation.
+
+Version 2 bank numbers are logical: the loader places the banks anywhere in
+EXRAM. See docs/p65/P65_FILE_FORMAT.md.
+"""
 
 from dataclasses import dataclass
 import struct
 import zlib
 
 MAGIC = b"P65C"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+KERNEL_ABI_VERSION = 2
 HEADER_SIZE = 64
 BANK_SIZE = 0x4000
 BANK_COUNT_MAX = 32
 IMAGE_SIZE_MAX = BANK_SIZE * BANK_COUNT_MAX
 FLAGS_MASK = 0
 HARDWARE_MASK = 0x3F
+MODULE_APP = 1  # reserved: 2 DRIVER, 3 LIBRARY, 4 BASIC_EXT, 5 SERVICE
+MODULE_INTERFACE_VERSION = 1
+# Header $38-$3F: type, interface version, init, shutdown, extension table.
+# Only plain applications exist so far, so the addresses must be zero.
+MODULE_FIELDS = bytes((MODULE_APP, MODULE_INTERFACE_VERSION)) + bytes(6)
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,8 @@ def _decode_header(image):
         raise ValueError("Image is shorter than the 64-byte P65 header.")
     if image[0:4] != MAGIC:
         raise ValueError("Invalid P65 magic.")
+    if image[4] == 1:
+        raise ValueError("P65 version 1 images are not supported; rebuild them as version 2.")
     if image[4] != FORMAT_VERSION:
         raise ValueError("Unsupported P65 format version.")
     if image[5] != HEADER_SIZE:
@@ -77,8 +89,8 @@ def _decode_header(image):
         raise ValueError("P65 application name is not printable ASCII.") from error
     if any(not 32 <= ord(ch) < 127 for ch in name):
         raise ValueError("P65 application name is not printable ASCII.")
-    if any(image[0x38:HEADER_SIZE]):
-        raise ValueError("P65 reserved header bytes must be zero.")
+    if image[0x38:HEADER_SIZE] != MODULE_FIELDS:
+        raise ValueError("Unsupported P65 module type, interface or reserved fields.")
 
     return P65Header(flags, bank_count, image_size, entry_bank, entry_address,
                      minimum_abi, image_crc32, required_hardware, name)
@@ -95,9 +107,9 @@ def parse_image(image):
     return header
 
 
-def build_image(banks, name, entry_bank, entry_address, minimum_abi=1,
-                required_hardware=0, flags=0):
-    """Build a P65 v1 image from ordered bank files with 64 bytes reserved in bank 0."""
+def build_image(banks, name, entry_bank, entry_address,
+                minimum_abi=KERNEL_ABI_VERSION, required_hardware=0, flags=0):
+    """Build a P65 v2 image from ordered bank files with 64 bytes reserved in bank 0."""
     banks = [bytes(bank) for bank in banks]
     if not banks or len(banks) > BANK_COUNT_MAX:
         raise ValueError("Provide between 1 and 32 bank files.")
@@ -108,7 +120,7 @@ def build_image(banks, name, entry_bank, entry_address, minimum_abi=1,
     if any(len(bank) != BANK_SIZE for bank in banks[:-1]):
         raise ValueError("Every bank except the last must contain exactly 16 KiB.")
     if flags & ~FLAGS_MASK:
-        raise ValueError("P65 v1 does not define any flags.")
+        raise ValueError("P65 v2 does not define any flags.")
     if not 0 <= required_hardware <= 0xFFFFFFFF or required_hardware & ~HARDWARE_MASK:
         raise ValueError("Required hardware contains undefined bits.")
     if not 0 <= minimum_abi <= 0xFF:
@@ -140,7 +152,7 @@ def build_image(banks, name, entry_bank, entry_address, minimum_abi=1,
     if any(not 32 <= byte < 127 for byte in encoded_name) or len(encoded_name) > 31:
         raise ValueError("Application name must fit in 31 printable ASCII bytes.")
     image[0x18:0x38] = encoded_name.ljust(32, b"\0")
-    image[0x38:HEADER_SIZE] = bytes(8)
+    image[0x38:HEADER_SIZE] = MODULE_FIELDS
 
     checksum = _crc32_image(image)
     struct.pack_into("<I", image, 0x10, checksum)

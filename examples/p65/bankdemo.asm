@@ -3,11 +3,9 @@
 .segment "HEADER"
     .res 64, 0
 .segment "CODE"
-    STZ OS_ZP_OSPTR
-    LDA #$80
-    STA OS_ZP_OSPTR+1
-    LDA #1
-    JSR OS_BANK_CALL
+    JSR OS_MOD_CALL         ; logical bank 1 of this module, wherever it was put
+    .byte 0, 1
+    .addr $8000
     OS_PRINTLN message
     RTS
 .segment "RODATA"
