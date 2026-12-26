@@ -1,0 +1,728 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.5.2">
+<drawing>
+<settings>
+<setting alwaysvectorfont="no"/>
+<setting verticaltext="up"/>
+</settings>
+<grid distance="25" unitdist="mil" unit="mm" style="lines" multiple="1" display="yes" altdistance="5" altunitdist="mil" altunit="mm"/>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="2" name="Route2" color="1" fill="3" visible="no" active="no"/>
+<layer number="3" name="Route3" color="4" fill="3" visible="no" active="no"/>
+<layer number="4" name="Route4" color="1" fill="4" visible="no" active="no"/>
+<layer number="5" name="Route5" color="4" fill="4" visible="no" active="no"/>
+<layer number="6" name="Route6" color="1" fill="8" visible="no" active="no"/>
+<layer number="7" name="Route7" color="4" fill="8" visible="no" active="no"/>
+<layer number="8" name="Route8" color="1" fill="2" visible="no" active="no"/>
+<layer number="9" name="Route9" color="4" fill="2" visible="no" active="no"/>
+<layer number="10" name="Route10" color="1" fill="7" visible="no" active="no"/>
+<layer number="11" name="Route11" color="4" fill="7" visible="no" active="no"/>
+<layer number="12" name="Route12" color="1" fill="5" visible="no" active="no"/>
+<layer number="13" name="Route13" color="4" fill="5" visible="no" active="no"/>
+<layer number="14" name="Route14" color="1" fill="6" visible="no" active="no"/>
+<layer number="15" name="Route15" color="4" fill="6" visible="no" active="no"/>
+<layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="19" name="Unrouted" color="6" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="24" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="23" name="tOrigins" color="15" fill="1" visible="yes" active="yes"/>
+<layer number="24" name="bOrigins" color="15" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="29" name="tStop" color="7" fill="3" visible="no" active="yes"/>
+<layer number="30" name="bStop" color="7" fill="6" visible="no" active="yes"/>
+<layer number="31" name="tCream" color="7" fill="4" visible="no" active="yes"/>
+<layer number="32" name="bCream" color="7" fill="5" visible="no" active="yes"/>
+<layer number="33" name="tFinish" color="6" fill="3" visible="no" active="yes"/>
+<layer number="34" name="bFinish" color="6" fill="6" visible="no" active="yes"/>
+<layer number="35" name="tGlue" color="7" fill="4" visible="no" active="yes"/>
+<layer number="36" name="bGlue" color="7" fill="5" visible="no" active="yes"/>
+<layer number="37" name="tTest" color="7" fill="1" visible="no" active="yes"/>
+<layer number="38" name="bTest" color="7" fill="1" visible="no" active="yes"/>
+<layer number="39" name="tKeepout" color="4" fill="11" visible="yes" active="yes"/>
+<layer number="40" name="bKeepout" color="1" fill="11" visible="yes" active="yes"/>
+<layer number="41" name="tRestrict" color="4" fill="10" visible="yes" active="yes"/>
+<layer number="42" name="bRestrict" color="1" fill="10" visible="yes" active="yes"/>
+<layer number="43" name="vRestrict" color="2" fill="10" visible="no" active="yes"/>
+<layer number="44" name="Drills" color="7" fill="1" visible="no" active="yes"/>
+<layer number="45" name="Holes" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="46" name="Milling" color="3" fill="1" visible="no" active="yes"/>
+<layer number="47" name="Measures" color="7" fill="1" visible="no" active="yes"/>
+<layer number="48" name="Document" color="7" fill="1" visible="no" active="yes"/>
+<layer number="49" name="Reference" color="7" fill="1" visible="no" active="yes"/>
+<layer number="50" name="dxf" color="7" fill="1" visible="no" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="52" name="bDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="56" name="wert" color="7" fill="1" visible="no" active="no"/>
+<layer number="88" name="SimResults" color="9" fill="1" visible="no" active="no"/>
+<layer number="89" name="SimProbes" color="9" fill="1" visible="no" active="no"/>
+<layer number="90" name="Modules" color="5" fill="1" visible="no" active="no"/>
+<layer number="91" name="Nets" color="2" fill="1" visible="no" active="no"/>
+<layer number="92" name="Busses" color="1" fill="1" visible="no" active="no"/>
+<layer number="93" name="Pins" color="2" fill="1" visible="no" active="no"/>
+<layer number="94" name="Symbols" color="4" fill="1" visible="no" active="no"/>
+<layer number="95" name="Names" color="7" fill="1" visible="no" active="no"/>
+<layer number="96" name="Values" color="7" fill="1" visible="no" active="no"/>
+<layer number="97" name="Info" color="7" fill="1" visible="no" active="no"/>
+<layer number="98" name="Guide" color="6" fill="1" visible="no" active="no"/>
+<layer number="99" name="SpiceOrder" color="5" fill="1" visible="no" active="no"/>
+<layer number="100" name="Otwor_montazowy" color="6" fill="1" visible="yes" active="yes"/>
+<layer number="101" name="DOC" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="102" name="bot_pads" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="103" name="fp3" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="104" name="S_DOKU" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="105" name="Beschreib" color="9" fill="1" visible="no" active="no"/>
+<layer number="106" name="BGA-Top" color="4" fill="1" visible="no" active="no"/>
+<layer number="107" name="BD-Top" color="5" fill="1" visible="no" active="no"/>
+<layer number="108" name="fp8" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="109" name="fp9" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="110" name="fp0" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="116" name="Patch_BOT" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="121" name="tTestdril" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="122" name="bTestdril" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="123" name="tTestmark" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="124" name="bTestmark" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="131" name="tAdjust" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="132" name="bAdjust" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="151" name="HeatSink" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="199" name="Contour" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="200" name="200bmp" color="1" fill="10" visible="yes" active="yes"/>
+<layer number="201" name="201bmp" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="202" name="202bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="203" name="203bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="204" name="204bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="205" name="205bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="206" name="206bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="207" name="207bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="208" name="208bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="209" name="209bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="210" name="210bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="250" name="Descript" color="3" fill="1" visible="no" active="no"/>
+<layer number="251" name="SMDround" color="12" fill="11" visible="no" active="no"/>
+<layer number="254" name="OrgLBR" color="13" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="100" y2="0" width="0" layer="20"/>
+<wire x1="100" y1="0" x2="100" y2="80" width="0" layer="20"/>
+<wire x1="100" y1="80" x2="0" y2="80" width="0" layer="20"/>
+<wire x1="0" y1="80" x2="0" y2="0" width="0" layer="20"/>
+<hole x="2.54" y="77.47" drill="2"/>
+<hole x="97.155" y="77.47" drill="2"/>
+<hole x="22.225" y="7.62" drill="2"/>
+<hole x="73.66" y="7.62" drill="2"/>
+<hole x="2.54" y="77.47" drill="4"/>
+<hole x="97.155" y="77.47" drill="4"/>
+<hole x="73.66" y="7.62" drill="4"/>
+<hole x="22.225" y="7.62" drill="4"/>
+</plain>
+<libraries>
+<library name="TiRoRiN_Libs">
+<packages>
+<package name="2X39">
+<smd name="+5V" x="-48.26" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="ROM_CS" x="-48.26" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="GND" x="-45.72" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="RAM_CS" x="-45.72" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="RESET" x="-43.18" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CS0" x="-43.18" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="CLK" x="-40.64" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CS1" x="-40.64" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="IRQ" x="-38.1" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CS2" x="-38.1" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="NMI" x="-35.56" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CS3" x="-35.56" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="RW" x="-33.02" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CSX1" x="-33.02" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="PHI2" x="-30.48" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CSX2" x="-30.48" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A0" x="-27.94" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CSX3" x="-27.94" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A1" x="-25.4" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="CSX4" x="-25.4" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A2" x="-22.86" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="INT2" x="-22.86" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A3" x="-20.32" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="INT3" x="-20.32" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A4" x="-17.78" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="ROM_BANK0_SEL" x="-17.78" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A5" x="-15.24" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="RAM_BANK0_SEL" x="-15.24" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A6" x="-12.7" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="30" x="-12.7" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A7" x="-10.16" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="32" x="-10.16" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A8" x="-7.62" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="34" x="-7.62" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A9" x="-5.08" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="36" x="-5.08" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A10" x="-2.54" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="38" x="-2.54" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A11" x="0" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="40" x="0" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A12" x="2.54" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="42" x="2.54" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A13" x="5.08" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="44" x="5.08" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A14" x="7.62" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="46" x="7.62" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A15" x="10.16" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="48" x="10.16" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A16" x="12.7" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A23" x="12.7" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A17" x="15.24" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A22" x="15.24" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A18" x="17.78" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A21" x="17.78" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A19" x="20.32" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A20" x="20.32" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D0" x="22.86" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D15" x="22.86" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D1" x="25.4" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D14" x="25.4" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D2" x="27.94" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D13" x="27.94" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D3" x="30.48" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D12" x="30.48" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D4" x="33.02" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D11" x="33.02" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D5" x="35.56" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D10" x="35.56" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D6" x="38.1" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D9" x="38.1" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D7" x="40.64" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D8" x="40.64" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="GNDA" x="43.18" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="GND1" x="43.18" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="READ" x="45.72" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="RX" x="45.72" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="WRITE" x="48.26" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="TX" x="48.26" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<text x="-45.72" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">GND</text>
+<text x="-43.18" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">RESET</text>
+<text x="-40.64" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">CLK</text>
+<text x="-38.1" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">IRQ</text>
+<text x="-35.56" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">NMI</text>
+<text x="-33.02" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">R/W</text>
+<text x="-30.48" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">PHI2O</text>
+<text x="-27.94" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A0</text>
+<text x="-25.4" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A1</text>
+<text x="-22.86" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A2</text>
+<text x="-20.32" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A3</text>
+<text x="-17.78" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">ROM_BANK0_SEL</text>
+<text x="-15.24" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">RAM_BANK0_SEL</text>
+<text x="-12.7" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A6</text>
+<text x="-10.16" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A7</text>
+<text x="-7.62" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A8</text>
+<text x="-5.08" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A9</text>
+<text x="-2.54" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A10</text>
+<text x="0" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A11</text>
+<text x="2.54" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A12</text>
+<text x="5.08" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A13</text>
+<text x="7.62" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A14</text>
+<text x="10.16" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A15</text>
+<text x="12.7" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A16</text>
+<text x="15.24" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A17</text>
+<text x="17.78" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A18</text>
+<text x="20.32" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A19</text>
+<text x="22.86" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D0</text>
+<text x="25.4" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D1</text>
+<text x="27.94" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D2</text>
+<text x="30.48" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D3</text>
+<text x="33.02" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D4</text>
+<text x="35.56" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D5</text>
+<text x="38.1" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D6</text>
+<text x="40.64" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D7</text>
+<text x="43.18" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">GND</text>
+<text x="45.72" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">READ</text>
+<text x="48.26" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">WRITE</text>
+<text x="-48.26" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">+5V</text>
+<text x="20.32" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A20</text>
+<text x="17.78" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A21</text>
+<text x="15.24" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A22</text>
+<text x="12.7" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A23</text>
+<text x="40.64" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D8</text>
+<text x="38.1" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D9</text>
+<text x="35.56" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D10</text>
+<text x="33.02" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D11</text>
+<text x="30.48" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D12</text>
+<text x="27.94" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D13</text>
+<text x="25.4" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D14</text>
+<text x="22.86" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D15</text>
+<text x="-48.26" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">ROM_CS</text>
+<text x="-45.72" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">RAM_CS</text>
+<text x="-43.18" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS0</text>
+<text x="-40.64" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS1</text>
+<text x="-38.1" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS2</text>
+<text x="-35.56" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS3</text>
+<text x="-33.02" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CSx1</text>
+<text x="-30.48" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CSx2</text>
+<text x="-27.94" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CSx3</text>
+<text x="-25.4" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CSx4</text>
+<text x="45.72" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">RX</text>
+<text x="48.26" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">TX</text>
+<text x="-22.86" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">INT2</text>
+<text x="-20.32" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">INT3</text>
+</package>
+</packages>
+</library>
+</libraries>
+<attributes>
+</attributes>
+<variantdefs>
+</variantdefs>
+<classes>
+<class number="0" name="default" width="0.1524" drill="0.6604">
+<clearance class="0" value="0.254"/>
+</class>
+<class number="1" name="power" width="0.762" drill="0.6604">
+<clearance class="0" value="0.381"/>
+<clearance class="1" value="0.381"/>
+</class>
+<class number="2" name="data" width="0.381" drill="0.6604">
+<clearance class="0" value="0.254"/>
+<clearance class="1" value="0.254"/>
+<clearance class="2" value="0.254"/>
+</class>
+</classes>
+<designrules name="default">
+<description language="de">&lt;b&gt;EAGLE Design Rules&lt;/b&gt;
+&lt;p&gt;
+Die Standard-Design-Rules sind so gewählt, dass sie für 
+die meisten Anwendungen passen. Sollte ihre Platine 
+besondere Anforderungen haben, treffen Sie die erforderlichen
+Einstellungen hier und speichern die Design Rules unter 
+einem neuen Namen ab.</description>
+<description language="en">&lt;b&gt;EAGLE Design Rules&lt;/b&gt;
+&lt;p&gt;
+The default Design Rules have been set to cover
+a wide range of applications. Your particular design
+may have different requirements, so please make the
+necessary adjustments and save your customized
+design rules under a new name.</description>
+<param name="layerSetup" value="(1*16)"/>
+<param name="mtCopper" value="0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm"/>
+<param name="mtIsolate" value="1.5mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm"/>
+<param name="mdWireWire" value="6mil"/>
+<param name="mdWirePad" value="6mil"/>
+<param name="mdWireVia" value="6mil"/>
+<param name="mdPadPad" value="6mil"/>
+<param name="mdPadVia" value="6mil"/>
+<param name="mdViaVia" value="6mil"/>
+<param name="mdSmdPad" value="6mil"/>
+<param name="mdSmdVia" value="6mil"/>
+<param name="mdSmdSmd" value="6mil"/>
+<param name="mdViaViaSameLayer" value="6mil"/>
+<param name="mnLayersViaInSmd" value="2"/>
+<param name="mdCopperDimension" value="40mil"/>
+<param name="mdDrill" value="6mil"/>
+<param name="mdSmdStop" value="0mil"/>
+<param name="msWidth" value="6mil"/>
+<param name="msDrill" value="0.35mm"/>
+<param name="msMicroVia" value="9.99mm"/>
+<param name="msBlindViaRatio" value="0.5"/>
+<param name="rvPadTop" value="0.25"/>
+<param name="rvPadInner" value="0.25"/>
+<param name="rvPadBottom" value="0.25"/>
+<param name="rvViaOuter" value="0.25"/>
+<param name="rvViaInner" value="0.25"/>
+<param name="rvMicroViaOuter" value="0.25"/>
+<param name="rvMicroViaInner" value="0.25"/>
+<param name="rlMinPadTop" value="10mil"/>
+<param name="rlMaxPadTop" value="20mil"/>
+<param name="rlMinPadInner" value="10mil"/>
+<param name="rlMaxPadInner" value="20mil"/>
+<param name="rlMinPadBottom" value="10mil"/>
+<param name="rlMaxPadBottom" value="20mil"/>
+<param name="rlMinViaOuter" value="8mil"/>
+<param name="rlMaxViaOuter" value="20mil"/>
+<param name="rlMinViaInner" value="8mil"/>
+<param name="rlMaxViaInner" value="20mil"/>
+<param name="rlMinMicroViaOuter" value="4mil"/>
+<param name="rlMaxMicroViaOuter" value="20mil"/>
+<param name="rlMinMicroViaInner" value="4mil"/>
+<param name="rlMaxMicroViaInner" value="20mil"/>
+<param name="psTop" value="-1"/>
+<param name="psBottom" value="-1"/>
+<param name="psFirst" value="-1"/>
+<param name="psElongationLong" value="100"/>
+<param name="psElongationOffset" value="100"/>
+<param name="mvStopFrame" value="1"/>
+<param name="mvCreamFrame" value="0"/>
+<param name="mlMinStopFrame" value="4mil"/>
+<param name="mlMaxStopFrame" value="4mil"/>
+<param name="mlMinCreamFrame" value="0mil"/>
+<param name="mlMaxCreamFrame" value="0mil"/>
+<param name="mlViaStopLimit" value="0mil"/>
+<param name="srRoundness" value="0"/>
+<param name="srMinRoundness" value="0mil"/>
+<param name="srMaxRoundness" value="0mil"/>
+<param name="slThermalIsolate" value="10mil"/>
+<param name="slThermalsForVias" value="0"/>
+<param name="dpMaxLengthDifference" value="10mm"/>
+<param name="dpGapFactor" value="2.5"/>
+<param name="checkAngle" value="0"/>
+<param name="checkFont" value="1"/>
+<param name="checkRestrict" value="1"/>
+<param name="checkStop" value="0"/>
+<param name="checkValues" value="0"/>
+<param name="checkNames" value="1"/>
+<param name="checkWireStubs" value="1"/>
+<param name="checkPolygonWidth" value="0"/>
+<param name="useDiameter" value="13"/>
+<param name="maxErrors" value="50"/>
+</designrules>
+<autorouter>
+<pass name="Default">
+<param name="RoutingGrid" value="50mil"/>
+<param name="AutoGrid" value="1"/>
+<param name="Efforts" value="1"/>
+<param name="TopRouterVariant" value="1"/>
+<param name="tpViaShape" value="round"/>
+<param name="PrefDir.1" value="|"/>
+<param name="PrefDir.2" value="0"/>
+<param name="PrefDir.3" value="0"/>
+<param name="PrefDir.4" value="0"/>
+<param name="PrefDir.5" value="0"/>
+<param name="PrefDir.6" value="0"/>
+<param name="PrefDir.7" value="0"/>
+<param name="PrefDir.8" value="0"/>
+<param name="PrefDir.9" value="0"/>
+<param name="PrefDir.10" value="0"/>
+<param name="PrefDir.11" value="0"/>
+<param name="PrefDir.12" value="0"/>
+<param name="PrefDir.13" value="0"/>
+<param name="PrefDir.14" value="0"/>
+<param name="PrefDir.15" value="0"/>
+<param name="PrefDir.16" value="-"/>
+<param name="cfVia" value="8"/>
+<param name="cfNonPref" value="5"/>
+<param name="cfChangeDir" value="2"/>
+<param name="cfOrthStep" value="2"/>
+<param name="cfDiagStep" value="3"/>
+<param name="cfExtdStep" value="0"/>
+<param name="cfBonusStep" value="1"/>
+<param name="cfMalusStep" value="1"/>
+<param name="cfPadImpact" value="4"/>
+<param name="cfSmdImpact" value="4"/>
+<param name="cfBusImpact" value="0"/>
+<param name="cfHugging" value="3"/>
+<param name="cfAvoid" value="4"/>
+<param name="cfPolygon" value="10"/>
+<param name="cfBase.1" value="0"/>
+<param name="cfBase.2" value="1"/>
+<param name="cfBase.3" value="1"/>
+<param name="cfBase.4" value="1"/>
+<param name="cfBase.5" value="1"/>
+<param name="cfBase.6" value="1"/>
+<param name="cfBase.7" value="1"/>
+<param name="cfBase.8" value="1"/>
+<param name="cfBase.9" value="1"/>
+<param name="cfBase.10" value="1"/>
+<param name="cfBase.11" value="1"/>
+<param name="cfBase.12" value="1"/>
+<param name="cfBase.13" value="1"/>
+<param name="cfBase.14" value="1"/>
+<param name="cfBase.15" value="1"/>
+<param name="cfBase.16" value="0"/>
+<param name="mnVias" value="20"/>
+<param name="mnSegments" value="9999"/>
+<param name="mnExtdSteps" value="9999"/>
+<param name="mnRipupLevel" value="10"/>
+<param name="mnRipupSteps" value="100"/>
+<param name="mnRipupTotal" value="100"/>
+</pass>
+<pass name="Follow-me" refer="Default" active="yes">
+</pass>
+<pass name="Busses" refer="Default" active="yes">
+<param name="cfNonPref" value="4"/>
+<param name="cfBusImpact" value="4"/>
+<param name="cfHugging" value="0"/>
+<param name="mnVias" value="0"/>
+</pass>
+<pass name="Route" refer="Default" active="yes">
+</pass>
+<pass name="Optimize1" refer="Default" active="yes">
+<param name="cfVia" value="99"/>
+<param name="cfExtdStep" value="10"/>
+<param name="cfHugging" value="1"/>
+<param name="mnExtdSteps" value="1"/>
+<param name="mnRipupLevel" value="0"/>
+</pass>
+<pass name="Optimize2" refer="Optimize1" active="yes">
+<param name="cfNonPref" value="0"/>
+<param name="cfChangeDir" value="6"/>
+<param name="cfExtdStep" value="0"/>
+<param name="cfBonusStep" value="2"/>
+<param name="cfMalusStep" value="2"/>
+<param name="cfPadImpact" value="2"/>
+<param name="cfSmdImpact" value="2"/>
+<param name="cfHugging" value="0"/>
+</pass>
+<pass name="Optimize3" refer="Optimize2" active="yes">
+<param name="cfChangeDir" value="8"/>
+<param name="cfPadImpact" value="0"/>
+<param name="cfSmdImpact" value="0"/>
+</pass>
+<pass name="Optimize4" refer="Optimize3" active="yes">
+<param name="cfChangeDir" value="25"/>
+</pass>
+</autorouter>
+<elements>
+<element name="U$1" library="TiRoRiN_Libs" package="2X39" value="P65CONNECTOR" x="50.165" y="2.54" smashed="yes"/>
+</elements>
+<signals>
+<signal name="GND" class="1">
+<contactref element="U$1" pad="GNDA"/>
+<contactref element="U$1" pad="GND"/>
+<contactref element="U$1" pad="GND1"/>
+<wire x1="93.345" y1="2.54" x2="93.345" y2="2.54" width="0" layer="19" extent="1-16"/>
+<wire x1="4.445" y1="2.54" x2="93.345" y2="2.54" width="0" layer="19" extent="1-1"/>
+</signal>
+<signal name="+5V" class="1">
+<contactref element="U$1" pad="+5V"/>
+</signal>
+<signal name="RESET">
+<contactref element="U$1" pad="RESET"/>
+</signal>
+<signal name="CLK" class="2">
+<contactref element="U$1" pad="CLK"/>
+</signal>
+<signal name="IRQ">
+<contactref element="U$1" pad="IRQ"/>
+</signal>
+<signal name="NMI">
+<contactref element="U$1" pad="NMI"/>
+</signal>
+<signal name="RW">
+<contactref element="U$1" pad="RW"/>
+</signal>
+<signal name="PHI2">
+<contactref element="U$1" pad="PHI2"/>
+</signal>
+<signal name="A0">
+<contactref element="U$1" pad="A0"/>
+</signal>
+<signal name="A1">
+<contactref element="U$1" pad="A1"/>
+</signal>
+<signal name="A2">
+<contactref element="U$1" pad="A2"/>
+</signal>
+<signal name="A3">
+<contactref element="U$1" pad="A3"/>
+</signal>
+<signal name="A4">
+<contactref element="U$1" pad="A4"/>
+</signal>
+<signal name="A5">
+<contactref element="U$1" pad="A5"/>
+</signal>
+<signal name="A6">
+<contactref element="U$1" pad="A6"/>
+</signal>
+<signal name="A7">
+<contactref element="U$1" pad="A7"/>
+</signal>
+<signal name="A8">
+<contactref element="U$1" pad="A8"/>
+</signal>
+<signal name="A9">
+<contactref element="U$1" pad="A9"/>
+</signal>
+<signal name="A10">
+<contactref element="U$1" pad="A10"/>
+</signal>
+<signal name="A11">
+<contactref element="U$1" pad="A11"/>
+</signal>
+<signal name="A12">
+<contactref element="U$1" pad="A12"/>
+</signal>
+<signal name="A13">
+<contactref element="U$1" pad="A13"/>
+</signal>
+<signal name="A14">
+<contactref element="U$1" pad="A14"/>
+</signal>
+<signal name="A15">
+<contactref element="U$1" pad="A15"/>
+</signal>
+<signal name="D0" class="2">
+<contactref element="U$1" pad="D0"/>
+</signal>
+<signal name="D1" class="2">
+<contactref element="U$1" pad="D1"/>
+</signal>
+<signal name="D2" class="2">
+<contactref element="U$1" pad="D2"/>
+</signal>
+<signal name="D3" class="2">
+<contactref element="U$1" pad="D3"/>
+</signal>
+<signal name="D4" class="2">
+<contactref element="U$1" pad="D4"/>
+</signal>
+<signal name="D5" class="2">
+<contactref element="U$1" pad="D5"/>
+</signal>
+<signal name="D6" class="2">
+<contactref element="U$1" pad="D6"/>
+</signal>
+<signal name="READ">
+<contactref element="U$1" pad="READ"/>
+</signal>
+<signal name="WRITE">
+<contactref element="U$1" pad="WRITE"/>
+</signal>
+<signal name="D7" class="2">
+<contactref element="U$1" pad="D7"/>
+</signal>
+<signal name="A16">
+<contactref element="U$1" pad="A16"/>
+</signal>
+<signal name="A17">
+<contactref element="U$1" pad="A17"/>
+</signal>
+<signal name="A18">
+<contactref element="U$1" pad="A18"/>
+</signal>
+<signal name="A19">
+<contactref element="U$1" pad="A19"/>
+</signal>
+<signal name="N$2">
+<contactref element="U$1" pad="ROM_CS"/>
+</signal>
+<signal name="N$3">
+<contactref element="U$1" pad="RAM_CS"/>
+</signal>
+<signal name="N$4">
+<contactref element="U$1" pad="CS0"/>
+</signal>
+<signal name="N$5">
+<contactref element="U$1" pad="CS1"/>
+</signal>
+<signal name="N$6">
+<contactref element="U$1" pad="CS2"/>
+</signal>
+<signal name="N$7">
+<contactref element="U$1" pad="CS3"/>
+</signal>
+<signal name="N$8">
+<contactref element="U$1" pad="CSX1"/>
+</signal>
+<signal name="N$9">
+<contactref element="U$1" pad="CSX2"/>
+</signal>
+<signal name="N$10">
+<contactref element="U$1" pad="CSX3"/>
+</signal>
+<signal name="N$11">
+<contactref element="U$1" pad="CSX4"/>
+</signal>
+<signal name="N$12">
+<contactref element="U$1" pad="TX"/>
+</signal>
+<signal name="N$13">
+<contactref element="U$1" pad="RX"/>
+</signal>
+</signals>
+<mfgpreviewcolors>
+<mfgpreviewcolor name="soldermaskcolor" color="0xC8008000"/>
+<mfgpreviewcolor name="silkscreencolor" color="0xFFFEFEFE"/>
+<mfgpreviewcolor name="backgroundcolor" color="0xFF282828"/>
+<mfgpreviewcolor name="coppercolor" color="0xFFFFBF00"/>
+<mfgpreviewcolor name="substratecolor" color="0xFF786E46"/>
+</mfgpreviewcolors>
+<errors>
+<approved hash="4,1,2a2b0240291a9f76"/>
+<approved hash="4,1,b347eb28907d4613"/>
+<approved hash="4,1,c59f45ff9ebeacd3"/>
+<approved hash="4,1,ac809eeefdb36dd5"/>
+<approved hash="4,1,5f841714dc4c422f"/>
+<approved hash="4,1,7660e00d8b54a338"/>
+<approved hash="4,1,296a1905425ae031"/>
+<approved hash="4,1,d05db23181607109"/>
+<approved hash="4,1,6a42242eef0e476d"/>
+<approved hash="4,1,8d26ed4f8616f466"/>
+<approved hash="4,1,34282647251cd57f"/>
+<approved hash="4,1,8713ff7864220a4f"/>
+<approved hash="4,1,ddf03d98d6c8c4a0"/>
+<approved hash="4,1,be15e87973276b51"/>
+<approved hash="4,1,71084160abc049ab"/>
+<approved hash="4,1,b9e4fb8a68c918a4"/>
+<approved hash="4,1,3aee128139deafbd"/>
+<approved hash="4,1,93d1cdba16e4ee85"/>
+<approved hash="4,1,f4dbf4bb0fe11d8f"/>
+<approved hash="4,1,5db64fdaac825ce9"/>
+<approved hash="4,1,8eab06d48d8bf3e2"/>
+<approved hash="4,1,67ac11c33a9092fb"/>
+<approved hash="4,1,9897c8c4339691fb"/>
+<approved hash="4,1,c4ec368035d025bc"/>
+<approved hash="4,1,c199a3f6f0abe0dd"/>
+<approved hash="4,1,627c5a1c814437d7"/>
+<approved hash="4,1,9b791516de4df620"/>
+<approved hash="4,1,7c625c0d3752a539"/>
+<approved hash="4,1,e555d70614588430"/>
+<approved hash="4,1,365fae28d575fb1a"/>
+<approved hash="4,1,ef39d956a2061a14"/>
+<approved hash="4,1,a03f7050db0fb96e"/>
+<approved hash="4,1,6920ab48d8148867"/>
+<approved hash="4,1,97d68fb974e61ab5"/>
+<approved hash="4,1,155facb17fbcac4f"/>
+<approved hash="4,1,ced938b643ecbb9d"/>
+<approved hash="4,1,81c151acfa8958e7"/>
+<approved hash="4,1,c8be0ad2f98aa9e6"/>
+<approved hash="4,1,0bb2e3c3c892befa"/>
+<approved hash="4,1,a2949cfb6798fff3"/>
+<approved hash="4,16,296a1905425ae031"/>
+<approved hash="4,16,d05db23181607109"/>
+<approved hash="4,16,6a42242eef0e476d"/>
+<approved hash="4,16,8d26ed4f8616f466"/>
+<approved hash="4,16,34282647251cd57f"/>
+<approved hash="4,16,8713ff7864220a4f"/>
+<approved hash="4,16,be15e87973276b51"/>
+<approved hash="4,16,71084160abc049ab"/>
+<approved hash="4,16,b9e4fb8a68c918a4"/>
+<approved hash="4,16,3aee128139deafbd"/>
+<approved hash="4,16,93d1cdba16e4ee85"/>
+<approved hash="4,16,f4dbf4bb0fe11d8f"/>
+<approved hash="4,16,5db64fdaac825ce9"/>
+<approved hash="4,16,8eab06d48d8bf3e2"/>
+<approved hash="4,16,67ac11c33a9092fb"/>
+<approved hash="4,16,9897c8c4339691fb"/>
+<approved hash="4,16,c199a3f6f0abe0dd"/>
+<approved hash="4,16,627c5a1c814437d7"/>
+<approved hash="4,16,9b791516de4df620"/>
+<approved hash="4,16,7c625c0d3752a539"/>
+<approved hash="4,16,e555d70614588430"/>
+<approved hash="4,16,365fae28d575fb1a"/>
+<approved hash="4,16,ef39d956a2061a14"/>
+<approved hash="4,16,a03f7050db0fb96e"/>
+<approved hash="4,16,6920ab48d8148867"/>
+<approved hash="4,16,155facb17fbcac4f"/>
+<approved hash="4,16,2a2b0240291a9f76"/>
+<approved hash="4,16,b347eb28907d4613"/>
+<approved hash="4,16,ddf03d98d6c8c4a0"/>
+<approved hash="4,16,c4ec368035d025bc"/>
+<approved hash="4,16,97d68fb974e61ab5"/>
+<approved hash="4,16,ced938b643ecbb9d"/>
+<approved hash="4,16,81c151acfa8958e7"/>
+<approved hash="4,16,c8be0ad2f98aa9e6"/>
+<approved hash="4,16,0bb2e3c3c892befa"/>
+<approved hash="4,16,a2949cfb6798fff3"/>
+<approved hash="4,16,c59f45ff9ebeacd3"/>
+<approved hash="4,16,ac809eeefdb36dd5"/>
+<approved hash="4,16,5f841714dc4c422f"/>
+<approved hash="4,16,7660e00d8b54a338"/>
+</errors>
+</board>
+</drawing>
+</eagle>

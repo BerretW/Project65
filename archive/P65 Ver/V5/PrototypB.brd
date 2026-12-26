@@ -1,0 +1,3365 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.5.1">
+<drawing>
+<settings>
+<setting alwaysvectorfont="no"/>
+<setting verticaltext="up"/>
+</settings>
+<grid distance="25" unitdist="mil" unit="mm" style="lines" multiple="1" display="yes" altdistance="5" altunitdist="mil" altunit="mm"/>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="19" name="Unrouted" color="6" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="24" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="23" name="tOrigins" color="15" fill="1" visible="yes" active="yes"/>
+<layer number="24" name="bOrigins" color="15" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="29" name="tStop" color="7" fill="3" visible="no" active="yes"/>
+<layer number="30" name="bStop" color="7" fill="6" visible="no" active="yes"/>
+<layer number="31" name="tCream" color="7" fill="4" visible="no" active="yes"/>
+<layer number="32" name="bCream" color="7" fill="5" visible="no" active="yes"/>
+<layer number="33" name="tFinish" color="6" fill="3" visible="no" active="yes"/>
+<layer number="34" name="bFinish" color="6" fill="6" visible="no" active="yes"/>
+<layer number="35" name="tGlue" color="7" fill="4" visible="no" active="yes"/>
+<layer number="36" name="bGlue" color="7" fill="5" visible="no" active="yes"/>
+<layer number="37" name="tTest" color="7" fill="1" visible="no" active="yes"/>
+<layer number="38" name="bTest" color="7" fill="1" visible="no" active="yes"/>
+<layer number="39" name="tKeepout" color="4" fill="11" visible="yes" active="yes"/>
+<layer number="40" name="bKeepout" color="1" fill="11" visible="yes" active="yes"/>
+<layer number="41" name="tRestrict" color="4" fill="10" visible="yes" active="yes"/>
+<layer number="42" name="bRestrict" color="1" fill="10" visible="yes" active="yes"/>
+<layer number="43" name="vRestrict" color="2" fill="10" visible="no" active="yes"/>
+<layer number="44" name="Drills" color="7" fill="1" visible="no" active="yes"/>
+<layer number="45" name="Holes" color="7" fill="1" visible="no" active="yes"/>
+<layer number="46" name="Milling" color="3" fill="1" visible="no" active="yes"/>
+<layer number="47" name="Measures" color="7" fill="1" visible="no" active="yes"/>
+<layer number="48" name="Document" color="7" fill="1" visible="no" active="yes"/>
+<layer number="49" name="Reference" color="7" fill="1" visible="no" active="yes"/>
+<layer number="50" name="dxf" color="7" fill="1" visible="no" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="52" name="bDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="56" name="wert" color="7" fill="1" visible="no" active="no"/>
+<layer number="88" name="SimResults" color="9" fill="1" visible="no" active="no"/>
+<layer number="89" name="SimProbes" color="9" fill="1" visible="no" active="no"/>
+<layer number="90" name="Modules" color="5" fill="1" visible="no" active="no"/>
+<layer number="91" name="Nets" color="2" fill="1" visible="no" active="no"/>
+<layer number="92" name="Busses" color="1" fill="1" visible="no" active="no"/>
+<layer number="93" name="Pins" color="2" fill="1" visible="no" active="no"/>
+<layer number="94" name="Symbols" color="4" fill="1" visible="no" active="no"/>
+<layer number="95" name="Names" color="7" fill="1" visible="no" active="no"/>
+<layer number="96" name="Values" color="7" fill="1" visible="no" active="no"/>
+<layer number="97" name="Info" color="7" fill="1" visible="no" active="no"/>
+<layer number="98" name="Guide" color="6" fill="1" visible="no" active="no"/>
+<layer number="99" name="SpiceOrder" color="5" fill="1" visible="no" active="no"/>
+<layer number="100" name="Otwor_montazowy" color="6" fill="1" visible="yes" active="yes"/>
+<layer number="101" name="DOC" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="102" name="bot_pads" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="103" name="fp3" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="104" name="S_DOKU" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="105" name="Beschreib" color="9" fill="1" visible="no" active="no"/>
+<layer number="106" name="BGA-Top" color="4" fill="1" visible="no" active="no"/>
+<layer number="107" name="BD-Top" color="5" fill="1" visible="no" active="no"/>
+<layer number="108" name="fp8" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="109" name="fp9" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="110" name="fp0" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="116" name="Patch_BOT" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="121" name="tTestdril" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="122" name="bTestdril" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="123" name="tTestmark" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="124" name="bTestmark" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="131" name="tAdjust" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="132" name="bAdjust" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="151" name="HeatSink" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="199" name="Contour" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="200" name="200bmp" color="1" fill="10" visible="yes" active="yes"/>
+<layer number="201" name="201bmp" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="202" name="202bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="203" name="203bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="204" name="204bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="205" name="205bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="206" name="206bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="207" name="207bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="208" name="208bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="209" name="209bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="210" name="210bmp" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="250" name="Descript" color="3" fill="1" visible="no" active="no"/>
+<layer number="251" name="SMDround" color="12" fill="11" visible="no" active="no"/>
+<layer number="254" name="OrgLBR" color="13" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="100" y2="0" width="0" layer="20"/>
+<wire x1="100" y1="0" x2="100" y2="80" width="0" layer="20"/>
+<wire x1="100" y1="80" x2="0" y2="80" width="0" layer="20"/>
+<wire x1="0" y1="80" x2="0" y2="0" width="0" layer="20"/>
+<hole x="2.54" y="77.47" drill="2"/>
+<hole x="97.155" y="77.47" drill="2"/>
+<hole x="22.225" y="7.62" drill="2"/>
+<hole x="73.66" y="7.62" drill="2"/>
+<text x="8.255" y="75.565" size="1.4224" layer="25" rot="R90">GND</text>
+<text x="93.98" y="73.66" size="1.4224" layer="25" rot="R90">GND</text>
+<text x="92.075" y="73.66" size="1.4224" layer="25" rot="R90">+5V</text>
+<text x="5.715" y="74.295" size="1.4224" layer="25" rot="R90">+5V</text>
+<text x="10.795" y="12.7" size="1.4224" layer="25" rot="R90">A0</text>
+<text x="13.335" y="12.7" size="1.4224" layer="25" rot="R90">A1</text>
+<text x="15.875" y="12.7" size="1.4224" layer="25" rot="R90">A2</text>
+<text x="18.415" y="12.7" size="1.4224" layer="25" rot="R90">A3</text>
+<text x="20.955" y="12.7" size="1.4224" layer="25" rot="R90">A4</text>
+<text x="23.495" y="12.7" size="1.4224" layer="25" rot="R90">A5</text>
+<text x="26.035" y="12.7" size="1.4224" layer="25" rot="R90">A6</text>
+<text x="28.575" y="12.7" size="1.4224" layer="25" rot="R90">A7</text>
+<text x="33.655" y="12.065" size="1.4224" layer="25" rot="R90">D1</text>
+<text x="31.115" y="12.065" size="1.4224" layer="25" rot="R90">D0</text>
+<text x="36.195" y="12.065" size="1.4224" layer="25" rot="R90">D2</text>
+<text x="38.735" y="12.065" size="1.4224" layer="25" rot="R90">D3</text>
+<text x="41.275" y="12.065" size="1.4224" layer="25" rot="R90">D4</text>
+<text x="43.815" y="12.065" size="1.4224" layer="25" rot="R90">D5</text>
+<text x="46.355" y="12.065" size="1.4224" layer="25" rot="R90">D6</text>
+<text x="48.895" y="12.065" size="1.4224" layer="25" rot="R90">D7</text>
+<text x="10.795" y="14.605" size="1.4224" layer="26" rot="MR270">A0</text>
+<text x="13.335" y="14.605" size="1.4224" layer="26" rot="MR270">A1</text>
+<text x="15.875" y="14.605" size="1.4224" layer="26" rot="MR270">A2</text>
+<text x="18.415" y="14.605" size="1.4224" layer="26" rot="MR270">A3</text>
+<text x="20.955" y="14.605" size="1.4224" layer="26" rot="MR270">A4</text>
+<text x="23.495" y="14.605" size="1.4224" layer="26" rot="MR270">A5</text>
+<text x="26.035" y="14.605" size="1.4224" layer="26" rot="MR270">A6</text>
+<text x="28.575" y="14.605" size="1.4224" layer="26" rot="MR270">A7</text>
+<text x="31.115" y="14.605" size="1.4224" layer="26" rot="MR270">D0</text>
+<text x="33.655" y="14.605" size="1.4224" layer="26" rot="MR270">D1</text>
+<text x="36.195" y="14.605" size="1.4224" layer="26" rot="MR270">D2</text>
+<text x="38.735" y="14.605" size="1.4224" layer="26" rot="MR270">D3</text>
+<text x="41.275" y="14.605" size="1.4224" layer="26" rot="MR270">D4</text>
+<text x="43.815" y="14.605" size="1.4224" layer="26" rot="MR270">D5</text>
+<text x="46.355" y="14.605" size="1.4224" layer="26" rot="MR270">D6</text>
+<text x="48.895" y="14.605" size="1.4224" layer="26" rot="MR270">D7</text>
+<text x="5.715" y="14.605" size="1.4224" layer="26" rot="MR270">+5V</text>
+<text x="8.255" y="14.605" size="1.4224" layer="26" rot="MR270">GND</text>
+<text x="94.615" y="14.605" size="1.4224" layer="26" rot="MR270">GND</text>
+<text x="92.075" y="14.605" size="1.4224" layer="26" rot="MR270">+5V</text>
+</plain>
+<libraries>
+<library name="TiRoRiN_Libs">
+<packages>
+<package name="2X39">
+<smd name="+5V" x="-48.26" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="2" x="-48.26" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="GND" x="-45.72" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="4" x="-45.72" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="RESET" x="-43.18" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="6" x="-43.18" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="CLK" x="-40.64" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="8" x="-40.64" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="IRQ" x="-38.1" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="10" x="-38.1" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="NMI" x="-35.56" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="12" x="-35.56" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="RW" x="-33.02" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="14" x="-33.02" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="PHI2" x="-30.48" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="16" x="-30.48" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A0" x="-27.94" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="18" x="-27.94" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A1" x="-25.4" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="20" x="-25.4" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A2" x="-22.86" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="22" x="-22.86" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A3" x="-20.32" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="24" x="-20.32" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A4" x="-17.78" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="26" x="-17.78" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A5" x="-15.24" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="28" x="-15.24" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A6" x="-12.7" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="30" x="-12.7" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A7" x="-10.16" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="32" x="-10.16" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A8" x="-7.62" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="34" x="-7.62" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A9" x="-5.08" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="36" x="-5.08" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A10" x="-2.54" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="38" x="-2.54" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A11" x="0" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="40" x="0" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A12" x="2.54" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="42" x="2.54" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A13" x="5.08" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="44" x="5.08" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A14" x="7.62" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="46" x="7.62" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A15" x="10.16" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="48" x="10.16" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A16" x="12.7" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A23" x="12.7" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A17" x="15.24" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A22" x="15.24" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A18" x="17.78" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A21" x="17.78" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="A19" x="20.32" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="A20" x="20.32" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D0" x="22.86" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D15" x="22.86" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D1" x="25.4" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D14" x="25.4" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D2" x="27.94" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D13" x="27.94" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D3" x="30.48" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D12" x="30.48" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D4" x="33.02" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D11" x="33.02" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D5" x="35.56" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D10" x="35.56" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D6" x="38.1" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D9" x="38.1" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="D7" x="40.64" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="D8" x="40.64" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="GNDA" x="43.18" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="74" x="43.18" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="READ" x="45.72" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="76" x="45.72" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<smd name="WRITE" x="48.26" y="0" dx="2.54" dy="1.27" layer="1" roundness="43" rot="R90"/>
+<smd name="78" x="48.26" y="0" dx="2.54" dy="1.27" layer="16" roundness="43" rot="R90"/>
+<text x="-45.72" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">GND</text>
+<text x="-43.18" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">RESET</text>
+<text x="-40.64" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">CLK</text>
+<text x="-38.1" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">IRQ</text>
+<text x="-35.56" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">NMI</text>
+<text x="-33.02" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">R/W</text>
+<text x="-30.48" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">PHI2O</text>
+<text x="-27.94" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A0</text>
+<text x="-25.4" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A1</text>
+<text x="-22.86" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A2</text>
+<text x="-20.32" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A3</text>
+<text x="-17.78" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A4</text>
+<text x="-15.24" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A5</text>
+<text x="-12.7" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A6</text>
+<text x="-10.16" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A7</text>
+<text x="-7.62" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A8</text>
+<text x="-5.08" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A9</text>
+<text x="-2.54" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A10</text>
+<text x="0" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A11</text>
+<text x="2.54" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A12</text>
+<text x="5.08" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A13</text>
+<text x="7.62" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A14</text>
+<text x="10.16" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A15</text>
+<text x="12.7" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A16</text>
+<text x="15.24" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A17</text>
+<text x="17.78" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A18</text>
+<text x="20.32" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">A19</text>
+<text x="22.86" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D0</text>
+<text x="25.4" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D1</text>
+<text x="27.94" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D2</text>
+<text x="30.48" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D3</text>
+<text x="33.02" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D4</text>
+<text x="35.56" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D5</text>
+<text x="38.1" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D6</text>
+<text x="40.64" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">D7</text>
+<text x="43.18" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">GND</text>
+<text x="45.72" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">READ</text>
+<text x="48.26" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">WRITE</text>
+<text x="-48.26" y="2.54" size="1.27" layer="25" rot="R90" align="center-left">+5V</text>
+<text x="20.32" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A20</text>
+<text x="17.78" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A21</text>
+<text x="15.24" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A22</text>
+<text x="12.7" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">A23</text>
+<text x="40.64" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D8</text>
+<text x="38.1" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D9</text>
+<text x="35.56" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D10</text>
+<text x="33.02" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D11</text>
+<text x="30.48" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D12</text>
+<text x="27.94" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D13</text>
+<text x="25.4" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D14</text>
+<text x="22.86" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">D15</text>
+<text x="-48.26" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">ROM_CS</text>
+<text x="-45.72" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">RAM_CS</text>
+<text x="-43.18" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">VIA</text>
+<text x="-40.64" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS0</text>
+<text x="-38.1" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS1</text>
+<text x="-35.56" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">CS2</text>
+<text x="-33.02" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">USER1</text>
+<text x="-30.48" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">USER2</text>
+<text x="-27.94" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">USER3</text>
+<text x="-25.4" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">USER4</text>
+<text x="45.72" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">RX</text>
+<text x="48.26" y="2.54" size="1.27" layer="26" rot="MR90" align="center-left">TX</text>
+</package>
+</packages>
+</library>
+</libraries>
+<attributes>
+</attributes>
+<variantdefs>
+</variantdefs>
+<classes>
+<class number="0" name="default" width="0.1524" drill="0.6604">
+<clearance class="0" value="0.254"/>
+</class>
+<class number="1" name="power" width="0.762" drill="0.6604">
+<clearance class="0" value="0.381"/>
+<clearance class="1" value="0.381"/>
+</class>
+<class number="2" name="data" width="0.381" drill="0.6604">
+<clearance class="0" value="0.254"/>
+<clearance class="1" value="0.254"/>
+<clearance class="2" value="0.254"/>
+</class>
+</classes>
+<designrules name="default">
+<description language="de">&lt;b&gt;EAGLE Design Rules&lt;/b&gt;
+&lt;p&gt;
+Die Standard-Design-Rules sind so gewählt, dass sie für 
+die meisten Anwendungen passen. Sollte ihre Platine 
+besondere Anforderungen haben, treffen Sie die erforderlichen
+Einstellungen hier und speichern die Design Rules unter 
+einem neuen Namen ab.</description>
+<description language="en">&lt;b&gt;EAGLE Design Rules&lt;/b&gt;
+&lt;p&gt;
+The default Design Rules have been set to cover
+a wide range of applications. Your particular design
+may have different requirements, so please make the
+necessary adjustments and save your customized
+design rules under a new name.</description>
+<param name="layerSetup" value="(1*16)"/>
+<param name="mtCopper" value="0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm"/>
+<param name="mtIsolate" value="1.5mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm"/>
+<param name="mdWireWire" value="6mil"/>
+<param name="mdWirePad" value="6mil"/>
+<param name="mdWireVia" value="6mil"/>
+<param name="mdPadPad" value="6mil"/>
+<param name="mdPadVia" value="6mil"/>
+<param name="mdViaVia" value="6mil"/>
+<param name="mdSmdPad" value="6mil"/>
+<param name="mdSmdVia" value="6mil"/>
+<param name="mdSmdSmd" value="6mil"/>
+<param name="mdViaViaSameLayer" value="6mil"/>
+<param name="mnLayersViaInSmd" value="2"/>
+<param name="mdCopperDimension" value="40mil"/>
+<param name="mdDrill" value="6mil"/>
+<param name="mdSmdStop" value="0mil"/>
+<param name="msWidth" value="6mil"/>
+<param name="msDrill" value="0.35mm"/>
+<param name="msMicroVia" value="9.99mm"/>
+<param name="msBlindViaRatio" value="0.5"/>
+<param name="rvPadTop" value="0.25"/>
+<param name="rvPadInner" value="0.25"/>
+<param name="rvPadBottom" value="0.25"/>
+<param name="rvViaOuter" value="0.25"/>
+<param name="rvViaInner" value="0.25"/>
+<param name="rvMicroViaOuter" value="0.25"/>
+<param name="rvMicroViaInner" value="0.25"/>
+<param name="rlMinPadTop" value="10mil"/>
+<param name="rlMaxPadTop" value="20mil"/>
+<param name="rlMinPadInner" value="10mil"/>
+<param name="rlMaxPadInner" value="20mil"/>
+<param name="rlMinPadBottom" value="10mil"/>
+<param name="rlMaxPadBottom" value="20mil"/>
+<param name="rlMinViaOuter" value="8mil"/>
+<param name="rlMaxViaOuter" value="20mil"/>
+<param name="rlMinViaInner" value="8mil"/>
+<param name="rlMaxViaInner" value="20mil"/>
+<param name="rlMinMicroViaOuter" value="4mil"/>
+<param name="rlMaxMicroViaOuter" value="20mil"/>
+<param name="rlMinMicroViaInner" value="4mil"/>
+<param name="rlMaxMicroViaInner" value="20mil"/>
+<param name="psTop" value="-1"/>
+<param name="psBottom" value="-1"/>
+<param name="psFirst" value="-1"/>
+<param name="psElongationLong" value="100"/>
+<param name="psElongationOffset" value="100"/>
+<param name="mvStopFrame" value="1"/>
+<param name="mvCreamFrame" value="0"/>
+<param name="mlMinStopFrame" value="4mil"/>
+<param name="mlMaxStopFrame" value="4mil"/>
+<param name="mlMinCreamFrame" value="0mil"/>
+<param name="mlMaxCreamFrame" value="0mil"/>
+<param name="mlViaStopLimit" value="0mil"/>
+<param name="srRoundness" value="0"/>
+<param name="srMinRoundness" value="0mil"/>
+<param name="srMaxRoundness" value="0mil"/>
+<param name="slThermalIsolate" value="10mil"/>
+<param name="slThermalsForVias" value="0"/>
+<param name="dpMaxLengthDifference" value="10mm"/>
+<param name="dpGapFactor" value="2.5"/>
+<param name="checkAngle" value="0"/>
+<param name="checkFont" value="1"/>
+<param name="checkRestrict" value="1"/>
+<param name="checkStop" value="0"/>
+<param name="checkValues" value="0"/>
+<param name="checkNames" value="1"/>
+<param name="checkWireStubs" value="1"/>
+<param name="checkPolygonWidth" value="0"/>
+<param name="useDiameter" value="13"/>
+<param name="maxErrors" value="50"/>
+</designrules>
+<autorouter>
+<pass name="Default">
+<param name="RoutingGrid" value="50mil"/>
+<param name="AutoGrid" value="1"/>
+<param name="Efforts" value="1"/>
+<param name="TopRouterVariant" value="1"/>
+<param name="tpViaShape" value="round"/>
+<param name="PrefDir.1" value="|"/>
+<param name="PrefDir.2" value="0"/>
+<param name="PrefDir.3" value="0"/>
+<param name="PrefDir.4" value="0"/>
+<param name="PrefDir.5" value="0"/>
+<param name="PrefDir.6" value="0"/>
+<param name="PrefDir.7" value="0"/>
+<param name="PrefDir.8" value="0"/>
+<param name="PrefDir.9" value="0"/>
+<param name="PrefDir.10" value="0"/>
+<param name="PrefDir.11" value="0"/>
+<param name="PrefDir.12" value="0"/>
+<param name="PrefDir.13" value="0"/>
+<param name="PrefDir.14" value="0"/>
+<param name="PrefDir.15" value="0"/>
+<param name="PrefDir.16" value="-"/>
+<param name="cfVia" value="8"/>
+<param name="cfNonPref" value="5"/>
+<param name="cfChangeDir" value="2"/>
+<param name="cfOrthStep" value="2"/>
+<param name="cfDiagStep" value="3"/>
+<param name="cfExtdStep" value="0"/>
+<param name="cfBonusStep" value="1"/>
+<param name="cfMalusStep" value="1"/>
+<param name="cfPadImpact" value="4"/>
+<param name="cfSmdImpact" value="4"/>
+<param name="cfBusImpact" value="0"/>
+<param name="cfHugging" value="3"/>
+<param name="cfAvoid" value="4"/>
+<param name="cfPolygon" value="10"/>
+<param name="cfBase.1" value="0"/>
+<param name="cfBase.2" value="1"/>
+<param name="cfBase.3" value="1"/>
+<param name="cfBase.4" value="1"/>
+<param name="cfBase.5" value="1"/>
+<param name="cfBase.6" value="1"/>
+<param name="cfBase.7" value="1"/>
+<param name="cfBase.8" value="1"/>
+<param name="cfBase.9" value="1"/>
+<param name="cfBase.10" value="1"/>
+<param name="cfBase.11" value="1"/>
+<param name="cfBase.12" value="1"/>
+<param name="cfBase.13" value="1"/>
+<param name="cfBase.14" value="1"/>
+<param name="cfBase.15" value="1"/>
+<param name="cfBase.16" value="0"/>
+<param name="mnVias" value="20"/>
+<param name="mnSegments" value="9999"/>
+<param name="mnExtdSteps" value="9999"/>
+<param name="mnRipupLevel" value="10"/>
+<param name="mnRipupSteps" value="100"/>
+<param name="mnRipupTotal" value="100"/>
+</pass>
+<pass name="Follow-me" refer="Default" active="yes">
+</pass>
+<pass name="Busses" refer="Default" active="yes">
+<param name="cfNonPref" value="4"/>
+<param name="cfBusImpact" value="4"/>
+<param name="cfHugging" value="0"/>
+<param name="mnVias" value="0"/>
+</pass>
+<pass name="Route" refer="Default" active="yes">
+</pass>
+<pass name="Optimize1" refer="Default" active="yes">
+<param name="cfVia" value="99"/>
+<param name="cfExtdStep" value="10"/>
+<param name="cfHugging" value="1"/>
+<param name="mnExtdSteps" value="1"/>
+<param name="mnRipupLevel" value="0"/>
+</pass>
+<pass name="Optimize2" refer="Optimize1" active="yes">
+<param name="cfNonPref" value="0"/>
+<param name="cfChangeDir" value="6"/>
+<param name="cfExtdStep" value="0"/>
+<param name="cfBonusStep" value="2"/>
+<param name="cfMalusStep" value="2"/>
+<param name="cfPadImpact" value="2"/>
+<param name="cfSmdImpact" value="2"/>
+<param name="cfHugging" value="0"/>
+</pass>
+<pass name="Optimize3" refer="Optimize2" active="yes">
+<param name="cfChangeDir" value="8"/>
+<param name="cfPadImpact" value="0"/>
+<param name="cfSmdImpact" value="0"/>
+</pass>
+<pass name="Optimize4" refer="Optimize3" active="yes">
+<param name="cfChangeDir" value="25"/>
+</pass>
+</autorouter>
+<elements>
+<element name="U$1" library="TiRoRiN_Libs" package="2X39" value="P65CONNECTOR" x="50.165" y="2.54" smashed="yes"/>
+</elements>
+<signals>
+<signal name="N$3">
+<via x="12.7" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$4">
+<via x="15.24" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$5">
+<via x="17.78" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$6">
+<via x="20.32" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$7">
+<via x="22.86" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$8">
+<via x="25.4" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$9">
+<via x="27.94" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$10">
+<via x="30.48" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$11">
+<via x="33.02" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$12">
+<via x="35.56" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$13">
+<via x="38.1" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$14">
+<via x="40.64" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$15">
+<via x="43.18" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$16">
+<via x="45.72" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$17">
+<via x="48.26" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$18">
+<via x="50.8" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$19">
+<via x="53.34" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$20">
+<via x="55.88" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$21">
+<via x="58.42" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$22">
+<via x="60.96" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$23">
+<via x="63.5" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$24">
+<via x="66.04" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$25">
+<via x="68.58" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$26">
+<via x="71.12" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$27">
+<via x="73.66" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$28">
+<via x="76.2" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$29">
+<via x="78.74" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$30">
+<via x="81.28" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$31">
+<via x="83.82" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$32">
+<via x="5.08" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$33">
+<via x="7.62" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="7.62" y1="71.755" x2="7.62" y2="74.93" width="0.508" layer="16"/>
+<wire x1="7.62" y1="74.93" x2="10.16" y2="77.47" width="0.508" layer="16"/>
+<wire x1="10.16" y1="77.47" x2="89.535" y2="77.47" width="0.508" layer="16"/>
+<wire x1="93.98" y1="73.025" x2="93.98" y2="15.875" width="0.508" layer="16"/>
+<wire x1="89.535" y1="77.47" x2="93.98" y2="73.025" width="0.508" layer="16"/>
+</signal>
+<signal name="N$34">
+<via x="12.7" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$35">
+<via x="15.24" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$36">
+<via x="17.78" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$37">
+<via x="20.32" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$38">
+<via x="22.86" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$39">
+<via x="25.4" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$40">
+<via x="27.94" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$41">
+<via x="30.48" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$42">
+<via x="33.02" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$43">
+<via x="35.56" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$44">
+<via x="38.1" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$45">
+<via x="40.64" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$46">
+<via x="43.18" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$47">
+<via x="45.72" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$48">
+<via x="48.26" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$49">
+<via x="50.8" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$50">
+<via x="53.34" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$51">
+<via x="55.88" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$52">
+<via x="58.42" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$53">
+<via x="60.96" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$54">
+<via x="63.5" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$55">
+<via x="66.04" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$56">
+<via x="68.58" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$57">
+<via x="71.12" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$58">
+<via x="73.66" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$59">
+<via x="76.2" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$60">
+<via x="78.74" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$61">
+<via x="81.28" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$62">
+<via x="83.82" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$63">
+<via x="5.08" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$64">
+<via x="7.62" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$65">
+<via x="12.7" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$66">
+<via x="15.24" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$67">
+<via x="17.78" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$68">
+<via x="20.32" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$69">
+<via x="22.86" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$70">
+<via x="25.4" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$71">
+<via x="27.94" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$72">
+<via x="30.48" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$73">
+<via x="33.02" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$74">
+<via x="35.56" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$75">
+<via x="38.1" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$76">
+<via x="40.64" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$77">
+<via x="43.18" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$78">
+<via x="45.72" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$79">
+<via x="48.26" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$80">
+<via x="50.8" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$81">
+<via x="53.34" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$82">
+<via x="55.88" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$83">
+<via x="58.42" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$84">
+<via x="60.96" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$85">
+<via x="63.5" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$86">
+<via x="66.04" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$87">
+<via x="68.58" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$88">
+<via x="71.12" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$89">
+<via x="73.66" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$90">
+<via x="76.2" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$91">
+<via x="78.74" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$92">
+<via x="81.28" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$93">
+<via x="83.82" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$94">
+<via x="5.08" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$95">
+<via x="7.62" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$96">
+<via x="12.7" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$97">
+<via x="15.24" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$98">
+<via x="17.78" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$99">
+<via x="20.32" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$100">
+<via x="22.86" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$101">
+<via x="25.4" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$102">
+<via x="27.94" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$103">
+<via x="30.48" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$104">
+<via x="33.02" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$105">
+<via x="35.56" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$106">
+<via x="38.1" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$107">
+<via x="40.64" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$108">
+<via x="43.18" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$109">
+<via x="45.72" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$110">
+<via x="48.26" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$111">
+<via x="50.8" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$112">
+<via x="53.34" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$113">
+<via x="55.88" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$114">
+<via x="58.42" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$115">
+<via x="60.96" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$116">
+<via x="63.5" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$117">
+<via x="66.04" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$118">
+<via x="68.58" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$119">
+<via x="71.12" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$120">
+<via x="73.66" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$121">
+<via x="76.2" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$122">
+<via x="78.74" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$123">
+<via x="81.28" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$124">
+<via x="83.82" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$125">
+<via x="5.08" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$126">
+<via x="7.62" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$127">
+<via x="12.7" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$128">
+<via x="15.24" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$129">
+<via x="17.78" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$130">
+<via x="20.32" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$131">
+<via x="22.86" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$132">
+<via x="25.4" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$133">
+<via x="27.94" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$134">
+<via x="30.48" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$135">
+<via x="33.02" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$136">
+<via x="35.56" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$137">
+<via x="38.1" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$138">
+<via x="40.64" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$139">
+<via x="43.18" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$140">
+<via x="45.72" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$141">
+<via x="48.26" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$142">
+<via x="50.8" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$143">
+<via x="53.34" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$144">
+<via x="55.88" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$145">
+<via x="58.42" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$146">
+<via x="60.96" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$147">
+<via x="63.5" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$148">
+<via x="66.04" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$149">
+<via x="68.58" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$150">
+<via x="71.12" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$151">
+<via x="73.66" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$152">
+<via x="76.2" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$153">
+<via x="78.74" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$154">
+<via x="81.28" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$155">
+<via x="83.82" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$156">
+<via x="5.08" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$157">
+<via x="7.62" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$158">
+<via x="12.7" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$159">
+<via x="15.24" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$160">
+<via x="17.78" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$161">
+<via x="20.32" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$162">
+<via x="22.86" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$163">
+<via x="25.4" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$164">
+<via x="27.94" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$165">
+<via x="30.48" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$166">
+<via x="33.02" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$167">
+<via x="35.56" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$168">
+<via x="38.1" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$169">
+<via x="40.64" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$170">
+<via x="43.18" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$171">
+<via x="45.72" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$172">
+<via x="48.26" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$173">
+<via x="50.8" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$174">
+<via x="53.34" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$175">
+<via x="55.88" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$176">
+<via x="58.42" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$177">
+<via x="60.96" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$178">
+<via x="63.5" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$179">
+<via x="66.04" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$180">
+<via x="68.58" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$181">
+<via x="71.12" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$182">
+<via x="73.66" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$183">
+<via x="76.2" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$184">
+<via x="78.74" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$185">
+<via x="81.28" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$186">
+<via x="83.82" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$187">
+<via x="5.08" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$188">
+<via x="7.62" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$189">
+<via x="12.7" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$190">
+<via x="15.24" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$191">
+<via x="17.78" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$192">
+<via x="20.32" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$193">
+<via x="22.86" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$194">
+<via x="25.4" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$195">
+<via x="27.94" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$196">
+<via x="30.48" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$197">
+<via x="33.02" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$198">
+<via x="35.56" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$199">
+<via x="38.1" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$200">
+<via x="40.64" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$201">
+<via x="43.18" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$202">
+<via x="45.72" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$203">
+<via x="48.26" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$204">
+<via x="50.8" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$205">
+<via x="53.34" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$206">
+<via x="55.88" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$207">
+<via x="58.42" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$208">
+<via x="60.96" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$209">
+<via x="63.5" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$210">
+<via x="66.04" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$211">
+<via x="68.58" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$212">
+<via x="71.12" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$213">
+<via x="73.66" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$214">
+<via x="76.2" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$215">
+<via x="78.74" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$216">
+<via x="81.28" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$217">
+<via x="83.82" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$218">
+<via x="5.08" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$219">
+<via x="7.62" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$220">
+<via x="12.7" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$221">
+<via x="15.24" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$222">
+<via x="17.78" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$223">
+<via x="20.32" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$224">
+<via x="22.86" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$225">
+<via x="25.4" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$226">
+<via x="27.94" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$227">
+<via x="30.48" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$228">
+<via x="33.02" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$229">
+<via x="35.56" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$230">
+<via x="38.1" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$231">
+<via x="40.64" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$232">
+<via x="43.18" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$233">
+<via x="45.72" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$234">
+<via x="48.26" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$235">
+<via x="50.8" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$236">
+<via x="53.34" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$237">
+<via x="55.88" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$238">
+<via x="58.42" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$239">
+<via x="60.96" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$240">
+<via x="63.5" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$241">
+<via x="66.04" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$242">
+<via x="68.58" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$243">
+<via x="71.12" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$244">
+<via x="73.66" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$245">
+<via x="76.2" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$246">
+<via x="78.74" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$247">
+<via x="81.28" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$248">
+<via x="83.82" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$249">
+<via x="5.08" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$250">
+<via x="7.62" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$251">
+<via x="12.7" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$252">
+<via x="15.24" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$253">
+<via x="17.78" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$254">
+<via x="20.32" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$255">
+<via x="22.86" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$256">
+<via x="25.4" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$257">
+<via x="27.94" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$258">
+<via x="30.48" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$259">
+<via x="33.02" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$260">
+<via x="35.56" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$261">
+<via x="38.1" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$262">
+<via x="40.64" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$263">
+<via x="43.18" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$264">
+<via x="45.72" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$265">
+<via x="48.26" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$266">
+<via x="50.8" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$267">
+<via x="53.34" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$268">
+<via x="55.88" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$269">
+<via x="58.42" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$270">
+<via x="60.96" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$271">
+<via x="63.5" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$272">
+<via x="66.04" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$273">
+<via x="68.58" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$274">
+<via x="71.12" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$275">
+<via x="73.66" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$276">
+<via x="76.2" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$277">
+<via x="78.74" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$278">
+<via x="81.28" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$279">
+<via x="83.82" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$280">
+<via x="5.08" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$281">
+<via x="7.62" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$282">
+<via x="12.7" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$283">
+<via x="15.24" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$284">
+<via x="17.78" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$285">
+<via x="20.32" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$286">
+<via x="22.86" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$287">
+<via x="25.4" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$288">
+<via x="27.94" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$289">
+<via x="30.48" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$290">
+<via x="33.02" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$291">
+<via x="35.56" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$292">
+<via x="38.1" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$293">
+<via x="40.64" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$294">
+<via x="43.18" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$295">
+<via x="45.72" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$296">
+<via x="48.26" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$297">
+<via x="50.8" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$298">
+<via x="53.34" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$299">
+<via x="55.88" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$300">
+<via x="58.42" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$301">
+<via x="60.96" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$302">
+<via x="63.5" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$303">
+<via x="66.04" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$304">
+<via x="68.58" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$305">
+<via x="71.12" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$306">
+<via x="73.66" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$307">
+<via x="76.2" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$308">
+<via x="78.74" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$309">
+<via x="81.28" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$310">
+<via x="83.82" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$311">
+<via x="5.08" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$312">
+<via x="7.62" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$313">
+<via x="12.7" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$314">
+<via x="15.24" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$315">
+<via x="17.78" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$316">
+<via x="20.32" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$317">
+<via x="22.86" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$318">
+<via x="25.4" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$319">
+<via x="27.94" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$320">
+<via x="30.48" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$321">
+<via x="33.02" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$322">
+<via x="35.56" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$323">
+<via x="38.1" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$324">
+<via x="40.64" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$325">
+<via x="43.18" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$326">
+<via x="45.72" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$327">
+<via x="48.26" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$328">
+<via x="50.8" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$329">
+<via x="53.34" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$330">
+<via x="55.88" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$331">
+<via x="58.42" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$332">
+<via x="60.96" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$333">
+<via x="63.5" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$334">
+<via x="66.04" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$335">
+<via x="68.58" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$336">
+<via x="71.12" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$337">
+<via x="73.66" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$338">
+<via x="76.2" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$339">
+<via x="78.74" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$340">
+<via x="81.28" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$341">
+<via x="83.82" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$342">
+<via x="5.08" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$343">
+<via x="7.62" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$344">
+<via x="12.7" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$345">
+<via x="15.24" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$346">
+<via x="17.78" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$347">
+<via x="20.32" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$348">
+<via x="22.86" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$349">
+<via x="25.4" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$350">
+<via x="27.94" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$351">
+<via x="30.48" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$352">
+<via x="33.02" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$353">
+<via x="35.56" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$354">
+<via x="38.1" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$355">
+<via x="40.64" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$356">
+<via x="43.18" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$357">
+<via x="45.72" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$358">
+<via x="48.26" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$359">
+<via x="50.8" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$360">
+<via x="53.34" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$361">
+<via x="55.88" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$362">
+<via x="58.42" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$363">
+<via x="60.96" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$364">
+<via x="63.5" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$365">
+<via x="66.04" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$366">
+<via x="68.58" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$367">
+<via x="71.12" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$368">
+<via x="73.66" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$369">
+<via x="76.2" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$370">
+<via x="78.74" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$371">
+<via x="81.28" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$372">
+<via x="83.82" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$373">
+<via x="5.08" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$374">
+<via x="7.62" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$375">
+<via x="12.7" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$376">
+<via x="15.24" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$377">
+<via x="17.78" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$378">
+<via x="20.32" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$379">
+<via x="22.86" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$380">
+<via x="25.4" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$381">
+<via x="27.94" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$382">
+<via x="30.48" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$383">
+<via x="33.02" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$384">
+<via x="35.56" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$385">
+<via x="38.1" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$386">
+<via x="40.64" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$387">
+<via x="43.18" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$388">
+<via x="45.72" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$389">
+<via x="48.26" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$390">
+<via x="50.8" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$391">
+<via x="53.34" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$392">
+<via x="55.88" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$393">
+<via x="58.42" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$394">
+<via x="60.96" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$395">
+<via x="63.5" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$396">
+<via x="66.04" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$397">
+<via x="68.58" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$398">
+<via x="71.12" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$399">
+<via x="73.66" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$400">
+<via x="76.2" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$401">
+<via x="78.74" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$402">
+<via x="81.28" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$403">
+<via x="83.82" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$404">
+<via x="5.08" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$405">
+<via x="7.62" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$406">
+<via x="12.7" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$407">
+<via x="15.24" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$408">
+<via x="17.78" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$409">
+<via x="20.32" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$410">
+<via x="22.86" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$411">
+<via x="25.4" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$412">
+<via x="27.94" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$413">
+<via x="30.48" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$414">
+<via x="33.02" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$415">
+<via x="35.56" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$416">
+<via x="38.1" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$417">
+<via x="40.64" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$418">
+<via x="43.18" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$419">
+<via x="45.72" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$420">
+<via x="48.26" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$421">
+<via x="50.8" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$422">
+<via x="53.34" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$423">
+<via x="55.88" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$424">
+<via x="58.42" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$425">
+<via x="60.96" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$426">
+<via x="63.5" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$427">
+<via x="66.04" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$428">
+<via x="68.58" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$429">
+<via x="71.12" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$430">
+<via x="73.66" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$431">
+<via x="76.2" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$432">
+<via x="78.74" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$433">
+<via x="81.28" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$434">
+<via x="83.82" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$435">
+<via x="5.08" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$436">
+<via x="7.62" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$437">
+<via x="12.7" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$438">
+<via x="15.24" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$439">
+<via x="17.78" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$440">
+<via x="20.32" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$441">
+<via x="22.86" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$442">
+<via x="25.4" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$443">
+<via x="27.94" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$444">
+<via x="30.48" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$445">
+<via x="33.02" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$446">
+<via x="35.56" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$447">
+<via x="38.1" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$448">
+<via x="40.64" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$449">
+<via x="43.18" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$450">
+<via x="45.72" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$451">
+<via x="48.26" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$452">
+<via x="50.8" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$453">
+<via x="53.34" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$454">
+<via x="55.88" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$455">
+<via x="58.42" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$456">
+<via x="60.96" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$457">
+<via x="63.5" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$458">
+<via x="66.04" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$459">
+<via x="68.58" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$460">
+<via x="71.12" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$461">
+<via x="73.66" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$462">
+<via x="76.2" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$463">
+<via x="78.74" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$464">
+<via x="81.28" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$465">
+<via x="83.82" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$466">
+<via x="5.08" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$467">
+<via x="7.62" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$468">
+<via x="12.7" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$469">
+<via x="15.24" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$470">
+<via x="17.78" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$471">
+<via x="20.32" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$472">
+<via x="22.86" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$473">
+<via x="25.4" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$474">
+<via x="27.94" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$475">
+<via x="30.48" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$476">
+<via x="33.02" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$477">
+<via x="35.56" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$478">
+<via x="38.1" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$479">
+<via x="40.64" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$480">
+<via x="43.18" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$481">
+<via x="45.72" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$482">
+<via x="48.26" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$483">
+<via x="50.8" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$484">
+<via x="53.34" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$485">
+<via x="55.88" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$486">
+<via x="58.42" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$487">
+<via x="60.96" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$488">
+<via x="63.5" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$489">
+<via x="66.04" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$490">
+<via x="68.58" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$491">
+<via x="71.12" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$492">
+<via x="73.66" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$493">
+<via x="76.2" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$494">
+<via x="78.74" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$495">
+<via x="81.28" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$496">
+<via x="83.82" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$497">
+<via x="5.08" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$498">
+<via x="7.62" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$499">
+<via x="12.7" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$500">
+<via x="15.24" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$501">
+<via x="17.78" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$502">
+<via x="20.32" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$503">
+<via x="22.86" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$504">
+<via x="25.4" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$505">
+<via x="27.94" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$506">
+<via x="30.48" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$507">
+<via x="33.02" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$508">
+<via x="35.56" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$509">
+<via x="38.1" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$510">
+<via x="40.64" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$511">
+<via x="43.18" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$512">
+<via x="45.72" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$513">
+<via x="48.26" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$514">
+<via x="50.8" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$515">
+<via x="53.34" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$516">
+<via x="55.88" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$517">
+<via x="58.42" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$518">
+<via x="60.96" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$519">
+<via x="63.5" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$520">
+<via x="66.04" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$521">
+<via x="68.58" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$522">
+<via x="71.12" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$523">
+<via x="73.66" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$524">
+<via x="76.2" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$525">
+<via x="78.74" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$526">
+<via x="81.28" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$527">
+<via x="83.82" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$528">
+<via x="5.08" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$529">
+<via x="7.62" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$530">
+<via x="12.7" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$531">
+<via x="15.24" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$532">
+<via x="17.78" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$533">
+<via x="20.32" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$534">
+<via x="22.86" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$535">
+<via x="25.4" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$536">
+<via x="27.94" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$537">
+<via x="30.48" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$538">
+<via x="33.02" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$539">
+<via x="35.56" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$540">
+<via x="38.1" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$541">
+<via x="40.64" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$542">
+<via x="43.18" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$543">
+<via x="45.72" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$544">
+<via x="48.26" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$545">
+<via x="50.8" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$546">
+<via x="53.34" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$547">
+<via x="55.88" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$548">
+<via x="58.42" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$549">
+<via x="60.96" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$550">
+<via x="63.5" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$551">
+<via x="66.04" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$552">
+<via x="68.58" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$553">
+<via x="71.12" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$554">
+<via x="73.66" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$555">
+<via x="76.2" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$556">
+<via x="78.74" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$557">
+<via x="81.28" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$558">
+<via x="83.82" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$559">
+<via x="5.08" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$560">
+<via x="7.62" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$561">
+<via x="12.7" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$562">
+<via x="15.24" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$563">
+<via x="17.78" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$564">
+<via x="20.32" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$565">
+<via x="22.86" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$566">
+<via x="25.4" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$567">
+<via x="27.94" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$568">
+<via x="30.48" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$569">
+<via x="33.02" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$570">
+<via x="35.56" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$571">
+<via x="38.1" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$572">
+<via x="40.64" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$573">
+<via x="43.18" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$574">
+<via x="45.72" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$575">
+<via x="48.26" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$576">
+<via x="50.8" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$577">
+<via x="53.34" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$578">
+<via x="55.88" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$579">
+<via x="58.42" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$580">
+<via x="60.96" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$581">
+<via x="63.5" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$582">
+<via x="66.04" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$583">
+<via x="68.58" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$584">
+<via x="71.12" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$585">
+<via x="73.66" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$586">
+<via x="76.2" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$587">
+<via x="78.74" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$588">
+<via x="81.28" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$589">
+<via x="83.82" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$590">
+<via x="5.08" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$591">
+<via x="7.62" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$592">
+<via x="12.7" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$593">
+<via x="15.24" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$594">
+<via x="17.78" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$595">
+<via x="20.32" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$596">
+<via x="22.86" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$597">
+<via x="25.4" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$598">
+<via x="27.94" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$599">
+<via x="30.48" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$600">
+<via x="33.02" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$601">
+<via x="35.56" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$602">
+<via x="38.1" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$603">
+<via x="40.64" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$604">
+<via x="43.18" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$605">
+<via x="45.72" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$606">
+<via x="48.26" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$607">
+<via x="50.8" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$608">
+<via x="53.34" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$609">
+<via x="55.88" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$610">
+<via x="58.42" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$611">
+<via x="60.96" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$612">
+<via x="63.5" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$613">
+<via x="66.04" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$614">
+<via x="68.58" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$615">
+<via x="71.12" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$616">
+<via x="73.66" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$617">
+<via x="76.2" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$618">
+<via x="78.74" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$619">
+<via x="81.28" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$620">
+<via x="83.82" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$621">
+<via x="5.08" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$622">
+<via x="7.62" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$623">
+<via x="12.7" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$624">
+<via x="15.24" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$625">
+<via x="17.78" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$626">
+<via x="20.32" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$627">
+<via x="22.86" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$628">
+<via x="25.4" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$629">
+<via x="27.94" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$630">
+<via x="30.48" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$631">
+<via x="33.02" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$632">
+<via x="35.56" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$633">
+<via x="38.1" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$634">
+<via x="40.64" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$635">
+<via x="43.18" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$636">
+<via x="45.72" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$637">
+<via x="48.26" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$638">
+<via x="50.8" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$639">
+<via x="53.34" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$640">
+<via x="55.88" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$641">
+<via x="58.42" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$642">
+<via x="60.96" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$643">
+<via x="63.5" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$644">
+<via x="66.04" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$645">
+<via x="68.58" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$646">
+<via x="71.12" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$647">
+<via x="73.66" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$648">
+<via x="76.2" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$649">
+<via x="78.74" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$650">
+<via x="81.28" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$651">
+<via x="83.82" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$652">
+<via x="5.08" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$653">
+<via x="7.62" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$654">
+<via x="12.7" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$655">
+<via x="15.24" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$656">
+<via x="17.78" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$657">
+<via x="20.32" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$658">
+<via x="22.86" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$659">
+<via x="25.4" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$660">
+<via x="27.94" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$661">
+<via x="30.48" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$662">
+<via x="33.02" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$663">
+<via x="35.56" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$664">
+<via x="38.1" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$665">
+<via x="40.64" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$666">
+<via x="43.18" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$667">
+<via x="45.72" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$668">
+<via x="48.26" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$669">
+<via x="50.8" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$670">
+<via x="53.34" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$671">
+<via x="55.88" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$672">
+<via x="58.42" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$673">
+<via x="60.96" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$674">
+<via x="63.5" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$675">
+<via x="66.04" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$676">
+<via x="68.58" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$677">
+<via x="71.12" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$678">
+<via x="73.66" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$679">
+<via x="76.2" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$680">
+<via x="78.74" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$681">
+<via x="81.28" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$682">
+<via x="83.82" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$683">
+<via x="5.08" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$684">
+<via x="7.62" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$685">
+<via x="12.7" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$686">
+<via x="15.24" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$687">
+<via x="17.78" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$688">
+<via x="20.32" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$689">
+<via x="22.86" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$690">
+<via x="25.4" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$691">
+<via x="27.94" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$692">
+<via x="30.48" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$693">
+<via x="33.02" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$694">
+<via x="35.56" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$695">
+<via x="38.1" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$696">
+<via x="40.64" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$697">
+<via x="43.18" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$698">
+<via x="45.72" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$699">
+<via x="48.26" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$700">
+<via x="50.8" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$701">
+<via x="53.34" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$702">
+<via x="55.88" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$703">
+<via x="58.42" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$704">
+<via x="60.96" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$705">
+<via x="63.5" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$706">
+<via x="66.04" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$707">
+<via x="68.58" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$708">
+<via x="71.12" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$709">
+<via x="73.66" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$710">
+<via x="76.2" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$711">
+<via x="78.74" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$712">
+<via x="81.28" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$713">
+<via x="83.82" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$747">
+<via x="91.44" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$748">
+<via x="93.98" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$749">
+<via x="91.44" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$750">
+<via x="93.98" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$751">
+<via x="91.44" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$752">
+<via x="93.98" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$753">
+<via x="91.44" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$754">
+<via x="93.98" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$755">
+<via x="91.44" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$756">
+<via x="93.98" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$757">
+<via x="91.44" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$758">
+<via x="93.98" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$759">
+<via x="91.44" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$760">
+<via x="93.98" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$761">
+<via x="91.44" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$762">
+<via x="93.98" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$763">
+<via x="91.44" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$764">
+<via x="93.98" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$765">
+<via x="91.44" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$766">
+<via x="93.98" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$767">
+<via x="91.44" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$768">
+<via x="93.98" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$769">
+<via x="91.44" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$770">
+<via x="93.98" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$771">
+<via x="91.44" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$772">
+<via x="93.98" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$773">
+<via x="91.44" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$774">
+<via x="93.98" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$775">
+<via x="91.44" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$776">
+<via x="93.98" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$777">
+<via x="91.44" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$778">
+<via x="93.98" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$779">
+<via x="91.44" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$780">
+<via x="93.98" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$781">
+<via x="91.44" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$782">
+<via x="93.98" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$783">
+<via x="91.44" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$784">
+<via x="93.98" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$785">
+<via x="91.44" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$786">
+<via x="93.98" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$787">
+<via x="91.44" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$788">
+<via x="93.98" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$789">
+<via x="91.44" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$790">
+<via x="93.98" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$1">
+<via x="10.16" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$2">
+<via x="10.16" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$714">
+<via x="10.16" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$715">
+<via x="10.16" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$716">
+<via x="10.16" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$717">
+<via x="10.16" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$718">
+<via x="10.16" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$719">
+<via x="10.16" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$720">
+<via x="10.16" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$721">
+<via x="10.16" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$722">
+<via x="10.16" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$723">
+<via x="10.16" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$724">
+<via x="10.16" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$725">
+<via x="10.16" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$726">
+<via x="10.16" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$727">
+<via x="10.16" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$728">
+<via x="10.16" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$729">
+<via x="10.16" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$730">
+<via x="10.16" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$731">
+<via x="10.16" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$745">
+<via x="10.16" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$746">
+<via x="10.16" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$791">
+<via x="10.16" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$793" class="1">
+<contactref element="U$1" pad="GNDA"/>
+</signal>
+<signal name="GND" class="1">
+<contactref element="U$1" pad="GND"/>
+<via x="7.62" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="4.445" y1="2.54" x2="4.445" y2="12.7" width="0.508" layer="1"/>
+<wire x1="4.445" y1="12.7" x2="7.62" y2="15.875" width="0.508" layer="1"/>
+<wire x1="7.62" y1="15.875" x2="7.62" y2="71.755" width="0.508" layer="1"/>
+</signal>
+<signal name="+5V" class="1">
+<contactref element="U$1" pad="+5V"/>
+<via x="5.08" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="1.905" y1="2.54" x2="1.905" y2="12.7" width="0.508" layer="1"/>
+<wire x1="1.905" y1="12.7" x2="5.08" y2="15.875" width="0.508" layer="1"/>
+<wire x1="5.08" y1="15.875" x2="5.08" y2="75.565" width="0.508" layer="1"/>
+<wire x1="5.08" y1="75.565" x2="6.985" y2="77.47" width="0.508" layer="1"/>
+<wire x1="6.985" y1="77.47" x2="91.44" y2="77.47" width="0.508" layer="1"/>
+<wire x1="91.44" y1="77.47" x2="91.44" y2="15.875" width="0.508" layer="1"/>
+</signal>
+<signal name="RESET">
+<contactref element="U$1" pad="RESET"/>
+</signal>
+<signal name="CLK" class="2">
+<contactref element="U$1" pad="CLK"/>
+</signal>
+<signal name="IRQ">
+<contactref element="U$1" pad="IRQ"/>
+</signal>
+<signal name="NMI">
+<contactref element="U$1" pad="NMI"/>
+</signal>
+<signal name="RW">
+<contactref element="U$1" pad="RW"/>
+</signal>
+<signal name="PHI2">
+<contactref element="U$1" pad="PHI2"/>
+</signal>
+<signal name="A0">
+<contactref element="U$1" pad="A0"/>
+<via x="10.16" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="22.125" y1="4" x2="10.25" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="22.125" y1="2.625" x2="22.125" y2="4" width="0.1524" layer="1"/>
+<wire x1="10.25" y1="15.875" x2="10.16" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="22.125" y1="2.625" x2="22.225" y2="2.54" width="0.1524" layer="1"/>
+</signal>
+<signal name="A1">
+<contactref element="U$1" pad="A1"/>
+<via x="12.7" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="20.125" y1="8.5" x2="12.75" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="20.125" y1="6.75" x2="20.125" y2="8.5" width="0.1524" layer="1"/>
+<wire x1="22.625" y1="4.25" x2="20.125" y2="6.75" width="0.1524" layer="1"/>
+<wire x1="24.75" y1="4.25" x2="22.625" y2="4.25" width="0.1524" layer="1"/>
+<wire x1="24.75" y1="2.625" x2="24.75" y2="4.25" width="0.1524" layer="1"/>
+<wire x1="12.75" y1="15.875" x2="12.7" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="24.75" y1="2.625" x2="24.765" y2="2.54" width="0.1524" layer="1"/>
+</signal>
+<signal name="A2">
+<contactref element="U$1" pad="A2"/>
+<via x="15.24" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="21.375" y1="9.75" x2="15.25" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="23.375" y1="9.75" x2="21.375" y2="9.75" width="0.1524" layer="1"/>
+<wire x1="23.375" y1="9.5" x2="23.375" y2="9.75" width="0.1524" layer="1"/>
+<wire x1="27.25" y1="5.625" x2="23.375" y2="9.5" width="0.1524" layer="1"/>
+<wire x1="27.25" y1="2.625" x2="27.25" y2="5.625" width="0.1524" layer="1"/>
+<wire x1="15.25" y1="15.875" x2="15.24" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="27.25" y1="2.625" x2="27.305" y2="2.54" width="0.1524" layer="1"/>
+</signal>
+<signal name="A3">
+<contactref element="U$1" pad="A3"/>
+<via x="17.78" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="29.75" y1="4" x2="17.875" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="29.75" y1="2.625" x2="29.75" y2="4" width="0.1524" layer="1"/>
+<wire x1="17.875" y1="15.875" x2="17.78" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="29.75" y1="2.625" x2="29.845" y2="2.54" width="0.1524" layer="1"/>
+</signal>
+<signal name="A4">
+<contactref element="U$1" pad="A4"/>
+<via x="20.32" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="29.25" y1="7" x2="20.375" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="32.375" y1="7" x2="29.25" y2="7" width="0.1524" layer="1"/>
+<wire x1="32.375" y1="2.625" x2="32.375" y2="7" width="0.1524" layer="1"/>
+<wire x1="20.375" y1="15.875" x2="20.32" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="32.375" y1="2.625" x2="32.385" y2="2.54" width="0.1524" layer="1"/>
+</signal>
+<signal name="A5">
+<contactref element="U$1" pad="A5"/>
+<via x="22.86" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="24.875" y1="13.875" x2="22.875" y2="15.875" width="0.1524" layer="16"/>
+<wire x1="29.375" y1="13.875" x2="24.875" y2="13.875" width="0.1524" layer="16"/>
+<wire x1="33.25" y1="10" x2="29.375" y2="13.875" width="0.1524" layer="16"/>
+<wire x1="33.25" y1="4.5" x2="33.25" y2="10" width="0.1524" layer="16"/>
+<wire x1="34.875" y1="2.875" x2="33.25" y2="4.5" width="0.1524" layer="1"/>
+<wire x1="34.875" y1="2.625" x2="34.875" y2="2.875" width="0.1524" layer="1"/>
+<wire x1="22.875" y1="15.875" x2="22.86" y2="15.875" width="0.1524" layer="16"/>
+<wire x1="34.875" y1="2.625" x2="34.925" y2="2.54" width="0.1524" layer="1"/>
+<via x="33.25" y="4.5" extent="1-16" drill="0.6604"/>
+</signal>
+<signal name="A6">
+<contactref element="U$1" pad="A6"/>
+<via x="25.4" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="30.875" y1="10.5" x2="25.5" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="37.375" y1="10.5" x2="30.875" y2="10.5" width="0.1524" layer="1"/>
+<wire x1="37.375" y1="2.625" x2="37.375" y2="10.5" width="0.1524" layer="1"/>
+<wire x1="25.5" y1="15.875" x2="25.4" y2="15.875" width="0.1524" layer="1"/>
+<wire x1="37.375" y1="2.625" x2="37.465" y2="2.54" width="0.1524" layer="1"/>
+</signal>
+<signal name="A7">
+<contactref element="U$1" pad="A7"/>
+<via x="27.94" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="39.25" y1="4.625" x2="28" y2="15.875" width="0.1524" layer="16"/>
+<wire x1="40" y1="3.875" x2="39.25" y2="4.625" width="0.1524" layer="1"/>
+<wire x1="40" y1="2.625" x2="40" y2="3.875" width="0.1524" layer="1"/>
+<wire x1="28" y1="15.875" x2="27.94" y2="15.875" width="0.1524" layer="16"/>
+<wire x1="40" y1="2.625" x2="40.005" y2="2.54" width="0.1524" layer="1"/>
+<via x="39.25" y="4.625" extent="1-16" drill="0.6604"/>
+</signal>
+<signal name="A8">
+<contactref element="U$1" pad="A8"/>
+</signal>
+<signal name="A9">
+<contactref element="U$1" pad="A9"/>
+</signal>
+<signal name="A10">
+<contactref element="U$1" pad="A10"/>
+</signal>
+<signal name="A11">
+<contactref element="U$1" pad="A11"/>
+</signal>
+<signal name="A12">
+<contactref element="U$1" pad="A12"/>
+</signal>
+<signal name="A13">
+<contactref element="U$1" pad="A13"/>
+</signal>
+<signal name="A14">
+<contactref element="U$1" pad="A14"/>
+</signal>
+<signal name="A15">
+<contactref element="U$1" pad="A15"/>
+</signal>
+<signal name="D0" class="2">
+<contactref element="U$1" pad="D0"/>
+<via x="30.48" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="35.25" y1="11.125" x2="30.5" y2="15.875" width="0.381" layer="1"/>
+<wire x1="39.375" y1="11.125" x2="35.25" y2="11.125" width="0.381" layer="1"/>
+<wire x1="46.125" y1="4.375" x2="39.375" y2="11.125" width="0.381" layer="1"/>
+<wire x1="73" y1="4.375" x2="46.125" y2="4.375" width="0.381" layer="1"/>
+<wire x1="73" y1="2.625" x2="73" y2="4.375" width="0.381" layer="1"/>
+<wire x1="30.5" y1="15.875" x2="30.48" y2="15.875" width="0.381" layer="1"/>
+<wire x1="73" y1="2.625" x2="73.025" y2="2.54" width="0.381" layer="1"/>
+</signal>
+<signal name="D1" class="2">
+<contactref element="U$1" pad="D1"/>
+<via x="33.02" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="43.375" y1="5.625" x2="33.125" y2="15.875" width="0.381" layer="16"/>
+<wire x1="72.625" y1="5.625" x2="43.375" y2="5.625" width="0.381" layer="16"/>
+<wire x1="74" y1="4.25" x2="72.625" y2="5.625" width="0.381" layer="16"/>
+<wire x1="74.25" y1="4.25" x2="74" y2="4.25" width="0.381" layer="16"/>
+<wire x1="75.5" y1="3" x2="74.25" y2="4.25" width="0.381" layer="1"/>
+<wire x1="75.5" y1="2.625" x2="75.5" y2="3" width="0.381" layer="1"/>
+<wire x1="33.125" y1="15.875" x2="33.02" y2="15.875" width="0.381" layer="16"/>
+<wire x1="75.5" y1="2.625" x2="75.565" y2="2.54" width="0.381" layer="1"/>
+<via x="74.25" y="4.25" extent="1-16" drill="0.6604"/>
+</signal>
+<signal name="D2" class="2">
+<contactref element="U$1" pad="D2"/>
+<via x="35.56" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="45.875" y1="5.625" x2="35.625" y2="15.875" width="0.381" layer="1"/>
+<wire x1="72.625" y1="5.625" x2="45.875" y2="5.625" width="0.381" layer="1"/>
+<wire x1="73" y1="5.25" x2="72.625" y2="5.625" width="0.381" layer="1"/>
+<wire x1="78" y1="5.25" x2="73" y2="5.25" width="0.381" layer="1"/>
+<wire x1="78" y1="2.625" x2="78" y2="5.25" width="0.381" layer="1"/>
+<wire x1="35.625" y1="15.875" x2="35.56" y2="15.875" width="0.381" layer="1"/>
+<wire x1="78" y1="2.625" x2="78.105" y2="2.54" width="0.381" layer="1"/>
+</signal>
+<signal name="D3" class="2">
+<contactref element="U$1" pad="D3"/>
+<via x="38.1" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="44.125" y1="9.875" x2="38.125" y2="15.875" width="0.381" layer="1"/>
+<wire x1="80.625" y1="9.875" x2="44.125" y2="9.875" width="0.381" layer="1"/>
+<wire x1="80.625" y1="2.625" x2="80.625" y2="9.875" width="0.381" layer="1"/>
+<wire x1="38.125" y1="15.875" x2="38.1" y2="15.875" width="0.381" layer="1"/>
+<wire x1="80.625" y1="2.625" x2="80.645" y2="2.54" width="0.381" layer="1"/>
+</signal>
+<signal name="D4" class="2">
+<contactref element="U$1" pad="D4"/>
+<via x="40.64" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="45.75" y1="10.875" x2="40.75" y2="15.875" width="0.381" layer="1"/>
+<wire x1="83.125" y1="10.875" x2="45.75" y2="10.875" width="0.381" layer="1"/>
+<wire x1="83.125" y1="2.625" x2="83.125" y2="10.875" width="0.381" layer="1"/>
+<wire x1="40.75" y1="15.875" x2="40.64" y2="15.875" width="0.381" layer="1"/>
+<wire x1="83.125" y1="2.625" x2="83.185" y2="2.54" width="0.381" layer="1"/>
+</signal>
+<signal name="D5" class="2">
+<contactref element="U$1" pad="D5"/>
+<via x="43.18" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="47.5" y1="11.625" x2="43.25" y2="15.875" width="0.381" layer="1"/>
+<wire x1="85.625" y1="11.625" x2="47.5" y2="11.625" width="0.381" layer="1"/>
+<wire x1="85.625" y1="2.625" x2="85.625" y2="11.625" width="0.381" layer="1"/>
+<wire x1="43.25" y1="15.875" x2="43.18" y2="15.875" width="0.381" layer="1"/>
+<wire x1="85.625" y1="2.625" x2="85.725" y2="2.54" width="0.381" layer="1"/>
+</signal>
+<signal name="D6" class="2">
+<contactref element="U$1" pad="D6"/>
+<via x="45.72" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="87.69" y1="13.335" x2="48.26" y2="13.335" width="0.381" layer="1"/>
+<wire x1="48.26" y1="13.335" x2="45.72" y2="15.875" width="0.381" layer="1"/>
+<wire x1="88.265" y1="2.54" x2="87.69" y2="3.115" width="0.381" layer="1"/>
+<wire x1="87.69" y1="13.335" x2="87.69" y2="3.115" width="0.381" layer="1"/>
+</signal>
+<signal name="READ">
+<contactref element="U$1" pad="READ"/>
+</signal>
+<signal name="WRITE">
+<contactref element="U$1" pad="WRITE"/>
+</signal>
+<signal name="D7" class="2">
+<contactref element="U$1" pad="D7"/>
+<via x="48.26" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+<wire x1="54.375" y1="9.875" x2="48.375" y2="15.875" width="0.381" layer="16"/>
+<wire x1="83.5" y1="9.875" x2="54.375" y2="9.875" width="0.381" layer="16"/>
+<wire x1="88.75" y1="4.625" x2="83.5" y2="9.875" width="0.381" layer="16"/>
+<wire x1="90.75" y1="2.625" x2="88.75" y2="4.625" width="0.381" layer="1"/>
+<wire x1="48.375" y1="15.875" x2="48.26" y2="15.875" width="0.381" layer="16"/>
+<wire x1="90.75" y1="2.625" x2="90.805" y2="2.54" width="0.381" layer="1"/>
+<via x="88.75" y="4.625" extent="1-16" drill="0.6604"/>
+</signal>
+<signal name="A16">
+<contactref element="U$1" pad="A16"/>
+</signal>
+<signal name="A17">
+<contactref element="U$1" pad="A17"/>
+</signal>
+<signal name="A18">
+<contactref element="U$1" pad="A18"/>
+</signal>
+<signal name="A19">
+<contactref element="U$1" pad="A19"/>
+</signal>
+<signal name="N$797">
+<via x="50.8" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$798">
+<via x="53.34" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$799">
+<via x="55.88" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$800">
+<via x="58.42" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$801">
+<via x="60.96" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$802">
+<via x="63.5" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$803">
+<via x="66.04" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$804">
+<via x="68.58" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$805">
+<via x="71.12" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$806">
+<via x="73.66" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$807">
+<via x="76.2" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$808">
+<via x="78.74" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$809">
+<via x="81.28" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$810">
+<via x="83.82" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$811">
+<via x="91.44" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$812">
+<via x="93.98" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$732">
+<via x="86.36" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$733">
+<via x="88.9" y="74.295" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$734">
+<via x="86.36" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$735">
+<via x="88.9" y="71.755" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$736">
+<via x="86.36" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$737">
+<via x="88.9" y="69.215" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$738">
+<via x="86.36" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$739">
+<via x="88.9" y="66.675" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$740">
+<via x="86.36" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$741">
+<via x="88.9" y="64.135" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$742">
+<via x="86.36" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$743">
+<via x="88.9" y="61.595" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$744">
+<via x="86.36" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$792">
+<via x="88.9" y="59.055" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$794">
+<via x="86.36" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$795">
+<via x="88.9" y="56.515" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$796">
+<via x="86.36" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$813">
+<via x="88.9" y="53.975" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$814">
+<via x="86.36" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$815">
+<via x="88.9" y="51.435" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$816">
+<via x="86.36" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$817">
+<via x="88.9" y="48.895" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$818">
+<via x="86.36" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$819">
+<via x="88.9" y="46.355" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$820">
+<via x="86.36" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$821">
+<via x="88.9" y="43.815" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$822">
+<via x="86.36" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$823">
+<via x="88.9" y="41.275" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$824">
+<via x="86.36" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$825">
+<via x="88.9" y="38.735" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$826">
+<via x="86.36" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$827">
+<via x="88.9" y="36.195" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$828">
+<via x="86.36" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$829">
+<via x="88.9" y="33.655" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$830">
+<via x="86.36" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$831">
+<via x="88.9" y="31.115" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$832">
+<via x="86.36" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$833">
+<via x="88.9" y="28.575" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$834">
+<via x="86.36" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$835">
+<via x="88.9" y="26.035" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$836">
+<via x="86.36" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$837">
+<via x="88.9" y="23.495" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$838">
+<via x="86.36" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$839">
+<via x="88.9" y="20.955" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$840">
+<via x="86.36" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$841">
+<via x="88.9" y="18.415" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$842">
+<via x="86.36" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+<signal name="N$843">
+<via x="88.9" y="15.875" extent="1-16" drill="1" diameter="1.2"/>
+</signal>
+</signals>
+<mfgpreviewcolors>
+<mfgpreviewcolor name="soldermaskcolor" color="0xC8008000"/>
+<mfgpreviewcolor name="silkscreencolor" color="0xFFFEFEFE"/>
+<mfgpreviewcolor name="backgroundcolor" color="0xFF282828"/>
+<mfgpreviewcolor name="coppercolor" color="0xFFFFBF00"/>
+<mfgpreviewcolor name="substratecolor" color="0xFF786E46"/>
+</mfgpreviewcolors>
+<errors>
+<approved hash="4,1,2a2b0240291a9f76"/>
+<approved hash="4,1,b347eb28907d4613"/>
+<approved hash="4,1,c59f45ff9ebeacd3"/>
+<approved hash="4,1,ac809eeefdb36dd5"/>
+<approved hash="4,1,5f841714dc4c422f"/>
+<approved hash="4,1,7660e00d8b54a338"/>
+<approved hash="4,1,296a1905425ae031"/>
+<approved hash="4,1,d05db23181607109"/>
+<approved hash="4,1,6a42242eef0e476d"/>
+<approved hash="4,1,8d26ed4f8616f466"/>
+<approved hash="4,1,34282647251cd57f"/>
+<approved hash="4,1,8713ff7864220a4f"/>
+<approved hash="4,1,ddf03d98d6c8c4a0"/>
+<approved hash="4,1,be15e87973276b51"/>
+<approved hash="4,1,71084160abc049ab"/>
+<approved hash="4,1,b9e4fb8a68c918a4"/>
+<approved hash="4,1,3aee128139deafbd"/>
+<approved hash="4,1,93d1cdba16e4ee85"/>
+<approved hash="4,1,f4dbf4bb0fe11d8f"/>
+<approved hash="4,1,5db64fdaac825ce9"/>
+<approved hash="4,1,8eab06d48d8bf3e2"/>
+<approved hash="4,1,67ac11c33a9092fb"/>
+<approved hash="4,1,9897c8c4339691fb"/>
+<approved hash="4,1,c4ec368035d025bc"/>
+<approved hash="4,1,c199a3f6f0abe0dd"/>
+<approved hash="4,1,627c5a1c814437d7"/>
+<approved hash="4,1,9b791516de4df620"/>
+<approved hash="4,1,7c625c0d3752a539"/>
+<approved hash="4,1,e555d70614588430"/>
+<approved hash="4,1,365fae28d575fb1a"/>
+<approved hash="4,1,ef39d956a2061a14"/>
+<approved hash="4,1,a03f7050db0fb96e"/>
+<approved hash="4,1,6920ab48d8148867"/>
+<approved hash="4,1,97d68fb974e61ab5"/>
+<approved hash="4,1,155facb17fbcac4f"/>
+<approved hash="4,1,ced938b643ecbb9d"/>
+<approved hash="4,1,81c151acfa8958e7"/>
+<approved hash="4,1,c8be0ad2f98aa9e6"/>
+<approved hash="4,1,0bb2e3c3c892befa"/>
+<approved hash="4,1,a2949cfb6798fff3"/>
+<approved hash="4,16,296a1905425ae031"/>
+<approved hash="4,16,d05db23181607109"/>
+<approved hash="4,16,6a42242eef0e476d"/>
+<approved hash="4,16,8d26ed4f8616f466"/>
+<approved hash="4,16,34282647251cd57f"/>
+<approved hash="4,16,8713ff7864220a4f"/>
+<approved hash="4,16,be15e87973276b51"/>
+<approved hash="4,16,71084160abc049ab"/>
+<approved hash="4,16,b9e4fb8a68c918a4"/>
+<approved hash="4,16,3aee128139deafbd"/>
+<approved hash="4,16,93d1cdba16e4ee85"/>
+<approved hash="4,16,f4dbf4bb0fe11d8f"/>
+<approved hash="4,16,5db64fdaac825ce9"/>
+<approved hash="4,16,8eab06d48d8bf3e2"/>
+<approved hash="4,16,67ac11c33a9092fb"/>
+<approved hash="4,16,9897c8c4339691fb"/>
+<approved hash="4,16,c199a3f6f0abe0dd"/>
+<approved hash="4,16,627c5a1c814437d7"/>
+<approved hash="4,16,9b791516de4df620"/>
+<approved hash="4,16,7c625c0d3752a539"/>
+<approved hash="4,16,e555d70614588430"/>
+<approved hash="4,16,365fae28d575fb1a"/>
+<approved hash="4,16,ef39d956a2061a14"/>
+<approved hash="4,16,a03f7050db0fb96e"/>
+<approved hash="4,16,6920ab48d8148867"/>
+<approved hash="4,16,155facb17fbcac4f"/>
+<approved hash="4,16,2a2b0240291a9f76"/>
+<approved hash="4,16,b347eb28907d4613"/>
+<approved hash="4,16,ddf03d98d6c8c4a0"/>
+<approved hash="4,16,c4ec368035d025bc"/>
+<approved hash="4,16,97d68fb974e61ab5"/>
+<approved hash="4,16,ced938b643ecbb9d"/>
+<approved hash="4,16,81c151acfa8958e7"/>
+<approved hash="4,16,c8be0ad2f98aa9e6"/>
+<approved hash="4,16,0bb2e3c3c892befa"/>
+<approved hash="4,16,a2949cfb6798fff3"/>
+<approved hash="4,16,c59f45ff9ebeacd3"/>
+<approved hash="4,16,ac809eeefdb36dd5"/>
+<approved hash="4,16,5f841714dc4c422f"/>
+<approved hash="4,16,7660e00d8b54a338"/>
+</errors>
+</board>
+</drawing>
+</eagle>
