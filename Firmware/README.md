@@ -92,11 +92,9 @@ read-enable and data bus in the schematic; do not populate both devices together
 ## EXRAM and P65
 
 The default firmware is unchanged. The EXRAM profile retains BASIC,
-Intel HEX, RAMDisk and BASIC SD commands. Its 16 KiB ROM requires optional
-`AUTO`, `PACK`, VFS, and `RENUM` to be off. Unset variables are set to `0`
-for this profile; if any of them is explicitly set to `1`, the build stops
-with a profile error before touching `output`. From the repository root, run
-in PowerShell:
+Intel HEX, RAMDisk and BASIC SD commands. Optional `AUTO`, `PACK`, VFS and
+`RENUM` are off unless requested; all of them fit together with EXRAM
+(`build_appartus.bat D`). From the repository root, run in PowerShell:
 
 ```powershell
 $env:P65_ENABLE_EXRAM = '1'
@@ -131,15 +129,18 @@ another owner holds, are rejected before loading. A soft `RESET` or
 `OS_SHELL` unloads the program too. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 [P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
-At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
-The standard build leaves 1053 bytes between the end of RODATA (`$FAE2`)
-and the jump table at `$FF00`. The compact EXRAM build leaves 4323 bytes there
-and the all-options build 1776. Its extended jump table ends at `$FF98`, and
-ROMTAIL follows it, below the vectors. EXRAM profile BSS ends at `$1517`
-(compact) or `$1590` (all options), below application working RAM at `$1800`.
+At 4 MHz, all AppartusOS images are 16 KiB. The standard build leaves 5459
+bytes between the end of RODATA and the jump table at `$FF00`. The compact
+EXRAM build leaves 4323 bytes there and the all-options build 1776. The EXRAM
+jump table ends at `$FF98`, and ROMTAIL follows it, below the vectors. EXRAM
+profile BSS ends at `$1517` (compact) or `$1590` (all options), below
+application working RAM at `$1800`.
 No new zero-page locations are reserved;
 the loader borrows shell pointers while it owns the command. The normal
-`XRUN` trampoline uses the page-1 stack, not the software stack.
+`XRUN` trampoline uses the page-1 stack, not the software stack. Bank ownership
+is cooperative: `POKE`, the monitor and direct hardware access bypass it. The
+[acceptance procedure](../docs/p65/EXRAM_ACCEPTANCE.md) lists the manual board
+tests and all known limitations.
 
 ## 11.2 hardware revision
 

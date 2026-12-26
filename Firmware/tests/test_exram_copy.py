@@ -1,8 +1,7 @@
 """EXRAM block copy (OS_BANK_COPY) with 32, 8 and 0 banks, plus a cycle benchmark.
 
-All 512 KiB are filled with random bytes. A Python model repeats every copy and
-all 32 banks are compared byte for byte after each call. Without --cli128 the
-8-bank limits are checked by overriding the kernel's detected count in RAM.
+Every physical bank (512 or 128 KiB) is filled with random bytes. A Python model
+repeats every copy and all banks are compared byte for byte after each call.
 """
 
 import argparse
@@ -32,17 +31,18 @@ def registers(owner, src, dst):
 
 
 class Copier:
-    def __init__(self, cli, rom, map_path, directory, exram=True):
-        self.machine = Machine(cli, rom, map_path, exram=exram)
+    def __init__(self, cli, rom, map_path, directory, exram=True, banks=32):
+        self.machine = Machine(cli, rom, map_path, exram=exram, banks=banks)
         self.studio = self.machine.studio
         self.exram = exram
+        self.banks = banks
         self.selected = 0
         if exram:
             self.load(directory)
 
     def load(self, directory):
         source = random.Random(65)
-        banks = [bytearray(source.randbytes(BANK_SIZE)) for _ in range(32)]
+        banks = [bytearray(source.randbytes(BANK_SIZE)) for _ in range(self.banks)]
         stub = registers(APP, 0, 1) + bytes((0x20, COPY & 255, COPY >> 8, 0x8D, 0x00, 0x32, 0x60))
         banks[CALLER_BANK][CALLER - 0x8000:CALLER - 0x8000 + len(stub)] = stub
         image = build_image(banks, "COPYTEST", 0, 0x8040)
@@ -55,7 +55,7 @@ class Copier:
     def dump(self):
         return bytearray().join(
             bytes.fromhex(self.studio.command(f"read-bank {bank} {address:x} 4096")["hex"])
-            for bank in range(32) for address in range(0x8000, 0xC000, 4096))
+            for bank in range(self.banks) for address in range(0x8000, 0xC000, 4096))
 
     def check_memory(self):
         actual = self.dump()
@@ -207,12 +207,10 @@ def check_caller_in_window(copier):
     copier.check_selected()
 
 
-def test_card(cli, rom, map_path, directory, banks, forced=False):
-    copier = Copier(cli, rom, map_path, directory)
+def test_card(cli, rom, map_path, directory, banks):
+    copier = Copier(cli, rom, map_path, directory, banks=banks)
     machine = copier.machine
     try:
-        if forced:
-            machine.force_count(banks)
         check_copies(copier, banks)
         check_refusals(copier, banks)
         check_caller_in_window(copier)
@@ -290,14 +288,11 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--map", type=Path, required=True)
-    parser.add_argument("--cli128", type=Path, help="Studio CLI configured with 8 mirrored EXRAM banks")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
-        test_card(args.cli, args.rom, args.map, temporary, 32)
-        test_card(args.cli, args.rom, args.map, temporary, 8, forced=True)
+        for banks in (32, 8):
+            test_card(args.cli, args.rom, args.map, temporary, banks)
         test_no_card(args.cli, args.rom, args.map, temporary)
-        if args.cli128:
-            test_card(args.cli128, args.rom, args.map, temporary, 8)
-    print(f"EXRAM block copy checks passed (32, 8{'' if args.cli128 else ' forced'}, 0 banks).")
+    print("EXRAM block copy checks passed (32, 8, 0 banks).")
     print("CPU cycles from JSR OS_BANK_COPY to return (time at 4 MHz):")
     benchmark(args.cli, args.rom, args.map)

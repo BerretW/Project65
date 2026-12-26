@@ -1,8 +1,8 @@
 """P65 application lifecycle: bank reservations, replacement, failures, XDEL,
-XMAP and XRUN ownership checks.
+XMAP and XRUN ownership checks, on 32, 8 and 0 banks.
 
 Needs the EXRAM build and its map. Every check covers both the allocator table
-and the bytes in the banks.
+and the bytes in the banks. --examples also runs the EXRTEST.P65 acceptance app.
 """
 
 import argparse
@@ -15,6 +15,7 @@ from test_p65 import frame, send_image, start
 from p65_format import BANK_SIZE, HEADER_SIZE, build_image
 
 BASIC = 0x03
+COPY, READ = 0xFF96, 0xFF81
 FILES = {}
 
 
@@ -111,7 +112,7 @@ class Lifecycle(Machine):
     def unloaded(self, *others):
         assert self.peek(self.p65_valid) == [0]
         assert self.table() == table_of(*others), self.table()
-        assert b"/20 NO P65\r\n" in self.send("XINFO\r")
+        assert f"/{self.banks:02X} NO P65\r\n".encode() in self.send("XINFO\r")
         assert b"?EXRAM" in self.send("XRUN\r")
 
     def command(self, line, expected=b"EXRAM OK"):
@@ -389,8 +390,10 @@ def test_shell_lifecycle(machine):
     assert b"Cancel." in machine.send("N")
 
 
-def xmap(machine, owners, banks=32):
+def xmap(machine, owners):
     """XMAP reports the table exactly and changes no state or probed EXRAM byte."""
+    banks = machine.banks
+
     def state():
         return (machine.table(), machine.peek(machine.p65_valid), machine.peek(machine._ex_bank),
                 machine.studio.command("status").get("exram_bank"),
@@ -484,34 +487,158 @@ def test_run_ownership(machine):
     assert machine.free(31, RAMDISK)
 
 
-def eight_bank_rom(rom, map_path, work):
-    """A ROM copy whose probe reports 8 banks; Studio itself models 32."""
-    text = map_path.read_text(encoding="utf-8")
-    count = int(re.search(r"\b_ex_count\s+([0-9A-F]{6})", text)[1], 16)
-    large = bytes((0xA9, 32, 0x8D, count & 255, count >> 8))
-    data = rom.read_bytes()
-    assert data.count(large) == 1
-    path = work / "eight.bin"
-    path.write_bytes(data.replace(large, bytes((0xA9, 8)) + large[2:]))
-    return path
+def import_sd(machine, images):
+    FILES.clear()
+    with tempfile.TemporaryDirectory() as work:
+        for number, data in enumerate(images):
+            FILES[data] = f"T{number}.P65"
+            path = Path(work) / FILES[data]
+            path.write_bytes(data)
+            machine.studio.command(f"sd-import-p65 /{FILES[data]} {path}")
 
 
 def test_eight_banks(cli, rom, map_path):
-    machine = Lifecycle(cli, rom, map_path)
+    """A real 128 KiB card: mirrored banks 8-31 are never handed out."""
+    nine = image("NINE", 9, ord("n"))
+    full = image("MAX128", 8, ord("m"), last=BANK_SIZE)
+    machine = Lifecycle(cli, rom, map_path, banks=8, sd=True)
     try:
-        xmap(machine, table_of(), 8)
+        import_sd(machine, (SMALL, THREE, nine, full, FULL))
+        xmap(machine, table_of())
         sentinel = machine.own(RAMDISK, 7)
         others = (RAMDISK, (7,))
         machine.serial(THREE)
-        xmap(machine, table_of((P65, range(3)), others), 8)
+        xmap(machine, table_of((P65, range(3)), others))
         while machine.alloc(APP) is not None:
             pass
-        xmap(machine, table_of((P65, range(3)), (APP, range(3, 7)), others), 8)
+        xmap(machine, table_of((P65, range(3)), (APP, range(3, 7)), others))
         assert machine.free(5, APP)
-        xmap(machine, table_of((P65, range(3)), (APP, (3, 4, 6)), others), 8)
+        xmap(machine, table_of((P65, range(3)), (APP, (3, 4, 6)), others))
         machine.command("XDEL")
-        xmap(machine, table_of((APP, (3, 4, 6)), others), 8)
+        xmap(machine, table_of((APP, (3, 4, 6)), others))
         machine.intact(sentinel)
+        for bank in (3, 4, 6):
+            assert machine.free(bank, APP)
+        assert machine.free(7, RAMDISK)
+
+        # Oversized images are refused before the first write.
+        for load in (machine.serial_rejected, machine.sd_rejected):
+            for data in (nine, FULL):
+                load(data)
+                machine.unloaded()
+        machine.serial(SMALL)
+        for load in (machine.serial_rejected, machine.sd_rejected):
+            load(nine)
+            machine.loaded(SMALL)
+
+        for load in (machine.serial, machine.sd):
+            load(full)
+            machine.loaded(full)
+            assert machine.count() == 0 and machine.alloc(APP) is None
+            machine.command("XDEL")
+            machine.unloaded()
+    finally:
+        machine.studio.close()
+
+
+def wait_for(machine, result, marker):
+    for _ in range(100):
+        if result.endswith(marker):
+            return result
+        result += machine.studio.output(2000000)
+    raise AssertionError(result[-400:])
+
+
+def test_acceptance(cli, rom, map_path, directory, banks):
+    """EXRTEST.P65 passes, skips what cannot fit and releases its banks on failure."""
+    data = (directory / "EXRTEST.P65").read_bytes()
+    machine = Lifecycle(cli, rom, map_path, banks=banks)
+    try:
+        others = ((KERNEL, (1,)), (BASIC, (2,)), (APP, (banks - 2,)), (RAMDISK, (banks - 1,)))
+        sentinels = {}
+        for owner, owned in others:
+            sentinels |= machine.own(owner, *owned)
+        machine.serial(data)
+
+        def prompt():
+            result = wait_for(machine, machine.send("XRUN\r"), b"(Y/N) ")
+            assert f"Detected banks: ${banks:02X}".encode() in result, result
+            return result
+
+        def unchanged(*extra):
+            assert machine.table() == table_of((P65, (0,)), *others, *extra), machine.table()
+            machine.intact(sentinels)
+
+        prompt()
+        result = machine.finish(machine.send("n", 2000000))
+        assert b"Cancelled, nothing was changed" in result, result
+        unchanged()
+
+        def run(skipped):
+            prompt()
+            result = machine.finish(machine.send("Y", 2000000))
+            assert b"ALL EXRAM TESTS PASSED\r\nEXRAM OK" in result, result
+            assert b"FAIL" not in result and b"WARNING" not in result, result
+            assert result.count(b"SKIP") == skipped, result
+            assert result.count(b"PASS: ") == 6 - skipped, result
+            unchanged()
+
+        run(0)
+        free = [bank for bank, owner in enumerate(machine.table()[:banks]) if not owner]
+        for bank in free[1:]:
+            assert machine.claim(bank, APP)
+        others += ((APP, free[1:]),)
+        run(1)                                  # one free bank: no bank-to-bank copy
+        assert machine.claim(free[0], APP)
+        others = others[:-1] + ((APP, free),)
+        run(4)
+        for bank in free:
+            assert machine.free(bank, APP)
+        others = others[:-1]
+
+        # A bank taken over while the test copies into it fails the test.
+        prompt()
+        machine.send("Y", 1)
+        for _ in range(100):
+            registers = machine.studio.command(f"run 10000000 {COPY:x}")["registers"]
+            if registers["pc"] == COPY:
+                break
+        assert registers["pc"] == COPY, registers
+        stolen = registers["y"]
+        machine.poke(machine.table_address + stolen, KERNEL)
+        result = machine.finish(machine.studio.output(2000000))
+        assert b"FAIL: bank-to-bank copies\r\nWARNING: bank counts changed" in result, result
+        assert b"EXRAM TEST FAILED\r\nEXRAM OK" in result, result
+        unchanged((KERNEL, (1, stolen)))
+    finally:
+        machine.studio.close()
+
+
+def test_hwtest(cli, rom, map_path, directory, banks):
+    """HWTEST.P65 writes only free banks and releases them, also after a failure."""
+    data = (directory / "HWTEST.P65").read_bytes()
+    machine = Lifecycle(cli, rom, map_path, banks=banks)
+    try:
+        others = ((KERNEL, (1,)), (APP, (banks - 1,)))
+        sentinels = machine.own(KERNEL, 1) | machine.own(APP, banks - 1)
+        machine.serial(data)
+        for fail in (False, True):
+            wait_for(machine, machine.send("XRUN\r"), b"input: ")
+            machine.send("K\r", 1)
+            if fail:        # an EXRAM read in a free bank reports an error
+                for _ in range(100000):
+                    machine.studio.command("step 1")
+                    registers = machine.studio.command(f"run 10000000 {READ:x}")["registers"]
+                    if registers["pc"] == READ and registers["x"]:
+                        break
+                machine.studio.command("set x ff")
+            result = machine.finish(machine.studio.output(2000000))
+            if fail:
+                assert b"FAIL: EXRAM API or readback" in result, result
+            else:
+                assert b"ALL REQUIRED P65 TESTS PASSED" in result and b"FAIL" not in result, result
+            assert machine.table() == table_of((P65, (0,)), *others), machine.table()
+            machine.intact(sentinels)
     finally:
         machine.studio.close()
 
@@ -521,7 +648,7 @@ def test_without_card(cli, rom, map_path):
     try:
         for _ in range(2):
             machine.command("XDEL")
-            xmap(machine, table_of(), 0)
+            xmap(machine, table_of())
         assert b"00/00 NO P65\r\n" in machine.send("XINFO\r")
         machine.serial_rejected(SMALL)
         assert machine.table() == [0] * 32
@@ -529,33 +656,29 @@ def test_without_card(cli, rom, map_path):
         machine.studio.close()
 
 
-def test(cli, rom, map_path, cli128=None):
+def test(cli, rom, map_path, examples=None, hwtest=False):
     machine = Lifecycle(cli, rom, map_path, sd=True)
     try:
-        with tempfile.TemporaryDirectory() as work:
-            for number, data in enumerate((SMALL, THREE, FIVE, FULL, AUDIO)):
-                FILES[data] = f"T{number}.P65"
-                path = Path(work) / FILES[data]
-                path.write_bytes(data)
-                machine.studio.command(f"sd-import-p65 /{FILES[data]} {path}")
-            test_load_and_replace(machine, machine.serial)
-            test_load_and_replace(machine, machine.sd)
-            test_conflicts(machine)
-            test_full_image(machine)
-            test_untouched_failures(machine)
-            test_interrupted_serial(machine)
-            test_interrupted_sd(machine)
-            test_shell_lifecycle(machine)
-            test_xmap(machine)
-            test_run_ownership(machine)
+        import_sd(machine, (SMALL, THREE, FIVE, FULL, AUDIO))
+        test_load_and_replace(machine, machine.serial)
+        test_load_and_replace(machine, machine.sd)
+        test_conflicts(machine)
+        test_full_image(machine)
+        test_untouched_failures(machine)
+        test_interrupted_serial(machine)
+        test_interrupted_sd(machine)
+        test_shell_lifecycle(machine)
+        test_xmap(machine)
+        test_run_ownership(machine)
     finally:
         machine.studio.close()
     test_without_card(cli, rom, map_path)
-    with tempfile.TemporaryDirectory() as work:
-        if cli128:
-            test_eight_banks(cli128, rom, map_path)
-        else:
-            test_eight_banks(cli, eight_bank_rom(rom, map_path, Path(work)), map_path)
+    test_eight_banks(cli, rom, map_path)
+    if examples:
+        for banks in (32, 8):
+            test_acceptance(cli, rom, map_path, examples, banks)
+            if hwtest:
+                test_hwtest(cli, rom, map_path, examples, banks)
 
 
 if __name__ == "__main__":
@@ -563,8 +686,10 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--map", type=Path, required=True)
-    parser.add_argument("--cli128", type=Path, help="Studio CLI configured with 8 mirrored EXRAM banks")
+    parser.add_argument("--examples", type=Path, help="built examples/p65 output")
+    parser.add_argument("--hwtest", action="store_true",
+                        help="also run HWTEST.P65 (needs a VFS ROM)")
     args = parser.parse_args()
     test(args.cli.resolve(), args.rom.resolve(), args.map.resolve(),
-         args.cli128 and args.cli128.resolve())
+         args.examples and args.examples.resolve(), args.hwtest)
     print("P65 lifecycle, XDEL, XMAP and ownership checks passed.")

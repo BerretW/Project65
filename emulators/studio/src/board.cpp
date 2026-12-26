@@ -869,9 +869,10 @@ bool Board::assignIoDeviceMap(const IoDeviceMap& map) {
     ioDeviceMap_ = map;
     return true;
 }
-bool Board::enableExram(bool enabled) {
+bool Board::enableExram(bool enabled, std::size_t banks) {
     if (!isV11Revision(revision_)) return false;
     if (enabled) {
+        if (banks != 8 && banks != exramBankCount) return false;
         const std::array slots{ioDeviceMap_.aciaSlot, ioDeviceMap_.viaSlot,
                                ioDeviceMap_.irqLatchSlot, ioDeviceMap_.picoVgaSlot};
         if (std::any_of(slots.begin(), slots.end(), [](const auto slot) {
@@ -879,11 +880,9 @@ bool Board::enableExram(bool enabled) {
             }))
             return false;
     }
-    if (exramEnabled_ != enabled) {
-        if (enabled)
-            exram_.resize(exramSize);
-        else
-            std::vector<std::uint8_t>().swap(exram_);
+    const auto size = enabled ? banks * exramBankSize : 0;
+    if (exram_.size() != size) {
+        std::vector<std::uint8_t>(size).swap(exram_);
         exramEnabled_ = enabled;
         exramBank_ = 0;
     }
@@ -971,7 +970,7 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
         if (selectedCount != 1) return std::nullopt;
         if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff
             && (selects.mmuA || selects.mmuB))
-            return exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)];
+            return exram_[exramOffset(a)];
         if (selects.ram) return ram_[a & 0x7fff];
         if (selects.rom) return rom_[a & 0x3fff];
         if (!selects.io) return std::nullopt;
@@ -1004,7 +1003,7 @@ std::uint8_t Board::read(std::uint16_t a) {
         if (selects.rom) return rom_[a & 0x3fff];
         if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff
             && (selects.mmuA || selects.mmuB))
-            return exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)];
+            return exram_[exramOffset(a)];
         if (!selects.io) return 0xff;
 
         const auto offset = static_cast<std::uint8_t>(a);
@@ -1030,7 +1029,7 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
         if (selects.ram) { ram_[a & 0x7fff] = v; return; }
         if (exramEnabled_ && a >= 0x8000 && a <= 0xbfff
             && (selects.mmuA || selects.mmuB)) {
-            exram_[std::size_t(exramBank_) * exramBankSize + (a - 0x8000)] = v;
+            exram_[exramOffset(a)] = v;
             return;
         }
         if (!selects.io) return;

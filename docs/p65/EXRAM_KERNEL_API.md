@@ -108,12 +108,10 @@ python Firmware/tests/test_exram_bank.py --cli output/studio-ci/Release/p65studi
 | Configuration | Result |
 |---|---|
 | 32 banks, compact and all-options ROM | pass |
-| 8 banks, count forced in RAM (runs in CI) | pass |
-| 8 banks, real probe with a mirroring CLI (`--cli128`, local) | pass |
+| 8 banks, mirroring Studio card (`--exram-banks 8`), real probe | pass |
 | No card | pass |
 
-Studio models only the 32-bank card. The `--cli128` run used a temporary CLI
-build that decodes three bank bits. The allocator has not been run on the
+All three run in CI on both EXRAM profiles. The allocator has not been run on the
 physical board.
 
 ## Block copy
@@ -215,9 +213,9 @@ Free ROM went from 4924 to 4724 bytes (compact) and from 2377 to 2177 bytes
 
 ### Tests
 
-[test_exram_copy.py](../../Firmware/tests/test_exram_copy.py) fills all 512 KiB
-with random bytes, repeats every copy in a model and compares all 32 banks byte
-for byte after each call. It also prints the table above.
+[test_exram_copy.py](../../Firmware/tests/test_exram_copy.py) fills the whole
+card with random bytes, repeats every copy in a model and compares all physical
+banks byte for byte after each call. It also prints the table above.
 
 ```text
 python Firmware/tests/test_exram_copy.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
@@ -226,9 +224,8 @@ python Firmware/tests/test_exram_copy.py --cli output/studio-ci/Release/p65studi
 Covered: sizes 0, 1, 127, 128, 129, 255, 256, 257 and 16384 within and between
 banks, overlap in both directions, refused banks, owners, offsets, lengths and
 wrap-around, unchanged owner table, bank selection, RAMDisk and program RAM, a
-caller running from EXRAM, and 32, 8 and 0 banks. The 8-bank and `--cli128`
-arrangements are the same as for bank ownership. The copy has not been run on
-the physical board.
+caller running from EXRAM, and 32, 8 (mirroring card) and 0 banks. The copy has
+not been run on the physical board.
 
 ## P65 program lifecycle
 
@@ -293,8 +290,8 @@ of owner, every way of failing before and after the first write, `XDEL`, soft
 python Firmware/tests/test_p65_lifecycle.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
 ```
 
-It passes in Studio on the 32-bank card. The lifecycle has not been run on the
-physical board.
+It passes in Studio on the 32-bank and the mirroring 8-bank card. The lifecycle
+has not been run on the physical board.
 
 ## Bank map: XMAP
 
@@ -348,5 +345,5 @@ whole `XMAP` output with the owner table and checks that table, selection,
 program state and the probed banks are unchanged: empty and full EXRAM, several
 owners, before and after `XLOAD` and `XDEL`, and no card. It also removes or
 reassigns banks of a loaded program and checks that `XRUN` refuses it. The
-8-bank case runs on a ROM copy whose probe reports 8 banks, or with `--cli128`
-on a mirroring CLI. `XMAP` has not been run on the physical board.
+8-bank case uses the mirroring Studio card (`--exram-banks 8`). `XMAP` has not
+been run on the physical board.

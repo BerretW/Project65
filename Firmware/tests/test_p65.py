@@ -13,8 +13,10 @@ from p65_format import BANK_SIZE, HEADER_SIZE, build_image
 
 
 class Studio:
-    def __init__(self, cli, rom, exram=True, sd=False):
+    def __init__(self, cli, rom, exram=True, sd=False, banks=32):
         opts = ["--exram"] if exram else []
+        if exram and banks != 32:
+            opts += ["--exram-banks", str(banks)]
         if sd:
             opts += ["--pico-slot", "15", "--pga-sd-volatile"]
         self.proc = subprocess.Popen(
@@ -82,7 +84,7 @@ def confirm_exram_test(studio, answer):
 
 
 def test_capacity(cli, rom, banks):
-    studio = Studio(cli, rom)
+    studio = Studio(cli, rom, banks=banks)
     try:
         studio.output(1000000)
         assert b"BASIC" in studio.send("BASIC\r", 1000000)
@@ -308,12 +310,10 @@ if __name__ == "__main__":
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--examples", type=Path)
-    parser.add_argument("--cli128", type=Path, help="Studio CLI configured with 8 mirrored EXRAM banks")
     args = parser.parse_args()
     test(args.cli, args.rom, args.full)
     test_capacity(args.cli, args.rom, 32)
-    if args.cli128:
-        test_capacity(args.cli128, args.rom, 8)
+    test_capacity(args.cli, args.rom, 8)
     if args.examples:
         test_examples(args.cli, args.rom, args.examples)
     print("P65 serial, SD and banked ABI checks passed.")

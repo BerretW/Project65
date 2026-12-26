@@ -21,6 +21,8 @@ byte_value  = $8F
 saved_bffe  = $90
 saved_bfff  = $91
 status      = $92
+index       = $93
+taken       = $94
 
 test_buffer = $3000
 test_name   = hw_filename
@@ -33,6 +35,7 @@ RDF_DATA    = $00
 start:
     OS_PRINTLN banner
     OS_PRINTLN ramdisk_warning
+    OS_PRINTLN exram_warning
     JSR test_serial
     BCS failed
     JSR test_tick
@@ -259,28 +262,60 @@ test_exram:
     JSR ROM_PUTNL
     JSR test_bank_zero_tail
     BCS @failed
-    LDA #1
-    STA bank
-@bank_loop:
-    LDA bank
-    CMP bank_count
-    BCS @banks_done
-    JSR test_full_bank
+    JSR test_free_banks
     BCS @failed
-    INC bank
-    BRA @bank_loop
-@banks_done:
     JSR test_exram_rejections
     BCS @failed
     LDA #0
     JSR OS_EXRAM_SELECT
     BCS @failed
+    JSR ROM_PUTNL
     OS_PRINTLN exram_passed
     CLC
     RTS
 @failed:
     OS_PRINTLN exram_failed
     SEC
+    RTS
+
+; Only banks allocated here are written, so other owners keep their data. They
+; use BANK_OWNER_P65: XDEL or a soft RESET releases them if the test stops.
+test_free_banks:
+    STZ taken
+@alloc:
+    LDA #BANK_OWNER_P65
+    JSR OS_BANK_ALLOC
+    BCS @allocated
+    LDX taken
+    STA taken_list,X
+    INC taken
+    BRA @alloc
+@allocated:
+    STZ index
+@next:
+    LDX index
+    CPX taken
+    BCS @passed
+    LDA taken_list,X
+    STA bank
+    JSR test_full_bank
+    BCS release
+    INC index
+    BRA @next
+@passed:
+    CLC
+release:
+    PHP
+    LDY taken
+@next:
+    DEY
+    BMI @done
+    LDX taken_list,Y
+    LDA #BANK_OWNER_P65
+    JSR OS_BANK_FREE
+    BRA @next
+@done:
+    PLP
     RTS
 
 test_exram_rejections:
@@ -444,6 +479,8 @@ advance_address:
     CMP #$C0
     RTS
 
+taken_list: .res 32             ; in bank 0, which this program owns
+
 test_sd:
     OS_PRINTLN sd_started
     LDA #<sd_path
@@ -553,6 +590,7 @@ test_picovga:
 .segment "RODATA"
 banner:             .asciiz "P65 REAL-HARDWARE TEST"
 ramdisk_warning:    .asciiz "WARNING: replaces RAMDisk file HWTEST"
+exram_warning:      .asciiz "WARNING: overwrites all free EXRAM banks"
 serial_prompt:      .asciiz "Type K then Enter to test R6551 input: "
 serial_passed:      .asciiz "PASS: R6551 input/output"
 serial_failed:      .asciiz "FAIL: expected K from serial"
@@ -565,7 +603,7 @@ ramdisk_save_failed:.asciiz "FAIL: RAMDisk save/replace"
 ramdisk_verify_failed:.asciiz "FAIL: RAMDisk readback or EOF"
 exram_started:      .asciiz "TEST: EXRAM kernel API"
 exram_bank_count:   .asciiz "Detected banks: "
-exram_passed:       .asciiz "PASS: bank 0 tail and all other banks"
+exram_passed:       .asciiz "PASS: bank 0 tail and all free banks"
 exram_failed:       .asciiz "FAIL: EXRAM API or readback"
 exram_mismatch:     .asciiz "FAIL bank/address: "
 expected_label:     .asciiz " expected "

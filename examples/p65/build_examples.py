@@ -28,11 +28,13 @@ def build(output):
 
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
+        exramtest = assemble("exramtest", True)
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         for name, banks, hardware in (
             ("HELLO", [hello], 0),
             ("HWTEST", [hwtest], 1),
+            ("EXRTEST", [exramtest], 1),
             ("BANKDEMO", [bankdemo, assemble("bank1", False)], 0),
             ("VGADEMO", [vgademo, assemble("vga1", False)], 2),
             ("FULL512", [hello.ljust(BANK_SIZE, b"\0")] + [bytes(BANK_SIZE)] * 30

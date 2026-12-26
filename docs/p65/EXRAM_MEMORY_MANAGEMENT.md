@@ -81,3 +81,17 @@ of internal RAM ([details](EXRAM_KERNEL_API.md#cost-1)). The P65 lifecycle adds 
 of ROM and no internal RAM ([details](EXRAM_KERNEL_API.md#cost-2)). `XMAP` and the `XRUN`
 owner check add 192 bytes of ROM and no internal RAM
 ([details](EXRAM_KERNEL_API.md#cost-3)). None of them uses new zero page.
+
+Totals per profile (linker maps, 4 MHz; free ROM counts every unused region of
+the 16 KiB image):
+
+| Profile | Free ROM | BSS | Zero page |
+|---|---:|---:|---:|
+| Minimal (`build_minimal.bat`) | 13810 | 8 (+41 DATA) | 46 |
+| Standard (A) | 5589 | 4017 | 74 |
+| Compact EXRAM (B) | 4395 | 4376 | 74 |
+| EXRAM + VFS (C) | 3836 | 4436 | 74 |
+| EXRAM, all options (D) | 1848 | 4497 | 74 |
+
+The limits of cooperative ownership are listed with the
+[manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).

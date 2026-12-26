@@ -83,39 +83,43 @@ jobs:
       - name: Check IRQ tick at 4 MHz (standard)
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
-      - name: Build EXRAM firmware with every option
+      - name: P65 examples
         if: runner.os == 'Windows'
-        env:
-          P65_ENABLE_EXRAM: '1'
-          P65_ENABLE_AUTO: '1'
-          P65_ENABLE_VFS: '1'
-          P65_ENABLE_PACK: '1'
-          P65_ENABLE_RENUM: '1'
-        run: cmd /d /c build_appartus.bat
-      - name: Build EXRAM firmware with R6551 polling
-        if: runner.os == 'Windows'
-        env:
-          P65_ENABLE_EXRAM: '1'
-        run: cmd /d /c build_appartus.bat
-      - name: EXRAM firmware regressions
+        run: python examples/p65/build_examples.py
+      # Both EXRAM profiles build to the same file names, so each one is tested
+      # before the next build replaces it.
+      - name: EXRAM regressions (default and full profiles)
         if: runner.os == 'Windows'
         run: |
-          python Firmware/tests/test_ramdisk.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_kernel.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_exram_bank.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_exram_copy.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_p65_lifecycle.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map --listing output/firmware/appartus/exram/appartus_basic.lst
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --mhz 4
-      - name: Full EXRAM transfer tests
-        if: runner.os == 'Windows'
-        run: |
-          python examples/p65/build_examples.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
+          function Invoke-Test { python @args; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          $cli = 'output/studio-ci/Release/p65studio-cli.exe'
+          $rom = 'output/firmware/APPARTUS_OS_EXRAM.bin'
+          $map = 'output/firmware/appartus_os_exram.map'
+          $lst = 'output/firmware/appartus/exram'
+          $env:P65_ENABLE_EXRAM = '1'
+          foreach ($name in 'default', 'full') {
+            Write-Output "::group::Build and test the $name EXRAM profile"
+            if ($name -eq 'full') {
+              $env:P65_ENABLE_AUTO = '1'
+              $env:P65_ENABLE_VFS = '1'
+              $env:P65_ENABLE_PACK = '1'
+              $env:P65_ENABLE_RENUM = '1'
+            }
+            cmd /d /c build_appartus.bat
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Invoke-Test Firmware/tests/test_ramdisk.py --cli $cli --rom $rom
+            Invoke-Test Firmware/tests/test_kernel.py --cli $cli --rom $rom
+            Invoke-Test Firmware/tests/test_exram_bank.py --cli $cli --rom $rom --map $map
+            Invoke-Test Firmware/tests/test_exram_copy.py --cli $cli --rom $rom --map $map
+            # HWTEST.P65 needs VFS.
+            $hwtest = @(); if ($name -eq 'full') { $hwtest = @('--hwtest') }
+            Invoke-Test Firmware/tests/test_p65_lifecycle.py --cli $cli --rom $rom --map $map --examples output/examples/p65 @hwtest
+            Invoke-Test Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli $cli --rom $rom
+            Invoke-Test Firmware/tests/test_sprite_game.py --cli $cli --rom $rom --map $map --listing $lst/appartus_basic.lst
+            Invoke-Test Firmware/tests/test_irq_tick.py --cli $cli --rom $rom --mhz 4
+            if ($name -eq 'full') {
+              Invoke-Test Firmware/tests/test_os_extensions.py --cli $cli --rom $rom --map $map --tick-listing $lst/appartus_tick.lst
+              Invoke-Test Firmware/tests/test_sprites256.py --cli $cli --rom $rom --map $map --listing $lst/appartus_basic.lst
+            }
+            Write-Output "::endgroup::"
+          }

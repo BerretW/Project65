@@ -7,6 +7,8 @@ initial contents. End with a balanced `RTS`; the ROM restores the caller's
 bank, restores the interrupt mask, clears decimal mode and returns to the
 shell. Do not retain addresses of temporary kernel state. The program stays
 loaded after `RTS`; returning through `OS_SHELL` or `RESET` unloads it.
+The flags at `RTS` are not reported: the shell's `EXRAM OK` only means that
+the program was started and returned, so print your own result.
 
 The loader reserves the image's banks (0 to n-1) as
 [bank owner](EXRAM_KERNEL_API.md#bank-ownership) `$02`. `XRUN` refuses and

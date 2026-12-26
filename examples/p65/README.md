@@ -6,18 +6,23 @@
 - advancing 100 Hz IRQ tick
 - RAMDisk create/replace and byte-for-byte readback at 1, 255, 255, 256,
   257 and 1 bytes, including EOF checks
-- bank-0 EXRAM API access and full write/read verification of every other
-  detected bank
+- bank-0 EXRAM API access and full write/read verification of every bank that
+  is free when the test starts
 - optional SD readback and optional PicoVGA character output
 
 The program uses a one-bank image and preserves the two bytes it temporarily
 tests at `$BFFE-$BFFF`. It verifies API rejection of an invalid bank and address.
-The contents of detected EXRAM banks 1 through the last bank are overwritten,
-without consulting the bank ownership table.
-It also replaces the RAMDisk file `HWTEST`. Back up any data that matters and
-rename/remove an existing `HWTEST` file before starting. This is not a substitute
-for the ROM `XTEST`, which tests the entire card including bank 0. `XTEST` is
-refused while a program is loaded; unload it with `XDEL` first.
+It allocates all free banks (owner `$02`), overwrites only those banks and
+releases them again, also after a failure; banks owned by other services are not
+touched. It also replaces the RAMDisk file `HWTEST`. Back up any data that
+matters and rename/remove an existing `HWTEST` file before starting. This is not
+a substitute for the ROM `XTEST`, which tests the entire card including bank 0.
+`XTEST` is refused while a program is loaded; unload it with `XDEL` first.
+
+[`exramtest.asm`](exramtest.asm) builds `EXRTEST.P65`, the acceptance test for
+the bank allocator and copy API. The complete physical-board procedure, with
+expected output, is in
+[EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md).
 
 ## Prepare the board
 
@@ -29,7 +34,7 @@ requires an EXRAM ROM with VFS enabled (`P65_ENABLE_EXRAM=1`,
 file-descriptor readback checks.
 
 From the repository root, run `build_p65_examples.bat`; it writes
-`output/examples/p65/HWTEST.P65` and `FULL512.P65`.
+`output/examples/p65/HWTEST.P65`, `EXRTEST.P65` and `FULL512.P65`.
 
 ## BASIC checks
 

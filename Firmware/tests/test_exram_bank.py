@@ -1,7 +1,6 @@
 """EXRAM bank ownership: OS_BANK_ALLOC/FREE/CLAIM/COUNT with 32, 8 and 0 banks.
 
-Studio models the 32-bank card only. Without --cli128 the 8-bank limits are
-checked by overriding the kernel's detected count in RAM.
+The 8-bank card uses Studio's mirroring model (--exram-banks 8).
 """
 
 import argparse
@@ -17,14 +16,15 @@ INVALID_OWNERS = (0x00, 0x05, 0x0F)
 
 
 class Machine:
-    def __init__(self, cli, rom, map_path, exram=True, sd=False):
+    def __init__(self, cli, rom, map_path, exram=True, sd=False, banks=32):
+        self.banks = banks if exram else 0
         text = map_path.read_text(encoding="utf-8")
         bss = re.search(r"^BSS\s+([0-9A-F]{6})", text, re.MULTILINE)
         module = re.search(r"^appartus_exram\.o:\n(?:    .*\n)*?    BSS +Offs=([0-9A-F]+)",
                            text, re.MULTILINE)
         self.table_address = int(bss[1], 16) + int(module[1], 16)
         self.count_address = int(re.search(r"\b_ex_count\s+([0-9A-F]{6})", text)[1], 16)
-        self.studio = Studio(cli, rom, exram=exram, sd=sd)
+        self.studio = Studio(cli, rom, exram=exram, sd=sd, banks=banks)
         assert b"> " in self.studio.output(1000000)
 
     def go(self, program, steps=200000):
@@ -120,7 +120,7 @@ def check_ownership(machine, banks):
 
 def test_cards(cli, rom, map_path, banks):
     """Ownership rules on a probed card, then preservation across later probes."""
-    machine = Machine(cli, rom, map_path)
+    machine = Machine(cli, rom, map_path, banks=banks)
     studio = machine.studio
     try:
         assert b"EXRAM OK" in studio.send("XBANK 7\r")
@@ -155,21 +155,36 @@ def test_cards(cli, rom, map_path, banks):
         studio.close()
 
 
-def test_forced_eight(cli, rom, map_path):
-    machine = Machine(cli, rom, map_path)
+def test_mirroring(cli, rom, map_path):
+    """The CPU sees banks 8-31 of a 128 KiB card as banks 0-7, which XBANK refuses."""
+    machine = Machine(cli, rom, map_path, banks=8)
     try:
-        machine.force_count(8)
-        check_ownership(machine, 8)
+        # Fill banks 0-7, then read $8000 through every other bank register.
+        machine.go(bytes((0xA2, 0, 0x9D, 0x80, 0xC0, 0x8A, 0x49, 0x5A, 0x8D, 0x00, 0x80,
+                          0xE8, 0xE0, 8, 0xD0, 0xF2,
+                          0xA2, 8, 0x9D, 0x80, 0xC0, 0xAD, 0x00, 0x80, 0x9D, 0x00, 0x32,
+                          0xE8, 0xE0, 32, 0xD0, 0xF2,
+                          0x8D, 0x80, 0xC0, 0x60)))
+        seen = machine.studio.command("read 3208 24")["bytes"]
+        assert seen == [(bank % 8) ^ 0x5A for bank in range(8, 32)], seen
+        assert b"?EXRAM" in machine.studio.send("XBANK 8\r")
+        assert b"EXRAM OK" in machine.studio.send("XBANK 7\r")
+    finally:
+        machine.studio.close()
+
+
+def test_failed_probe(cli, rom, map_path):
+    """A probe that finds nothing (count 0) refuses every call, keeping the table."""
+    machine = Machine(cli, rom, map_path, banks=8)
+    try:
         assert machine.alloc(APP) == 7
         owned = machine.table()
-
-        # A failed probe (count 0) refuses every call but keeps the table.
         machine.force_count(0)
         assert machine.alloc(APP) is None
         assert not machine.claim(0, APP) and not machine.free(7, APP)
         assert machine.count() == 0 and machine.table() == owned
         machine.studio.send("XINFO\r")
-        assert machine.count() == 31 and machine.count(APP) == 1
+        assert machine.count() == 7 and machine.count(APP) == 1
     finally:
         machine.studio.close()
 
@@ -192,11 +207,10 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--map", type=Path, required=True)
-    parser.add_argument("--cli128", type=Path, help="Studio CLI configured with 8 mirrored EXRAM banks")
     args = parser.parse_args()
-    test_cards(args.cli, args.rom, args.map, 32)
-    test_forced_eight(args.cli, args.rom, args.map)
+    for banks in (32, 8):
+        test_cards(args.cli, args.rom, args.map, banks)
+    test_mirroring(args.cli, args.rom, args.map)
+    test_failed_probe(args.cli, args.rom, args.map)
     test_no_card(args.cli, args.rom, args.map)
-    if args.cli128:
-        test_cards(args.cli128, args.rom, args.map, 8)
-    print(f"EXRAM bank ownership checks passed (32, 8{'' if args.cli128 else ' forced'}, 0 banks).")
+    print("EXRAM bank ownership checks passed (32, 8, 0 banks).")

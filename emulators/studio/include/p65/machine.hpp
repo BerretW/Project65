@@ -68,7 +68,7 @@ public:
 
     void configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot = {});
     bool configureIoDeviceMap(const IoDeviceMap& map);
-    bool enableExram(bool enabled = true);
+    bool enableExram(bool enabled = true, std::size_t banks = Board::exramBankCount);
     bool exramEnabled() const;
     std::uint8_t exramBank() const;
     std::span<const std::uint8_t> exram() const;

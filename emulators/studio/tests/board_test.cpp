@@ -223,6 +223,29 @@ void exram512() {
     p65::Board v10;
     require(!v10.enableExram(), "EXRAM model is V11-only");
 }
+void exram128() {
+    p65::Board board(p65::BoardRevision::V11_1_1);
+    require(!board.enableExram(true, 16) && !board.exramEnabled(), "only 8 or 32 EXRAM banks exist");
+    require(board.enableExram(true, 8) && board.exram().size() == 0x20000,
+        "EXRAM model allocates exactly 128 KiB");
+    for (std::uint8_t bank = 0; bank < 8; ++bank) {
+        board.write(static_cast<std::uint16_t>(0xc080 + bank), 0);
+        board.write(0x8000, bank);
+    }
+    for (std::uint8_t bank = 8; bank < p65::Board::exramBankCount; ++bank) {
+        board.write(static_cast<std::uint16_t>(0xc080 + bank), 0);
+        require(board.exramBank() == bank && board.read(0x8000) == (bank & 7)
+            && board.peek(0x8000) == (bank & 7), "banks 8-31 mirror banks 0-7");
+        board.write(0x9000, bank);
+        board.write(static_cast<std::uint16_t>(0xc080 + (bank & 7)), 0);
+        require(board.read(0x9000) == bank, "a mirrored write reaches the physical bank");
+    }
+    const std::vector<std::uint8_t> image(0x20001, 0xa5);
+    require(!board.loadExram(image) && board.loadExram(std::span(image).first(0x20000)),
+        "EXRAM images are limited to the installed capacity");
+    require(board.enableExram() && board.exram().size() == 0x80000 && board.exramBank() == 0,
+        "changing the capacity resets the card");
+}
 void peripherals() {
     p65::Board b;
     b.write(0xcc8e, 0xc0); b.write(0xcc84, 0); b.write(0xcc85, 0);
@@ -430,6 +453,7 @@ int main() {
         editableIoDeviceMap();
         volatilePgaSd();
         exram512();
+        exram128();
         peripherals();
         viaBehavior();
         videoAndPicoVga();
