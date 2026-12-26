@@ -224,10 +224,10 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_console.asm & goto :build_failed )
 ca65 --cpu 65c02 os\appartus_mem.asm -o "%WORK%\appartus_mem.o" -l "%WORK%\appartus_mem.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_mem.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_ramdisk.asm -o "%WORK%\appartus_ramdisk.o" -l "%WORK%\appartus_ramdisk.lst"
+ca65 --cpu 65c02 -I os -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_ramdisk.asm -o "%WORK%\appartus_ramdisk.o" -l "%WORK%\appartus_ramdisk.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_fileio.asm -o "%WORK%\appartus_fileio.o" -l "%WORK%\appartus_fileio.lst"
+ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_fileio.asm -o "%WORK%\appartus_fileio.o" -l "%WORK%\appartus_fileio.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"

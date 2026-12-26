@@ -48,6 +48,9 @@
 .export _os_main
 .export _IRQ_Event, _NMI_Event
 .import _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save, _basic_sd_repl
+.if P65_ENABLE_EXRAM
+.import mem_top
+.endif
 
 ; ---------------------------------------------------------------------------
 ; BSS – OS buffers (in RAM, zeroed at startup by crt0)
@@ -76,16 +79,22 @@ _NMI_Event:
 
 _os_main:
     ; Check RAMDisk – format if no valid signature found
+.if P65_ENABLE_EXRAM
+    JSR _p65_reset          ; probes EXRAM
+    JSR _rd_mount
+    BCC @rd_ok
+    LDA #<str_rd_fmt
+    LDX #>str_rd_fmt
+    JSR _acia_print_nl
+.else
     JSR _rd_check
     BCC @rd_ok
     LDA #<str_rd_fmt
     LDX #>str_rd_fmt
     JSR _acia_print_nl
     JSR _rd_init
-@rd_ok:
-.if P65_ENABLE_EXRAM
-    JSR _p65_reset
 .endif
+@rd_ok:
     LDA #<str_banner
     LDX #>str_banner
     JSR _acia_print_nl
@@ -685,7 +694,11 @@ _cmd_go:
     BCS _shell_args
     CPX #$18
     BCC _shell_args
+.if P65_ENABLE_EXRAM
+    CPX mem_top             ; $5E00, or $7E00 with a card
+.else
     CPX #$5E
+.endif
     BCS _shell_args
     STA rd_src
     STX rd_src+1
@@ -874,7 +887,11 @@ str_help:
     .byte "PACK "
 .endif
     .byte "DUMP FORMAT LOAD",13,10
+.if P65_ENABLE_EXRAM
+    .byte "SAVE DEL RUN GO <addr> BASIC RESET",13,10
+.else
     .byte "SAVE DEL RUN GO <1800-5DFF> BASIC RESET",13,10
+.endif
     .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10
 .if P65_ENABLE_EXRAM

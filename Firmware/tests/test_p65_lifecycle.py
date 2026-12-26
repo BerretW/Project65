@@ -637,7 +637,9 @@ def test_hwtest(cli, rom, map_path, directory, banks):
                 assert b"FAIL: EXRAM API or readback" in result, result
             else:
                 assert b"ALL REQUIRED P65 TESTS PASSED" in result and b"FAIL" not in result, result
-            assert machine.table() == table_of((P65, (0,)), *others), machine.table()
+            # Its RAMDisk file "HWTEST" now holds the next bank from the top.
+            assert machine.table() == table_of((P65, (0,)), (RAMDISK, (banks - 2,)),
+                                               *others), machine.table()
             machine.intact(sentinels)
     finally:
         machine.studio.close()

@@ -23,6 +23,9 @@
 ;
 ;   $6110-$7FFF   File data area (7920 bytes)
 ;
+; EXRAM builds with a card keep only the header ("APOX") and the directory here
+; and store the data in EXRAM banks, see appartus_rdbank.inc.
+;
 ; Exported routines:
 ;   _rd_init    - Format/initialise RAMDisk
 ;   _rd_check   - Check signature; C=0 valid, C=1 invalid
@@ -78,6 +81,12 @@ pack_index:   .res 1
 pack_done:    .res 1
 pack_total:   .res 1
 pack_pass:    .res 1
+; What _rd_pack adds to storage addresses: the file size in storage units.
+.if P65_ENABLE_EXRAM
+PACK_UNITS := rd_units
+.else
+PACK_UNITS := pack_size
+.endif
 .endif
 
 ; ---------------------------------------------------------------------------
@@ -92,17 +101,30 @@ RD_HDR_SIZE  = 16
 RD_END_ADDR  = $7FFF
 RD_END_EXCL  = RD_END_ADDR + 1
 
-; Programs may be started only between the OS variables and the RAMDisk.
+; Programs may be started only between the OS variables and the RAMDisk. With
+; EXRAM file data in banks, they may use everything below the header.
 RD_RUN_MIN   = $1800
 RD_RUN_END   = RAMDISK_START
 
-; Header field absolute addresses
+; Header and directory. EXRAM builds keep them at the top of RAM so that the
+; data area is free for programs when a card holds the files.
+.if P65_ENABLE_EXRAM
+RD_HDR       = $7EF0
+RD_DIR       = $7F00
+RD_DATA      = RAMDISK_START        ; $6000 – internal file data area
+RD_DATA_END  = RD_HDR               ; 7920 bytes, as before
+.assert RD_DIR + RD_MAX_FILES*RD_DIR_ENT = RD_END_EXCL, error, "Directory must end at $8000"
+.else
 RD_HDR       = RAMDISK_START        ; $6000
-RD_NUM       = RAMDISK_START + 4    ; num_files byte
-RD_FREE_LO   = RAMDISK_START + 5    ; free_ptr lo
-RD_FREE_HI   = RAMDISK_START + 6    ; free_ptr hi
 RD_DIR       = RAMDISK_START + $10  ; $6010 – directory start (16 × 16 = 256 B)
 RD_DATA      = RAMDISK_START + $110 ; $6110 – file data area start
+RD_DATA_END  = RD_END_EXCL
+.endif
+
+; Header field absolute addresses
+RD_NUM       = RD_HDR + 4           ; num_files byte
+RD_FREE_LO   = RD_HDR + 5           ; free_ptr lo
+RD_FREE_HI   = RD_HDR + 6           ; free_ptr hi
 
 ; Dir entry field offsets (relative to entry base)
 RDE_NAME     = 0
@@ -130,6 +152,16 @@ _rd_check_area:
     LDA 1,X
     SBC #>RD_DATA
     BCC _rd_range_bad
+.if P65_ENABLE_EXRAM
+    JSR _rd_check_range
+    BCS @done
+    LDA rd_end              ; C=1 when rd_end is above the data area
+    CMP #<(RD_DATA_END+1)
+    LDA rd_end+1
+    SBC #>(RD_DATA_END+1)
+@done:
+    RTS
+.endif
 _rd_check_range:
     LDA rd_size_lo
     ORA rd_size_hi
@@ -193,8 +225,17 @@ _rd_extent:
     DEY
     LDA (rd_ptr),Y
     STA rd_size_lo
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL :+
+    JMP _rd_bank_extent
+:
+    LDX #rd_src
+    JMP _rd_check_area
+.else
     LDX #rd_src
     BRA _rd_check_area
+.endif
 
 ; ---------------------------------------------------------------------------
 ; _rd_init - Format the RAMDisk (write header, zero directory)
@@ -207,6 +248,18 @@ _rd_init:
     STA RD_HDR,X
     DEX
     BPL @header
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL @directory
+    LDA #'X'
+    STA RD_HDR+3
+    STZ RD_FREE_LO
+    STZ RD_FREE_HI
+    LDA #BANK_OWNER_RAMDISK
+    JSR _ex_release
+    STZ rd_banks
+@directory:
+.endif
     LDA #<RD_DIR
     STA rd_dst
     LDA #>RD_DIR
@@ -217,18 +270,44 @@ _rd_init:
     JMP _mem_zero
 
 ; ---------------------------------------------------------------------------
-; _rd_check - Verify RAMDisk signature
+; _rd_check - Verify RAMDisk signature, and in EXRAM mode the bank map
 ; Output: C=0 valid, C=1 invalid
-; Modifies: A, X
+; Modifies: A, X, Y
+; _rd_check_banked does this in EXRAM mode only.
 ; ---------------------------------------------------------------------------
+.if P65_ENABLE_EXRAM
+_rd_check_banked:
+    BIT rd_mode
+    BMI _rd_check
+    CLC
+    RTS
+.endif
 _rd_check:
+.if P65_ENABLE_EXRAM
+    LDA #'S'
+    BIT rd_mode
+    BPL :+
+    LDA #'X'
+:
+    CMP RD_HDR+3
+    BNE @bad
+    LDX #2
+.else
     LDX #3
+.endif
 @byte:
     LDA RD_HDR,X
     CMP rd_blank_header,X
     BNE @bad
     DEX
     BPL @byte
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL @valid
+    JSR _rd_bank_check
+    BCS @bad
+@valid:
+.endif
     CLC
     RTS
 @bad:
@@ -395,6 +474,13 @@ _rd_save:
     STA save_src,X
     DEX
     BPL @keep
+.if P65_ENABLE_EXRAM
+    JSR _rd_units
+    LDA rd_units
+    STA save_units
+    LDA rd_units+1
+    STA save_units+1
+.endif
     STZ save_inplace
     LDA RD_FREE_LO
     STA save_base
@@ -413,10 +499,18 @@ _rd_save:
     BCS @fail
     JSR _rd_is_last
     BEQ @old_block
+.if P65_ENABLE_EXRAM
+    JSR _rd_units           ; of the old file
+    LDA rd_units
+    CMP save_units
+    LDA rd_units+1
+    SBC save_units+1
+.else
     LDA rd_size_lo
     CMP save_size
     LDA rd_size_hi
     SBC save_size+1
+.endif
     BCC @place              ; too small: allocate behind the last file
     INC save_inplace
 @old_block:
@@ -453,11 +547,21 @@ _rd_save:
     STA rd_src,X
     DEX
     BPL @restore
+.if P65_ENABLE_EXRAM
+    LDA save_units
+    STA rd_units
+    LDA save_units+1
+    STA rd_units+1
+    JSR _rd_place           ; last check; takes any new banks
+    BCS @full
+    JSR _rd_store           ; rd_size and rd_end survive
+.else
     LDX #rd_dst
     JSR _rd_check_area
     BCS @full
 
     JSR _mem_move           ; rd_size and rd_end survive
+.endif
     LDY #0
 @name:
     LDA (os_ptr),Y
@@ -507,6 +611,12 @@ _rd_save:
     LDA rd_end+1
     STA RD_FREE_HI
 @saved:
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL :+
+    JSR _rd_trim            ; the last file may have shrunk
+:
+.endif
     CLC
     RTS
 
@@ -524,10 +634,14 @@ _rd_is_last:
 ; _rd_del - Delete file by rd_idx
 ; The space of the last file is released immediately; other space needs PACK.
 ; Input:  rd_idx = entry to delete
-; Output: C=0 OK; C=1, X = MSG_NOTFOUND or MSG_BUSY
+; Output: C=0 OK; C=1, X = MSG_NOTFOUND, MSG_BUSY or MSG_CORRUPT (bank map)
 ; Modifies: A, X, Y, rd_ptr, rd_src, rd_size
 ; ---------------------------------------------------------------------------
 _rd_del:
+.if P65_ENABLE_EXRAM
+    JSR _rd_check_banked    ; releasing banks needs an intact map
+    BCS @done
+.endif
     JSR _rd_valid_entry
     BCS @done
 .if P65_ENABLE_VFS
@@ -548,6 +662,12 @@ _rd_del:
     LDA #0
     STA (rd_ptr),Y
     DEC RD_NUM
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL :+
+    JSR _rd_reclaim
+:
+.endif
     CLC
 @done:
     RTS
@@ -580,6 +700,10 @@ _rd_valid_entry:
 ; Modifies: A, X, Y, rd_ptr, rd_src, rd_dst, rd_size, os_ptr
 ; ---------------------------------------------------------------------------
 _rd_run:
+.if P65_ENABLE_EXRAM
+    JSR _rd_check_banked
+    BCS @done
+.endif
     JSR _rd_valid_entry
     BCS @done
     AND #RDF_RUN
@@ -600,12 +724,27 @@ _rd_run:
     LDX #rd_dst
     JSR _rd_check_range
     BCS @refuse
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL @internal
+    LDA rd_end              ; end must not reach into the header
+    CMP #<(RD_HDR+1)
+    LDA rd_end+1
+    SBC #>(RD_HDR+1)
+    BRA @limit
+@internal:
+.endif
     LDA rd_end              ; end - 1 must be below RD_RUN_END
     CMP #1
     LDA rd_end+1
     SBC #>RD_RUN_END
+@limit:
     BCS @refuse
+.if P65_ENABLE_EXRAM
+    JSR _rd_load
+.else
     JSR _mem_move
+.endif
     JSR @call
     CLC
 @done:
@@ -627,11 +766,17 @@ _rd_free:
     LDA #<str_free
     LDX #>str_free
     JSR _acia_puts
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL :+
+    JMP _rd_bank_free
+:
+.endif
     SEC
-    LDA #<RD_END_EXCL
+    LDA #<RD_DATA_END
     SBC RD_FREE_LO
     PHA
-    LDA #>RD_END_EXCL
+    LDA #>RD_DATA_END
     SBC RD_FREE_HI
     JSR _print_byte
     PLA
@@ -646,6 +791,10 @@ _rd_free:
 _rd_pack:
     JSR _rd_check
     jcs @error
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    jmi @start              ; _rd_check has validated the free pointer
+.endif
     LDA RD_FREE_HI
     CMP #>RD_DATA
     jcc @error
@@ -654,12 +803,20 @@ _rd_pack:
     CMP #<RD_DATA
     jcc @error
 @check_upper:
+.if P65_ENABLE_EXRAM
+    LDA #<RD_DATA_END
+    CMP RD_FREE_LO
+    LDA #>RD_DATA_END
+    SBC RD_FREE_HI
+    jcc @error
+.else
     LDA RD_FREE_HI
     CMP #>RD_END_EXCL
     BCC @start
     jne @error
     LDA RD_FREE_LO
     jne @error
+.endif
 @start:
     STZ pack_pass
 @pass:
@@ -669,6 +826,15 @@ _rd_pack:
     LDA #>RD_DATA
     STA pack_cursor+1
     STA pack_dest+1
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL :+
+    STZ pack_cursor
+    STZ pack_dest
+    STZ pack_cursor+1
+    STZ pack_dest+1
+:
+.endif
     STZ pack_done
 @find:
     LDA #$FF
@@ -733,14 +899,26 @@ _rd_pack:
     STA pack_size+1
     ORA pack_size
     jeq @error
+.if P65_ENABLE_EXRAM
+    LDA pack_size
+    STA rd_size_lo
+    LDA pack_size+1
+    STA rd_size_hi
+    JSR _rd_units
+    jcs @error
+.endif
     CLC
     LDA pack_best
-    ADC pack_size
+    ADC PACK_UNITS
     STA pack_cursor
     LDA pack_best+1
-    ADC pack_size+1
+    ADC PACK_UNITS+1
     STA pack_cursor+1
+.if P65_ENABLE_EXRAM
+    jcs @error
+.else
     BCS @error
+.endif
     CMP RD_FREE_HI
     BCC @extent_ok
     BNE @error
@@ -769,14 +947,18 @@ _rd_pack:
     STA rd_size_lo
     LDA pack_size+1
     STA rd_size_hi
+.if P65_ENABLE_EXRAM
+    JSR _rd_move
+.else
     JSR _mem_move
+.endif
 @advance:
     CLC
     LDA pack_dest
-    ADC pack_size
+    ADC PACK_UNITS
     STA pack_dest
     LDA pack_dest+1
-    ADC pack_size+1
+    ADC PACK_UNITS+1
     STA pack_dest+1
     INC pack_done
     JMP @find
@@ -793,6 +975,12 @@ _rd_pack:
     STA RD_FREE_LO
     LDA pack_dest+1
     STA RD_FREE_HI
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL :+
+    JSR _rd_trim
+:
+.endif
     CLC
     RTS
 @error:
@@ -814,6 +1002,14 @@ str_empty:    .byte "(empty)",0
 str_free:     .byte "Free: $",0
 ; Header of an empty disk; the first four bytes are also the signature.
 rd_blank_header:
+.if P65_ENABLE_EXRAM
+    .byte "AP2S",0           ; the layout with the header at RD_HDR
+.else
     .byte "APOS",0
+.endif
     .word RD_DATA
     .res 9,0
+
+.if P65_ENABLE_EXRAM
+.include "appartus_rdbank.inc"
+.endif

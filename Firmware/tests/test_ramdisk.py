@@ -4,16 +4,16 @@ import argparse
 import random
 from pathlib import Path
 
-from test_os_extensions import boot, disk, memory, shell
+from test_os_extensions import boot, disk, layout, memory, shell
 
 
-DATA = 0x6110
-END = 0x8000
 SOURCE = 0x3000
+BASE = 0x6000       # start of the region returned by disk()
 
 
 def pattern(size, seed):
-    return bytes(random.Random(seed).randrange(256) for _ in range(size))
+    rng = random.Random(seed)
+    return bytes(rng.randrange(256) for _ in range(size))
 
 
 def load(studio, address, data):
@@ -27,35 +27,37 @@ def save(studio, name, data, kind=" DATA", expected="Saved."):
 
 
 def entries(studio):
+    header, directory, _, _ = layout(studio)
     image = disk(studio)
     result = {}
     for slot in range(16):
-        entry = image[0x10 + slot * 16:0x20 + slot * 16]
+        offset = directory - BASE + slot * 16
+        entry = image[offset:offset + 16]
         if entry[12] & 1:
             start = int.from_bytes(entry[13:15], "little")
             size = int.from_bytes(entry[10:12], "little")
             result[entry[:8].rstrip(b"\0").decode()] = {
                 "slot": slot, "start": start, "size": size, "flags": entry[12],
                 "load": int.from_bytes(entry[8:10], "little"),
-                "data": image[start - 0x6000:start - 0x6000 + size],
+                "data": image[start - BASE:start - BASE + size],
             }
-    assert image[4] == len(result), (image[4], result.keys())
+    assert image[header - BASE + 4] == len(result), result.keys()
     return result
 
 
 def free_pointer(studio):
-    return int.from_bytes(memory(studio, 0x6005, 2), "little")
+    return int.from_bytes(memory(studio, layout(studio)[0] + 5, 2), "little")
 
 
 def check(studio, expected):
     """The disk holds exactly these files, without overlaps, below the free pointer."""
+    _, _, end, data_end = layout(studio)
     found = entries(studio)
     assert {name: item["data"] for name, item in found.items()} == expected
-    end = DATA
     for item in sorted(found.values(), key=lambda item: item["start"]):
         assert item["start"] >= end, found
         end = item["start"] + item["size"]
-    assert end <= free_pointer(studio) <= END
+    assert end <= free_pointer(studio) <= data_end
 
 
 def test_sizes_and_replacement(cli, rom):
@@ -72,7 +74,7 @@ def test_sizes_and_replacement(cli, rom):
                 # The last file is replaced in place, in both directions.
                 save(studio, "TARGET", replacement)
                 check(studio, {"FIRST": first, "TARGET": replacement})
-                assert free_pointer(studio) == DATA + 40 + new_size
+                assert free_pointer(studio) == layout(studio)[2] + 40 + new_size
                 save(studio, "TARGET", target)
                 save(studio, "LAST", last)
                 # A file in the middle must not damage its neighbours.
@@ -119,7 +121,7 @@ def test_no_space(cli, rom):
         files["B"] = pattern(7820, 5)       # the last file can grow to the very end
         save(studio, "B", files["B"])
         check(studio, files)
-        assert free_pointer(studio) == END
+        assert free_pointer(studio) == layout(studio)[3]
         files["A"] = pattern(99, 6)
         save(studio, "A", files["A"])       # replacement in place on a full disk
         check(studio, files)
@@ -146,14 +148,15 @@ def test_invalid_ranges(cli, rom):
 def test_invalid_metadata(cli, rom):
     studio = boot(cli, rom)
     try:
+        header, entry, data, data_end = layout(studio)  # entry: directory slot 0
         save(studio, "BAD", pattern(50, 1))
-        entry = 0x6010
         original = memory(studio, entry, 16)
+        signature, pointer = memory(studio, header, 1), memory(studio, header + 5, 2)
         for offset, value in (
             (13, "0002"),       # stored in kernel memory
-            (13, "0060"),       # stored over the directory
+            (13, (data - 0x100).to_bytes(2, "little").hex()),       # before the data area
             (13, "00c0"),       # stored in I/O space
-            (13, "f07f"),       # runs past the end
+            (13, (data_end - 1).to_bytes(2, "little").hex()),       # runs past the end
             (10, "0000"),       # empty
             (10, "ffff"),       # longer than the disk
         ):
@@ -166,15 +169,15 @@ def test_invalid_metadata(cli, rom):
             shell(studio, "RUN BAD", "?INVALID RAMDISK")
             assert memory(studio, 0x0200, 0x20) == low[:0x20]
             studio.command(f"write {entry:x} " + original.hex())
-        studio.command("write 6005 0002")   # free pointer in kernel memory
+        studio.command(f"write {header + 5:x} 0002")   # free pointer in kernel memory
         before = disk(studio)
         save(studio, "NEW", pattern(10, 2), expected="?")
         assert disk(studio) == before
-        studio.command("write 6000 00")     # damaged signature
+        studio.command(f"write {header:x} 00")         # damaged signature
         shell(studio, "SAVE NEW 3000 0001", "?INVALID RAMDISK")
         # A damaged entry must not make deleting it impossible.
-        studio.command("write 6000 41")
-        studio.command("write 6005 4261")
+        studio.command(f"write {header:x} " + signature.hex())
+        studio.command(f"write {header + 5:x} " + pointer.hex())
         studio.command(f"write {entry + 13:x} 0002")
         shell(studio, "DEL BAD", "Deleted.")
         assert entries(studio) == {}
@@ -204,11 +207,12 @@ def test_executables(cli, rom):
         shell(studio, "RUN PROG", "Done.")
         assert memory(studio, 0x1900, 1) == b"\x44"
         # Load addresses in kernel memory, over the disk, in EXRAM and I/O.
-        for target in ("0002", "0001", "ff17", "fb5f", "0060", "0080", "00c0", "feff"):
-            studio.command(f"write 6018 {target}")
+        directory = layout(studio)[1]
+        for target in (0x0200, 0x0100, 0x17FF, 0x5FFB, 0x6000, 0x8000, 0xC000, 0xFFFE):
+            studio.command(f"write {directory + 8:x} " + target.to_bytes(2, "little").hex())
             before = disk(studio)
             shell(studio, "RUN PROG", "?Run error.")
-            assert disk(studio) == before, target
+            assert disk(studio) == before, hex(target)
     finally:
         studio.close()
 

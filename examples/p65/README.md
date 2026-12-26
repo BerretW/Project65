@@ -36,6 +36,24 @@ file-descriptor readback checks.
 From the repository root, run `build_p65_examples.bat`; it writes
 `output/examples/p65/HWTEST.P65`, `EXRTEST.P65` and `FULL512.P65`.
 
+## Floppy loader (82077AA)
+
+`build_examples.py` also builds the floppy loader
+[`p65_fdc_loader.asm`](p65_fdc_loader.asm) as `FDC.P65` and `FDC.hex`. It needs
+the EXRAM firmware, an 82077AA controller at `$C0E0` and a 1.44 MB FAT12 floppy
+with `.P65` files in the root directory; it lists the first nine. It never writes
+to the disk.
+
+- `XLOAD SERIAL` (send `FDC.P65`), then `XRUN`; or `LOAD` (send `FDC.hex`), then
+  `GO 1800`.
+- Select a file with `1`-`9` (`0` exits). After `CRC OK` start it with `GO 2200`.
+- The loader stays at `$1800`: `GO 1800` loads another file and replaces the
+  previous one. Do not use `XRUN` for the floppy-loaded program; `XDEL` unloads it.
+
+[`fdc.bas`](../basic/fdc.bas) is a controller check from BASIC: reset, specify,
+recalibrate and read ID. It should print `ST0: 32`, `TRACK: 0` and seven result
+bytes ending in `DONE`.
+
 ## BASIC checks
 
 Upload [`REAL_HW_ACCEPTANCE.bas`](../basic/REAL_HW_ACCEPTANCE.bas) to the

@@ -173,13 +173,14 @@ not treated as RAM.
 
 At the AppartusOS prompt, use `LOAD` to receive Intel HEX, then `GO 1800`
 to call the entry point at `$1800` (hex, no `$` prefix). `GO` accepts
-`$1800–$5DFF` and returns to the shell on `RTS`. It does not validate the
-code at that address. Use it only after a successful transfer.
+`$1800–$5DFF` (`$1800–$7DFF` in an EXRAM build with a card) and returns to the
+shell on `RTS`. It does not validate the code at that address. Use it only after
+a successful transfer.
 
-Keep the image and working data inside this 17,920-byte window, above OS
-variables and below the reserved software stack. This reuses BASIC program
-and array memory: save BASIC work before uploading. `LOAD` itself is not
-restricted to the game window. No copy is made in the 7,920-byte RAMDisk
+Keep the image and working data inside this 17,920-byte window (26,112 bytes
+with a card), above OS variables and below the reserved software stack. This
+reuses BASIC program and array memory: save BASIC work before uploading. `LOAD`
+itself is not restricted to the game window. No copy is made in the RAMDisk
 data area, so `DIR` does not list the game. See the [SHMUP demo](../examples/shmup/README.md).
 
 ## AppartusOS IRQ timing
@@ -244,7 +245,7 @@ For a serial test on the board, see the
   disk when a check fails. A file held open by a descriptor cannot be replaced or
   deleted (`?CLOSE FILES FIRST`).
 - `RUN` refuses `[DAT]` files, damaged entries and programs that would not fit in
-  `$1800-$5FFF`.
+  `$1800-$5FFF` (`$1800-$7EEF` in an EXRAM build with a card).
 - `PACK` compacts live RAMDisk files and reclaims the remaining gaps. Close all open RAMDisk file descriptors first.
   The command validates directory extents before moving data and rejects
   corrupt or overlapping entries without modifying the disk.
@@ -255,6 +256,15 @@ For a serial test on the board, see the
 
 The RAMDisk remains volatile. `PACK` is not a backup and cannot recover data
 from overlapping or otherwise invalid entries.
+
+EXRAM builds with a detected card keep the files in EXRAM banks (up to 128 or
+512 KiB, 16 files, allocated on demand). The commands are the same, but a
+hardware reset empties the disk, and BASIC and native programs get the 8 KiB of
+internal RAM: the BASIC program area grows from 12,032 to 20,224 bytes. See
+[RAMDisk in EXRAM](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#ramdisk-in-exram).
+Without a card the 8 KiB internal RAMDisk described here is used; EXRAM builds
+keep its directory at `$7EF0` instead of `$6000`, with the same 7,920-byte
+capacity.
 
 ## PicoVGA SD card
 
@@ -334,6 +344,12 @@ python .\Firmware\tests\test_sprites256.py --cli .\output\studio\p65studio-cli.e
 python .\Firmware\tests\test_os_extensions.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --tick-listing .\output\firmware\appartus\standard\appartus_tick.lst
 python .\Firmware\tests\test_ramdisk.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
 python .\Firmware\tests\test_kernel.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
+```
+
+After an EXRAM build, the banked RAMDisk is checked with:
+
+```powershell
+python .\Firmware\tests\test_ramdisk_banked.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS_EXRAM.bin --map .\output\firmware\appartus_os_exram.map --listing .\output\firmware\appartus\exram\appartus_ramdisk.lst
 ```
 
 Build with `P65_ENABLE_RENUM=1` before running `test_sprites256.py`; that test

@@ -253,7 +253,7 @@ _bas_renum:
     STA bas_tmp
     LDA bas_tmp+1
     ADC #0
-    CMP #>BAS_MAXEND
+    CMP BAS_LIMIT_HI
     BCC @growth_ok
     BNE @error
     LDA bas_tmp

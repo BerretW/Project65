@@ -73,6 +73,8 @@ These calls only change that table: they never select a bank or touch EXRAM.
   A soft `RESET` (`$FF00`) and `OS_SHELL` release the `$02` banks together with
   the [P65 program](#p65-program-lifecycle) and keep all other owners. The
   hardware reset clears the whole table; it does not clear EXRAM.
+- The [RAMDisk](EXRAM_MEMORY_MANAGEMENT.md#ramdisk-in-exram) owns `$04`:
+  `FORMAT` releases every `$04` bank, so applications must not use that owner.
 - Not for interrupt handlers, like the other EXRAM calls.
 
 **Not enforced:** ownership is cooperative software management, not hardware
