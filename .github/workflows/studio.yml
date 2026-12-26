@@ -56,23 +56,60 @@ jobs:
       - name: Build optimized CLI for firmware and full 512 KiB transfers
         if: runner.os == 'Windows'
         run: cmake --build output/studio-ci --config Release --target p65studio-cli --parallel 4
-      - name: Build default firmware
+      - name: Build minimal firmware
+        if: runner.os == 'Windows'
+        run: cmd /d /c build_minimal.bat
+      - name: Build standard firmware with RENUM
+        if: runner.os == 'Windows'
+        env:
+          P65_ENABLE_RENUM: '1'
+        run: cmd /d /c build_appartus.bat
+      - name: BASIC language and 256 sprite regressions
+        if: runner.os == 'Windows'
+        run: python Firmware/tests/test_sprites256.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
+      - name: Build standard firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_appartus.bat
-      - name: Default firmware regressions
+      - name: Standard firmware regressions
         if: runner.os == 'Windows'
-        run: python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/appartus_tick.lst
-      - name: Check IRQ tick at 4 MHz
+        run: |
+          python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/standard/appartus_tick.lst
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_ramdisk.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_kernel.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
+      - name: Check IRQ tick at 4 MHz (standard)
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
+      - name: Build EXRAM firmware with every option
+        if: runner.os == 'Windows'
+        env:
+          P65_ENABLE_EXRAM: '1'
+          P65_ENABLE_AUTO: '1'
+          P65_ENABLE_VFS: '1'
+          P65_ENABLE_PACK: '1'
+          P65_ENABLE_RENUM: '1'
+        run: cmd /d /c build_appartus.bat
       - name: Build EXRAM firmware with R6551 polling
         if: runner.os == 'Windows'
         env:
           P65_ENABLE_EXRAM: '1'
         run: cmd /d /c build_appartus.bat
+      - name: EXRAM firmware regressions
+        if: runner.os == 'Windows'
+        run: |
+          python Firmware/tests/test_ramdisk.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_kernel.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map --listing output/firmware/appartus/exram/appartus_basic.lst
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --mhz 4
       - name: Full EXRAM transfer tests
         if: runner.os == 'Windows'
         run: |
           python examples/p65/build_examples.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
+          python Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin

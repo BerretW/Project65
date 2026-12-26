@@ -20,6 +20,7 @@
 					          .export _acia_getc
                     .export _acia_put_newline
                     .export _acia_scan
+                    .export _acia_poll
                     .export _acia_print_nl
 
                     .code
@@ -81,20 +82,26 @@ _acia_print_nl:  JSR     _acia_puts
                  JMP     _acia_put_newline
 
 
-; char acia_getc()
-; Wait until a character was reveiced and return it
-; @out A The received character
-_acia_getc:
-@wait_rxd_full:     lda ACIA_STATUS
+; Non-blocking receive that can tell a received NUL from "nothing waiting".
+; @out C=0 and A=byte, or C=1 when the receiver is empty. X and Y preserved.
+_acia_poll:         lda ACIA_STATUS
                     and #ACIA_STATUS_RX_FULL
-                    beq @wait_rxd_full
+                    eor #ACIA_STATUS_RX_FULL
+                    cmp #1
+                    bcs @empty
                     lda ACIA_DATA
+@empty:             rts
+
+; char acia_getc()
+; Wait until a character was received and return it
+; @out A The received character
+_acia_getc:         jsr _acia_poll
+                    bcs _acia_getc
                     rts
 
-_acia_scan:         lda ACIA_STATUS           ;nacte status ACIA
-                    and #ACIA_STATUS_RX_FULL  ;porovna status s RX_full bitem
-                    beq @end                  ;pokud je vysledek 0 skoci na @end, pokud ne tak pokracuje
-                    lda ACIA_DATA             ;nacte do A data z ACIA
-                    RTS                       ;vyskočí z podprogramu
-@end:               LDA #$00                   ;načte 0 do A
-                    RTS                       ;vyskočí z podprogramu
+; char acia_scan()
+; @out A The received character, or 0 when nothing is waiting
+_acia_scan:         jsr _acia_poll
+                    bcc @received
+                    lda #0
+@received:          rts

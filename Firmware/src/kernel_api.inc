@@ -28,10 +28,10 @@
 ;   STA OS_ZP_ARG0
 ;   LDA #>$4000
 ;   STA OS_ZP_ARG1
-;   LDA #$03             ; RDF_VALID|RDF_RUN
+;   LDA #RDF_RUN         ; 0 for a data file
 ;   STA OS_ZP_RDTMP
 ;   JSR OS_RD_SAVE
-;   ; C=0 OK, C=1 error
+;   ; C=0 saved; C=1 refused and the disk is unchanged
 ;
 ; ============================================================
 ; Part 1 – Base ROM jump table (from jumptable.inc65)
@@ -60,16 +60,22 @@ ROM_INIT_VEC  = $FF33   ; Set IRQ/NMI vectors to default ISR
 ; ============================================================
 ; Part 2 – AppartusOS extended jump table ($FF36+)
 ; ============================================================
+;
+; Changes in AppartusOS 2.1 (all addresses are unchanged):
+;   OS_RD_SAVE  also replaces an existing file; checks everything first
+;   OS_RD_RUN   refuses data files and targets outside $1800-$5FFF
+;   OS_RD_CPY   handles overlapping blocks, keeps the size, clobbers X as well
+;   PICO_*      return C=1 when no PicoVGA card answers
 
 OS_SHELL      = $FF36   ; Enter OS shell (does not return)
 OS_RD_INIT    = $FF39   ; Format/initialise RAMDisk
 OS_RD_LIST    = $FF3C   ; Print directory listing to ACIA
-OS_RD_FIND    = $FF3F   ; Find file (os_ptr→name) → rd_idx; C=0 found
-OS_RD_SAVE    = $FF42   ; Save RAM region to RAMDisk (see ZP args below)
-OS_RD_DEL     = $FF45   ; Delete file (rd_idx = entry index)
-OS_RD_RUN     = $FF48   ; Copy+run file (rd_idx = entry index)
+OS_RD_FIND    = $FF3F   ; Find file (os_ptr→name) → rd_idx; C=0 found; clobbers A, X, Y
+OS_RD_SAVE    = $FF42   ; Create or replace a file (see ZP args below); C=1 refused
+OS_RD_DEL     = $FF45   ; Delete file (rd_idx = entry index); C=1 missing or open
+OS_RD_RUN     = $FF48   ; Copy+run program (rd_idx = entry index); C=1 not started
 OS_RD_FREE    = $FF4B   ; Print free space to ACIA
-OS_RD_CPY     = $FF4E   ; memcpy rd_src→rd_dst, rd_size_hi:lo bytes
+OS_RD_CPY     = $FF4E   ; Copy rd_size_hi:lo bytes rd_src→rd_dst; may overlap
 
 ; ============================================================
 ; Part 2b – VFS / file-descriptor API ($FF51+)
@@ -103,8 +109,9 @@ OS_FCLOSE     = $FF57   ; Close fd (X=fd)
 OS_FGETC      = $FF5A   ; Read byte (X=fd) → A; C=1 EOF
 OS_FPUTC      = $FF5D   ; Write byte (A=byte, X=fd) → C=1 error
 
-; PicoVGA calls do not detect the card or provide write pacing.
-PICO_PUTC     = $FF60   ; A=character/control code; C=0
+; PicoVGA calls return C=0, or C=1 without writing when no card answers its API
+; ID register. They preserve X and Y and do not provide write pacing.
+PICO_PUTC     = $FF60   ; A=character/control code
 PICO_CLEAR    = $FF63   ; Clear screen, preserve control bits; modifies A
 PICO_COLOR    = $FF66   ; A=foreground + 16*background
 PICO_CURSOR   = $FF69   ; X=column 0-39, Y=row 0-24
@@ -122,6 +129,8 @@ OS_TICK_READ  = $FF6C
 ; Clobbers A, X, Y and the selected response bank; not reentrant.
 OS_SD_COMMAND = $FF6F
 
+; Error codes of OS_SD_OPEN and OS_SD_IO in A: 1 no SD card interface, 2 bad
+; argument, 3 busy or owned by someone else, 4 timeout, 5 failed, 6 rejected.
 ; Exclusive, non-reentrant read session. OS_SD_OPEN: A=34 (file) or 43
 ; (directory), X=path length, OS_ZP_OSPTR=absolute path; C=0 on success.
 ; OS_SD_IO: A=0 reads up to 128 file bytes, returning C=0, X=count and
@@ -153,7 +162,7 @@ OS_ZP_ARG1    = $41     ; Byte arg 1 (e.g. load_addr hi for SAVE)
 OS_ZP_OSPTR   = $42     ; 2-byte pointer: filename for FIND/SAVE ($42 lo, $43 hi)
 OS_ZP_RDPTR   = $44     ; 2-byte RAMDisk entry pointer ($44 lo, $45 hi)
 OS_ZP_RDIDX   = $46     ; Dir entry index (0-15) for DEL/RUN
-OS_ZP_RDTMP   = $47     ; Flags byte for SAVE (RDF_VALID|RDF_RUN etc.)
+OS_ZP_RDTMP   = $47     ; SAVE: RDF_RUN for a program, 0 for data
 OS_ZP_RDSRC   = $49     ; 2-byte copy source ($49 lo, $4A hi)
 OS_ZP_RDDST   = $4B     ; 2-byte copy dest ($4B lo, $4C hi)
 OS_ZP_SIZELO  = $4D     ; Copy/file size lo

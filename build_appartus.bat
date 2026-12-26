@@ -4,7 +4,9 @@ REM ============================================================
 REM  AppartusOS V11 - build script
 REM
 REM  Obsah: ACIA + ihex + AppartusOS shell + RAMDisk
-REM  Vystup: output\firmware\APPARTUS_OS.bin (16 KiB banka 39SF010)
+REM  Vystup: output\firmware\APPARTUS_OS.bin       standardni profil
+REM          output\firmware\APPARTUS_OS_EXRAM.bin P65_ENABLE_EXRAM=1
+REM          Mapy lezi vedle ROM, listingy v appartus\standard a appartus\exram.
 REM
 REM  Pozadavky: cc65 (cc65, ca65, ld65) na PATH
 REM ============================================================
@@ -15,8 +17,9 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     echo CHYBA: P65_CPU_MHZ musi byt 2, 4 nebo 8
     exit /b 1
 )
-set "P65_ENABLE_EXRAM=1"
-REM ROM feature switches: RENUM is optional and off in the default image.
+REM ROM feature switches: EXRAM and RENUM are off in the default image. The
+REM EXRAM image leaves AUTO, VFS and PACK out unless they are requested; all of
+REM them fit together, and ld65 stops the build if the ROM ever overflows.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
 if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (
@@ -48,12 +51,6 @@ if not "%P65_ENABLE_PACK%"=="0" if not "%P65_ENABLE_PACK%"=="1" (
     echo CHYBA: P65_ENABLE_PACK musi byt 0 nebo 1
     exit /b 1
 )
-if "%P65_ENABLE_EXRAM%"=="1" if not "%P65_ENABLE_AUTO%%P65_ENABLE_VFS%%P65_ENABLE_PACK%%P65_ENABLE_RENUM%"=="0000" (
-    echo CHYBA: EXRAM se nevejde do 16 KiB ROM spolu s AUTO, VFS, PACK nebo RENUM.
-    echo Nastav P65_ENABLE_AUTO, P65_ENABLE_VFS, P65_ENABLE_PACK a P65_ENABLE_RENUM na 0 nebo je nech nenastavene.
-    exit /b 1
-)
-
 for %%T in (cc65.exe ca65.exe ld65.exe) do if "%%~$PATH:T"=="" (
     echo CHYBA: %%T neni na PATH. Nainstaluj cc65 a pridej jeho adresar bin na PATH.
     exit /b 1
@@ -68,9 +65,19 @@ if "%P65_ENABLE_EXRAM%"=="1" (
     echo Profil: AppartusOS standard - bez EXRAM
 )
 
+set "PROFILE=standard"
+set "NAME=APPARTUS_OS"
+set "MAP=appartus_os.map"
+if "%P65_ENABLE_EXRAM%"=="1" (
+    set "PROFILE=exram"
+    set "NAME=APPARTUS_OS_EXRAM"
+    set "MAP=appartus_os_exram.map"
+)
 set "OUT=%~dp0output\firmware"
-set "WORK=%OUT%\appartus"
+set "WORK=%OUT%\appartus\%PROFILE%"
 if not exist "%WORK%\" (mkdir "%WORK%" || goto :build_failed)
+REM Never leave an older image behind when this build fails.
+if exist "%OUT%\%NAME%.bin" del "%OUT%\%NAME%.bin"
 
 REM ----------------------------------------------------------
 REM  Kompilace C souboru
@@ -120,7 +127,13 @@ REM ----------------------------------------------------------
 ca65 --cpu 65c02 os\appartus_zp.asm -o "%WORK%\appartus_zp.o" -l "%WORK%\appartus_zp.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_zp.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_ramdisk.asm -o "%WORK%\appartus_ramdisk.o" -l "%WORK%\appartus_ramdisk.lst"
+ca65 --cpu 65c02 os\appartus_console.asm -o "%WORK%\appartus_console.o" -l "%WORK%\appartus_console.lst"
+if errorlevel 1 ( echo CHYBA: ca65 appartus_console.asm & goto :build_failed )
+
+ca65 --cpu 65c02 os\appartus_mem.asm -o "%WORK%\appartus_mem.o" -l "%WORK%\appartus_mem.lst"
+if errorlevel 1 ( echo CHYBA: ca65 appartus_mem.asm & goto :build_failed )
+
+ca65 --cpu 65c02 -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_ramdisk.asm -o "%WORK%\appartus_ramdisk.o" -l "%WORK%\appartus_ramdisk.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_fileio.asm -o "%WORK%\appartus_fileio.o" -l "%WORK%\appartus_fileio.lst"
@@ -162,7 +175,7 @@ REM    6. OS moduly
 REM    7. none.lib
 REM ----------------------------------------------------------
 ld65 -C "%~dp0Firmware\config\appartus_os.cfg" ^
-     -m "%OUT%\appartus_os.map" ^
+     -m "%OUT%\%MAP%" ^
      crt0_p65.o ^
      main_appartus.o ^
      acia.o ^
@@ -176,6 +189,8 @@ ld65 -C "%~dp0Firmware\config\appartus_os.cfg" ^
      jumptable.o ^
      appartus_jmptbl_ext.o ^
      appartus_zp.o ^
+     appartus_console.o ^
+     appartus_mem.o ^
      appartus_ramdisk.o ^
      appartus_fileio.o ^
      appartus_shell.o ^
@@ -184,10 +199,10 @@ ld65 -C "%~dp0Firmware\config\appartus_os.cfg" ^
      appartus_basic.o ^
      %EXRAM_OBJECTS% ^
      --lib none.lib ^
-     -o "%OUT%\APPARTUS_OS.bin"
+     -o "%OUT%\%NAME%.bin"
 if errorlevel 1 ( echo CHYBA: ld65 linker & goto :build_failed )
-for %%F in ("%OUT%\APPARTUS_OS.bin") do if not "%%~zF"=="16384" (
-    echo CHYBA: APPARTUS_OS.bin musi mit presne 16384 bajtu ^(16 KiB banka^)
+for %%F in ("%OUT%\%NAME%.bin") do if not "%%~zF"=="16384" (
+    echo CHYBA: %NAME%.bin musi mit presne 16384 bajtu ^(16 KiB banka^)
     goto :build_failed
 )
 
@@ -195,8 +210,8 @@ popd
 
 echo.
 echo ============================================================
-echo  Hotovo: "%OUT%\APPARTUS_OS.bin"
-echo  Map:    "%OUT%\appartus_os.map"
+echo  Hotovo: "%OUT%\%NAME%.bin"
+echo  Map:    "%OUT%\%MAP%"
 echo ============================================================
 exit /b 0
 

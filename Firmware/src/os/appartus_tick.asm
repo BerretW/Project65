@@ -10,21 +10,26 @@ CPU_MHZ = 4
     .error "CPU_MHZ must be 2, 4, or 8"
 .endif
 
-; T1 runs at 200 Hz; two interrupts produce one 10 ms public tick.
-T1_LATCH = CPU_MHZ * 5000 - 2
+; At 2 and 4 MHz one 16-bit T1 period is a full 10 ms tick. 8 MHz needs two.
+TICK_DIVIDER = CPU_MHZ / 4 / 2 + 1
+T1_LATCH = CPU_MHZ * 10000 / TICK_DIVIDER - 2
 
 .export _tick_start, _tick_irq, _tick_read
 
 .segment "BSS"
 tick_count: .res 2
+.if TICK_DIVIDER > 1
 tick_half:  .res 1
+.endif
 
 .segment "CODE"
 
 _tick_start:
     STZ tick_count
     STZ tick_count+1
+.if TICK_DIVIDER > 1
     STZ tick_half
+.endif
     LDA VIA_ACR
     AND #$3F
     ORA #$40
@@ -44,11 +49,13 @@ _tick_irq:
     AND #$40
     BEQ @done
     LDA VIA_T1C_L
+.if TICK_DIVIDER > 1
     INC tick_half
     LDA tick_half
-    CMP #2
+    CMP #TICK_DIVIDER
     BCC @done
     STZ tick_half
+.endif
     INC tick_count
     BNE @done
     INC tick_count+1

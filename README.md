@@ -25,7 +25,7 @@ který Git ignoruje. Buildy různých projektů si výstupy navzájem nemažou.
 | Skript | Potřebuje | Výsledek |
 |---|---|---|
 | [`build_minimal.bat`](build_minimal.bat) | cc65 | `output/firmware/MIN_ROM.bin` |
-| [`build_appartus.bat`](build_appartus.bat) | cc65 | `output/firmware/APPARTUS_OS.bin` |
+| [`build_appartus.bat`](build_appartus.bat) | cc65 | `output/firmware/APPARTUS_OS.bin`; s `P65_ENABLE_EXRAM=1` `APPARTUS_OS_EXRAM.bin` |
 | [`build_studio.bat`](build_studio.bat) | CMake, MSVC, Qt 6 | `output/studio/p65studio.exe` a `p65studio-cli.exe` |
 | [`build_studio2.bat`](build_studio2.bat) | CMake, MSVC, Ninja, `VCPKG_ROOT` | `output/studio2/bin/p65studio2.exe` a `output/studio2/build/p65studio2-cli.exe` |
 | [`build_p65_examples.bat`](build_p65_examples.bat) | Python, cc65 | `output/examples/p65/` |
@@ -42,5 +42,5 @@ Například pro AppartusOS ve Studiu v PowerShellu:
 V desktopovém Studiu otevři stejnou ROM, vyber profil V11 a ověř PicoVGA na
 CS15. Pro software využívající bankovanou EXRAM zapni
 [profil EXRAM v AppartusOS](Firmware/README.md#exram-512-and-p65); ve Studiu
-přidej `--exram`. Tento profil přepisuje stejný soubor `APPARTUS_OS.bin`
-jako standardní sestavení.
+přidej `--exram`. Profil EXRAM má vlastní soubor `APPARTUS_OS_EXRAM.bin`, takže
+standardní sestavení nepřepíše.

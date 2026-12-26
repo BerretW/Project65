@@ -25,6 +25,7 @@ B:                .res 1
 .export _get_input
 .export _print_byte
 .export _print_hex
+.export _hex_nib
 .export _irq_init
 .export _nmi_init
 .export TQ
@@ -66,6 +67,23 @@ _print_hex:       PHA               ; preserve byte
                   JSR _acia_putc
                   PLA               ; restore original byte
                   JMP _print_byte
+
+; Decode one ASCII hex digit in A (upper or lower case).
+; C=0 and A=0..15, or C=1 when A was not a hex digit. X and Y preserved.
+_hex_nib:       CMP #'a'
+                BCC @upper
+                AND #$DF
+@upper:         SEC
+                SBC #'0'
+                CMP #10
+                BCC @ok
+                SBC #'A'-'0'-10
+                CMP #10
+                BCC @bad
+                CMP #16
+                RTS
+@bad:           SEC
+@ok:            RTS
 
 _init_vec:          LDA #<_IRQ_ISR
                     STA _irq_vec

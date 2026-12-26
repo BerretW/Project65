@@ -25,10 +25,13 @@ page:
 
 - `output/firmware/MIN_ROM.bin`: ACIA bootloader, EWOZ monitor and Intel HEX loader.
 - `output/firmware/APPARTUS_OS.bin`: shell, BASIC, file I/O and an 8 KiB RAMDisk.
+- `output/firmware/APPARTUS_OS_EXRAM.bin`: the same OS with EXRAM and P65 support,
+  built with `P65_ENABLE_EXRAM=1`.
 
 Linker maps are beside the ROMs. Objects and assembler listings are in
-`output/firmware/minimal/` and `output/firmware/appartus/`.
-AppartusOS 1.8 IRQ defaults to a 4 MHz CPU/VIA clock. To
+`output/firmware/minimal/`, `output/firmware/appartus/standard/` and
+`output/firmware/appartus/exram/`, so the profiles never overwrite each other.
+AppartusOS defaults to a 4 MHz CPU/VIA clock. To
 match another clock jumper, build with `set P65_CPU_MHZ=2` or
 `set P65_CPU_MHZ=8` before running `build_appartus.bat`. Supported values
 are 2, 4 and 8; an unset variable selects 4 MHz.
@@ -51,9 +54,14 @@ profile and `0` in the EXRAM profile. Disabling VFS preserves its fixed
 jump-table addresses; its calls return carry set rather than shifting later
 entries. Disabling `PACK` removes that shell command and its compaction code.
 
-The measured default 4 MHz map ends at `$FCE4`, leaving 539 contiguous bytes
-before the jump table. Enabling `RENUM` uses about 1,310 additional ROM bytes.
-Check the map for the exact size of each feature combination.
+All options fit together, also in the EXRAM profile. Free ROM of each build, by
+module and region, is measured with [rom_report.py](../tools/rom_report.py); current
+numbers are in the [refactor report](docs/APPARTUS_REFACTOR_REPORT.md).
+
+The PicoVGA card is detected through its API ID register (`$C0FF` = `$A4`-`$A6`).
+For an old card without that register, assemble `picovga.asm` with
+`-D P65_PICOVGA_ASSUME=1`.
+
 `tests/test_feature_profiles.py` exercises default-off `RENUM`, disabled
 `AUTO` and `PACK`, and explicit VFS error stubs; supply a separately built ROM
 for each profile.
@@ -167,11 +175,11 @@ and array memory: save BASIC work before uploading. `LOAD` itself is not
 restricted to the game window. No copy is made in the 7,920-byte RAMDisk
 data area, so `DIR` does not list the game. See the [SHMUP demo](../examples/shmup/README.md).
 
-## AppartusOS 1.8 IRQ timing
+## AppartusOS IRQ timing
 
 AppartusOS reserves the VIA's T1 timer and uses its IRQ1 in free-running mode:
-approximately 200 interrupts per second are divided into a nominal 100 Hz
-system tick (10 ms). The build's `P65_CPU_MHZ` must match the actual CPU/VIA
+one interrupt per nominal 10 ms system tick (100 Hz). An 8 MHz build needs two
+interrupts per tick because T1 has only 16 bits. The build's `P65_CPU_MHZ` must match the actual CPU/VIA
 clock. This interval has been tested in Studio, not measured on real hardware.
 The minimal build does not provide this tick. Existing `ROM_DELAY` software
 delays and polling I/O are unchanged.
@@ -211,22 +219,26 @@ sources are not serviced by AppartusOS: enabling them or asserting an
 expansion IRQ without a suitable handler can prevent foreground execution.
 
 From the repository root, run the timer integration test against a built
-Studio CLI and a ROM with the legacy `AppartusOS v1.8 IRQ` banner:
+Studio CLI and any AppartusOS ROM:
 
 ```powershell
-python .\Firmware\tests\test_irq_tick.py --cli .\output\studio\p65studio-cli.exe --rom <v1.8-ROM> --mhz 4
+python .\Firmware\tests\test_irq_tick.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --mhz 4
 ```
 
-Replace `<v1.8-ROM>` with the path to the legacy ROM and use its configured
-`--mhz` value. The current ROM's BASIC timer is covered by `test_os_extensions.py`
-below.
+Use the `--mhz` value the ROM was built for.
 For a serial test on the board, see the
 [`irq_tick_test` example](../examples/irq_tick_test/README.md).
 
 ## Shell utilities
 
-- `PACK` compacts live RAMDisk files and reclaims gaps left by deletes or
-  BASIC file replacements. Close all open RAMDisk file descriptors first.
+- `SAVE` creates or replaces a file. The last file grows and shrinks in place and
+  its space is released when it is deleted; other files keep their block when the
+  new data fits and otherwise move behind the last file. Nothing changes on the
+  disk when a check fails. A file held open by a descriptor cannot be replaced or
+  deleted (`?CLOSE FILES FIRST`).
+- `RUN` refuses `[DAT]` files, damaged entries and programs that would not fit in
+  `$1800-$5FFF`.
+- `PACK` compacts live RAMDisk files and reclaims the remaining gaps. Close all open RAMDisk file descriptors first.
   The command validates directory extents before moving data and rejects
   corrupt or overlapping entries without modifying the disk.
 - `DUMP start end` displays an inclusive range in hex and ASCII, 16 bytes per
@@ -260,10 +272,12 @@ The following shell commands use the PGA2350 API A5/A6 SD interface. `DIR`,
   Shell and BASIC `LOAD`/`SAVE` retain their existing Intel HEX/RAMDisk
   behavior.
 
-The shell accepts at most 63 characters per command including its path; paths
-must be absolute, contain no spaces and follow the PicoVGA FAT 8.3 rules.
+The shell accepts at most 63 characters per command including its path. A longer
+line is refused with `?LINE TOO LONG` and is not run. The shell adds a missing
+leading `/`; paths contain no spaces and follow the PicoVGA FAT 8.3 rules.
 The routines mount the card only if its SD service is idle and unowned, then
-unmount it after use. Errors are reported as `?SD ERROR`. A timed-out operation
+unmount it after use. Errors are reported as `?SD ERROR`, and as
+`?SD ERROR ?NO DEVICE` when no A5 or A6 card answers. A timed-out operation
 is not cancelled; do not remove or reuse the card while it may still be busy.
 Once it finishes, an assembly program can call `OS_SD_IO` with A=1 to attempt
 cleanup; a reset may be needed if recovery fails. Back up the card before testing.
@@ -308,9 +322,11 @@ After building AppartusOS, run these checks from the repository root with
 Python and the built Studio CLI:
 
 ```powershell
-python .\Firmware\tests\test_sprite_game.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\appartus_basic.lst
-python .\Firmware\tests\test_sprites256.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\appartus_basic.lst
-python .\Firmware\tests\test_os_extensions.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --tick-listing .\output\firmware\appartus\appartus_tick.lst
+python .\Firmware\tests\test_sprite_game.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\standard\appartus_basic.lst
+python .\Firmware\tests\test_sprites256.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\standard\appartus_basic.lst
+python .\Firmware\tests\test_os_extensions.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --tick-listing .\output\firmware\appartus\standard\appartus_tick.lst
+python .\Firmware\tests\test_ramdisk.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
+python .\Firmware\tests\test_kernel.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
 ```
 
 Build with `P65_ENABLE_RENUM=1` before running `test_sprites256.py`; that test

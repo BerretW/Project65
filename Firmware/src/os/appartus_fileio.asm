@@ -49,6 +49,7 @@
 .export     _fgetc
 .export     _fputc
 .export     _fio_files_open
+.export     _fio_rd_open
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -182,6 +183,28 @@ _fio_files_open:
     RTS
 @open:
     SEC
+    RTS
+
+; C=1 if RAMDisk entry rd_idx is open. Descriptors cache the storage address and
+; length, so such a file must be neither replaced nor deleted.
+; Clobbers A, X, Y and fio_ptr.
+_fio_rd_open:
+    LDX #3
+@scan:
+    JSR _fd_setptr
+    LDA (fio_ptr)
+    CMP #FDT_FILE
+    BNE @next
+    LDY #FD_DEV
+    LDA (fio_ptr),Y
+    CMP rd_idx
+    BEQ @open               ; C=1
+@next:
+    INX
+    CPX #FD_MAX
+    BNE @scan
+    CLC
+@open:
     RTS
 
 ; ---------------------------------------------------------------------------

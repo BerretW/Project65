@@ -1,0 +1,70 @@
+# EXRAM memory management
+
+**Status: design for Phase 3. Nothing on this page except the section "What exists
+today" is implemented.** The page fixes the ownership rules and the API that
+BankBASIC, a RAMDisk in EXRAM and P65 programs are meant to share.
+
+## Memory
+
+| Range | Size | Owner |
+|---|---:|---|
+| `$0000-$7FFF` | 32 KiB | Fixed internal RAM, always visible |
+| `$8000-$BFFF` | 16 KiB | Window onto one EXRAM bank |
+| EXRAM | 512 KiB | 32 banks of 16 KiB (8 banks on the 128 KiB card) |
+
+A write to `$C080 + bank` (`$C080-$C09F`) selects the bank; the data byte is ignored.
+Reading these addresses returns nothing useful, so the kernel keeps the selected bank
+in `_ex_bank` in internal RAM. The ROM is not banked.
+
+## What exists today
+
+- `OS_EXRAM_SELECT`, `OS_EXRAM_BANK`, `OS_EXRAM_READ`, `OS_EXRAM_WRITE`,
+  `OS_EXRAM_INFO` and `OS_BANK_CALL`; see [EXRAM kernel API](EXRAM_KERNEL_API.md).
+- One owner at a time. A P65 image is always loaded to bank 0 upwards, and `XTEST`
+  destroys all banks. BASIC and the RAMDisk do not use EXRAM, so nothing can collide yet.
+- No IRQ or NMI handler of the OS changes the bank.
+
+## Rules for the allocator
+
+1. **All allocation data is in internal RAM.** It must survive bank switching, `XTEST`
+   and programs that fill their banks. The table is one byte per bank (32 bytes):
+   `$00` free, otherwise the owner.
+2. **Owners** are small numbers: `$01` kernel, `$02` P65 program, `$03` BankBASIC,
+   `$04` RAMDisk, `$10-$FF` free for applications.
+3. **Only the owner frees a bank.** The kernel frees everything owned by `$02` before it
+   loads another P65 image.
+4. **Code that switches banks runs from ROM or internal RAM** and restores the previous
+   bank before it returns, also on error.
+5. **Interrupt handlers do not select banks.** A handler that must do so later has to save
+   and restore `_ex_bank` together with the hardware selection.
+6. **Banks above the detected count are marked as used** when the OS starts, so the same
+   code serves 8 and 32 banks.
+
+## Proposed calls
+
+The jump table has room behind `OS_EXRAM_INFO` (`$FF87-$FF89`): `$FF8A-$FFF9` holds only the
+movable `ROMTAIL` segment. Every call returns C=0 on success.
+
+| Address | Call | In | Out |
+|---|---|---|---|
+| `$FF8A` | `OS_BANK_ALLOC` | A=owner | A=bank; C=1 none free |
+| `$FF8D` | `OS_BANK_FREE` | X=bank, A=owner | C=1 not owned by A |
+| `$FF90` | `OS_BANK_CLAIM` | X=bank, A=owner | C=1 already used; for fixed layouts such as P65 |
+| `$FF93` | `OS_BANK_COUNT` | A=owner, 0 for free banks | A=number of banks |
+| `$FF96` | `OS_BANK_COPY` | source and target bank, address and length in the OS zero page | C=1 invalid range |
+
+`OS_BANK_COPY` moves data between banks through a 128-byte buffer in internal RAM; the SD
+buffer can serve as that buffer while no SD session is open.
+
+## P65 images
+
+The P65 format numbers its banks from 0 and programs call each other by physical bank
+number. Relocating an image would need a new format. Until then the loader has to
+`OS_BANK_CLAIM` banks 0 to n-1 **before** writing the first byte and refuse the load with
+`?EXRAM/P65 ERROR` when any of them has another owner. BankBASIC and the RAMDisk therefore
+allocate from the highest bank downwards.
+
+## Budget
+
+An estimate, to be checked against the linker map: about 250 bytes of ROM for the five calls
+and 33 bytes of internal RAM.
