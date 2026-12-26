@@ -66,6 +66,11 @@ ROM_INIT_VEC  = $FF33   ; Set IRQ/NMI vectors to default ISR
 ;   OS_RD_RUN   refuses data files and targets outside $1800-$5FFF
 ;   OS_RD_CPY   handles overlapping blocks, keeps the size, clobbers X as well
 ;   PICO_*      return C=1 when no PicoVGA card answers
+;
+; EXRAM builds with a card store file data in banks owned by
+; BANK_OWNER_RAMDISK. The addresses and arguments below are unchanged; RDE_STOR
+; is then a page number, not an address. OS_RD_INIT releases all those banks and
+; OS_RD_FREE prints six hex digits. The selected bank is restored.
 
 OS_SHELL      = $FF36   ; Enter OS shell (does not return)
 OS_RD_INIT    = $FF39   ; Format/initialise RAMDisk
@@ -204,7 +209,8 @@ OS_ZP_IOBUF   = $52     ; 2-byte computed read address  ($52 lo, $53 hi)
 ; Part 4 – RAMDisk layout constants
 ; ============================================================
 
-; RAMDisk uses V11 internal RAM only ($6000-$7FFF) = 8 KB
+; Header and directory are in internal RAM ($6000-$610F). File data follows them
+; in the 8 KiB internal RAMDisk, or lives in EXRAM banks (see above).
 RD_START      = $6000   ; RAMDisk start
 RD_HDR        = $6000   ; Header (16 bytes)
 RD_DIR        = $6010   ; Directory (16 × 16 bytes = 256 bytes)
@@ -221,8 +227,8 @@ RDE_LOAD_HI   = 9       ; Load/run address hi
 RDE_SIZE_LO   = 10      ; File size lo
 RDE_SIZE_HI   = 11      ; File size hi
 RDE_FLAGS     = 12      ; Flags (see below)
-RDE_STOR_LO   = 13      ; Physical storage address lo
-RDE_STOR_HI   = 14      ; Physical storage address hi
+RDE_STOR_LO   = 13      ; Storage address lo (EXRAM disk: page number lo)
+RDE_STOR_HI   = 14      ; Storage address hi (EXRAM disk: page number hi)
 
 ; Flag bits for RDE_FLAGS
 RDF_VALID     = $01     ; Entry is in use

@@ -2,7 +2,8 @@
 
 **Status: not yet performed on physical hardware.** The expected output below was
 captured in Studio, including its 8-bank (128 KiB) mirroring model. It does not
-verify bus timing, signal integrity or a physical SD card.
+verify bus timing, signal integrity or a physical SD card. Start with an empty
+RAMDisk (`FORMAT`, or the RESET button).
 
 ## Preparation
 
@@ -154,7 +155,7 @@ TEST: RAMDisk save/replace/readback
 PASS: RAMDisk 1/255/255/256/257/1 bytes
 TEST: EXRAM kernel API
 Detected banks: $20
-$1F $1E $1D ... $03 $02 $01
+$1E $1D $1C ... $03 $02 $01
 PASS: bank 0 tail and all free banks
 TEST: optional SD /HWTEST.TXT
 SKIP: no SD-capable PicoVGA
@@ -163,11 +164,12 @@ ALL REQUIRED P65 TESTS PASSED
 EXRAM OK
 ```
 
-A 128 KiB card reports `$08` and `$07` down to `$01`. With an SD-capable PicoVGA
+A 128 KiB card reports `$08` and `$06` down to `$01`; with 512 KiB the list runs
+from `$1E`. The file `HWTEST` keeps the highest bank. With an SD-capable PicoVGA
 the SD and PicoVGA lines become `PASS: SD file bytes and EOF` and
 `PASS: PicoVGA output (visual check required)`; check the screen. Without the
 `/HWTEST.TXT` fixture it reports `FAIL: SD open error` and `P65 TEST FAILED`.
-Finish with `XDEL`; `XMAP` must show every bank free.
+Finish with `XDEL` and `DEL HWTEST`; `XMAP` must show every bank free.
 
 ## 6. BASIC and RAMDisk regression
 
@@ -194,6 +196,31 @@ VCLS:VCOLOR 7,0:VLOCATE 2,2:VPRINT "PICO VGA OK":VPUT 2,3,65
 ```
 
 Without PicoVGA the same line reports `?NO DEVICE`.
+
+## 7. Banked RAMDisk (512 KiB card)
+
+The RAMDisk must be empty when sections 2 and 3 run `XTEST`, load `FULL512.P65`
+or expect every bank free: use `FORMAT` first.
+
+`SAVE name 1800 size DATA` stores a copy of internal RAM, so no upload is needed.
+**This erases the RAMDisk.**
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | press the RESET button, `DIR`, `FREE`, `XMAP` | `RAMDisk init...`, no files, `Free: $080000`, every bank `:00` |
+| 2 | `SAVE A 1800 4000 DATA`, the same for `B`, `C`, `D`; `SAVE E 1800 3F00 DATA` | `Saved.` five times |
+| 3 | `FREE`, `XMAP` | `Free: $06C100`, banks `1B`-`1F` show `:04` |
+| 4 | `BASIC`; enter a few lines ending with `PRINT "BANKED OK"`; `SAVE T`, `NEW`, `LOAD T`, `RUN`, `BYE` | `BANKED OK` |
+| 5 | `RESET`, `DIR` | the same six files |
+| 6 | `XTEST` | `?EXRAM IN USE`, no question |
+| 7 | serial load `FULL512.P65` | `?EXRAM/P65 ERROR` |
+| 8 | serial load `EXRTEST.P65`, `XDEL`, `DIR` | `EXRAM OK`, the same six files |
+| 9 | `DEL B`, `PACK` (profile D), `FREE` | `Deleted.`, `RAMDisk packed.`, `FREE` grows by `$4000` after `PACK` |
+| 10 | `FORMAT`, `Y`, `FREE`, `XMAP` | `Free: $080000`, every bank `:00` |
+| 11 | `SAVE F 1800 100 DATA`, press the RESET button, `DIR`, `XMAP` | disk empty, every bank free |
+
+On a 128 KiB card `FREE` shows `$020000` empty and `$00C100` after step 3, with
+banks `03`-`07` owned by `04`. The other steps are the same.
 
 ## Known limitations
 

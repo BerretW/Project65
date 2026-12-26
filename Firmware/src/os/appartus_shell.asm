@@ -76,16 +76,22 @@ _NMI_Event:
 
 _os_main:
     ; Check RAMDisk – format if no valid signature found
+.if P65_ENABLE_EXRAM
+    JSR _p65_reset          ; probes EXRAM
+    JSR _rd_mount
+    BCC @rd_ok
+    LDA #<str_rd_fmt
+    LDX #>str_rd_fmt
+    JSR _acia_print_nl
+.else
     JSR _rd_check
     BCC @rd_ok
     LDA #<str_rd_fmt
     LDX #>str_rd_fmt
     JSR _acia_print_nl
     JSR _rd_init
-@rd_ok:
-.if P65_ENABLE_EXRAM
-    JSR _p65_reset
 .endif
+@rd_ok:
     LDA #<str_banner
     LDX #>str_banner
     JSR _acia_print_nl

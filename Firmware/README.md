@@ -256,6 +256,12 @@ For a serial test on the board, see the
 The RAMDisk remains volatile. `PACK` is not a backup and cannot recover data
 from overlapping or otherwise invalid entries.
 
+EXRAM builds with a detected card keep the files in EXRAM banks (up to 128 or
+512 KiB, 16 files, allocated on demand). The commands are the same, but a
+hardware reset empties the disk. See
+[RAMDisk in EXRAM](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#ramdisk-in-exram).
+Without a card the 8 KiB internal RAMDisk described here is used.
+
 ## PicoVGA SD card
 
 The following shell commands use the PGA2350 API A5/A6 SD interface. `DIR`,
@@ -334,6 +340,12 @@ python .\Firmware\tests\test_sprites256.py --cli .\output\studio\p65studio-cli.e
 python .\Firmware\tests\test_os_extensions.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --tick-listing .\output\firmware\appartus\standard\appartus_tick.lst
 python .\Firmware\tests\test_ramdisk.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
 python .\Firmware\tests\test_kernel.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
+```
+
+After an EXRAM build, the banked RAMDisk is checked with:
+
+```powershell
+python .\Firmware\tests\test_ramdisk_banked.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS_EXRAM.bin --map .\output\firmware\appartus_os_exram.map --listing .\output\firmware\appartus\exram\appartus_ramdisk.lst
 ```
 
 Build with `P65_ENABLE_RENUM=1` before running `test_sprites256.py`; that test

@@ -108,6 +108,7 @@ jobs:
             cmd /d /c build_appartus.bat
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Invoke-Test Firmware/tests/test_ramdisk.py --cli $cli --rom $rom
+            Invoke-Test Firmware/tests/test_ramdisk_banked.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
             Invoke-Test Firmware/tests/test_kernel.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_exram_bank.py --cli $cli --rom $rom --map $map
             Invoke-Test Firmware/tests/test_exram_copy.py --cli $cli --rom $rom --map $map

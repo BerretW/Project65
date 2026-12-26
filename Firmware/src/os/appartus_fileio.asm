@@ -42,6 +42,9 @@
 
 .import     _rd_find
 .import     _acia_getc, _acia_putc
+.if P65_ENABLE_EXRAM
+.import     _rd_peek, _rd_verify
+.endif
 
 .export     _fio_init
 .export     _fopen
@@ -294,6 +297,10 @@ _fopen:
     ; os_ptr still holds the requested filename
     JSR _rd_find        ; C=0 found: rd_idx = slot, rd_ptr → dir entry
     BCS @not_found
+.if P65_ENABLE_EXRAM
+    JSR _rd_verify      ; refuse damaged banked metadata
+    BCS @not_found
+.endif
     ; Fill FD entry as ramdisk file (read-only)
     LDX fd_tmp
     JSR _fd_setptr
@@ -402,6 +409,21 @@ _fgetc:
     RTS
 
 @read_file:
+.if P65_ENABLE_EXRAM
+    LDY #FD_BASE_LO         ; address, or first page in EXRAM
+    LDA (fio_ptr),Y
+    STA io_buf
+    LDY #FD_BASE_HI
+    LDA (fio_ptr),Y
+    STA io_buf+1
+    LDY #FD_POS_LO
+    LDA (fio_ptr),Y
+    TAX
+    LDY #FD_POS_HI
+    LDA (fio_ptr),Y
+    TAY
+    JSR _rd_peek
+.else
     ; Compute effective address = base_addr + pos (16-bit)
     LDY #FD_BASE_LO
     LDA (fio_ptr),Y
@@ -421,6 +443,7 @@ _fgetc:
     ; Read byte at computed address
     LDY #0
     LDA (io_buf),Y
+.endif
     PHA
     ; Increment 16-bit position
     LDY #FD_POS_LO

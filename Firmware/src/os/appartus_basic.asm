@@ -45,6 +45,9 @@
 .importzp   os_arg0, os_arg1, os_ptr, rd_tmp, rd_src, rd_dst
 .importzp   rd_size_lo, rd_size_hi
 .importzp   MSG_SAVED, MSG_LONG, MSG_NODEV
+.if P65_ENABLE_EXRAM
+.importzp   io_buf
+.endif
 
 .export     _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save
 .export     _basic_sd_repl
@@ -903,7 +906,11 @@ _bas_cmd_load:
     STZ rd_dst
     LDA #>BAS_START
     STA rd_dst+1
+.if P65_ENABLE_EXRAM
+    JSR _rd_load
+.else
     JSR _mem_move
+.endif
     SEC                         ; bas_ep = BAS_START + size - 2
     LDA rd_size_lo
     SBC #2
@@ -927,6 +934,16 @@ _bas_check_program:
     LDA #>(BAS_MAXEND-BAS_START)
     SBC rd_size_hi
     BCC @bad
+.if P65_ENABLE_EXRAM
+    STZ bas_tmp2                ; bas_tmp2 = offset in the file
+    STZ bas_tmp2+1
+    LDA rd_size_lo              ; C=1: bas_file_end = end + 1
+    ADC #0
+    STA bas_file_end
+    LDA rd_size_hi
+    ADC #0
+    STA bas_file_end+1
+.else
     LDA rd_src                  ; C=1: bas_file_end = end + 1
     STA bas_tmp2
     ADC rd_size_lo
@@ -935,6 +952,7 @@ _bas_check_program:
     STA bas_tmp2+1
     ADC rd_size_hi
     STA bas_file_end+1
+.endif
     STZ bas_last_line
     STZ bas_last_line+1
 @line:
@@ -975,7 +993,21 @@ _bas_check_program:
 @byte:
     JSR @at_end
     BEQ @past_end
+.if P65_ENABLE_EXRAM
+    LDA rd_src
+    STA io_buf
+    LDA rd_src+1
+    STA io_buf+1
+    PHX
+    PHY
+    LDX bas_tmp2
+    LDY bas_tmp2+1
+    JSR _rd_peek
+    PLY
+    PLX
+.else
     LDA (bas_tmp2)
+.endif
     STX bas_tmp2
     STY bas_tmp2+1
     CMP #0

@@ -148,7 +148,9 @@ LOAD DEMO
 na místě. Jiný soubor se při zvětšení přesune na konec a jeho starý blok uvolní
 až `PACK`. Když se nová verze nevejde, zůstane na disku původní. `LOAD` ověří celý uložený program před nahrazením právě
 editovaného programu. RAMDisk je vnitřní RAM, po vypnutí napájení jeho obsah
-zaniká. Sériový uploader `.bas` zůstává dostupný pro přenos mezi počítačem
+zaniká. S firmwarem pro EXRAM a osazenou kartou jsou soubory v bankách EXRAM
+a disk vyprázdní i tlačítko RESET (viz
+[RAMDisk in EXRAM](../../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#ramdisk-in-exram)). Sériový uploader `.bas` zůstává dostupný pro přenos mezi počítačem
 a deskou.
 
 ### 3.5 CLEAR
