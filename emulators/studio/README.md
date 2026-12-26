@@ -17,7 +17,10 @@ assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.
 Add `--exram` to enable the optional V11 EXRAM model. It provides 32
 16 KiB banks in `$8000-$BFFF`; writes to `$C080-$C09F` select a bank by address.
 That register range reserves CS8 and CS9 and conflicts with any device mapped
-there. The model is disabled by default. In Qt, use **Board → Attach
+there. The model is disabled by default. `--exram-banks 8` (CLI only,
+implies `--exram`) models the 128 KiB card instead: only bank bits 0-2 reach
+the SRAM, so banks 8-31 mirror banks 0-7, as with
+[`hardware/CPLD/exram_cpld.v`](../../hardware/CPLD/exram_cpld.v). In Qt, use **Board → Attach
 EXRAM** and **Inspect EXRAM bank...**. **File → Import P65 into EXRAM...**
 validates and copies the image; its optional raw debug jump does not set
 up a firmware return frame. For normal launch, send a `.p65` through the

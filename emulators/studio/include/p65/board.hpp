@@ -209,7 +209,8 @@ public:
     bool writeRam(std::uint16_t address, std::uint8_t value);
     bool assignPicoVgaSlot(std::uint8_t slot);
     bool assignIoDeviceMap(const IoDeviceMap& map);
-    bool enableExram(bool enabled = true);
+    // banks is 32 (512 KiB) or 8 (128 KiB, where bank n selects bank n & 7).
+    bool enableExram(bool enabled = true, std::size_t banks = exramBankCount);
     bool exramEnabled() const { return exramEnabled_; }
     std::uint8_t exramBank() const { return exramBank_; }
     std::span<const std::uint8_t> exram() const { return exram_; }
@@ -276,5 +277,8 @@ private:
     void updateGalTable();
     void updateIoBase();
     bool picoVgaSelected(std::uint16_t address, bool ioSelected) const;
+    std::size_t exramOffset(std::uint16_t address) const {
+        return (std::size_t(exramBank_) * exramBankSize + (address - 0x8000)) % exram_.size();
+    }
 };
 }

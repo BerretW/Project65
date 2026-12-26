@@ -22,6 +22,7 @@ void printUsage(std::ostream& out) {
            "  --board v10|v11|v11-2-1 Select BigBoard 10-2-1, 11-1-1 or 11-2-1 (default: v10)\n"
            "  --pico-slot CS        Assign PicoVGA to CS3-CS15 (v11 only)\n"
            "  --exram               Enable the V11 EXRAM model\n"
+           "  --exram-banks 8|32    Enable EXRAM with 128 KiB (mirrored) or 512 KiB\n"
            "  --pga-sd-volatile     Attach a blank volatile FAT SD image (requires --pico-slot)\n"
            "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n";
 }
@@ -63,6 +64,7 @@ struct Arguments {
     bool interactive = false;
     bool volatileSd = false;
     bool exram = false;
+    std::size_t exramBanks = p65::Board::exramBankCount;
     p65::BoardRevision revision = p65::BoardRevision::V10_2_1;
     std::optional<std::uint8_t> picoSlot;
     std::optional<std::string_view> galConfig;
@@ -79,6 +81,13 @@ Arguments parseArguments(int argc, char** argv) {
         };
         if (arg == "--interactive") result.interactive = true;
         else if (arg == "--exram") result.exram = true;
+        else if (arg == "--exram-banks") {
+            const auto value = next("--exram-banks");
+            if (value != "8" && value != "32")
+                throw std::invalid_argument("--exram-banks must be 8 or 32.");
+            result.exramBanks = value == "8" ? 8 : 32;
+            result.exram = true;
+        }
         else if (arg == "--board") {
             const auto value = next("--board");
             if (value == "v10" || value == "10-2-1")
@@ -125,7 +134,7 @@ int main(int argc, char** argv) {
         p65::Machine machine(args.revision);
         if (hasSlots)
             machine.configureBoard(args.revision, args.picoSlot);
-        if (args.exram && !machine.enableExram())
+        if (args.exram && !machine.enableExram(true, args.exramBanks))
             throw std::invalid_argument("EXRAM conflicts with the configured V11 I/O map.");
         if (args.volatileSd)
             machine.enableVolatilePgaSd();

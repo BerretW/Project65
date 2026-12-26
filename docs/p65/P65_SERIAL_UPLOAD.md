@@ -15,7 +15,15 @@ ones and ACKs a retransmission of the previous sequence without writing it
 again. The final block may include padding; the declared image length
 defines its real data. Only a complete, CRC32-valid image is accepted at
 EOT. CAN cancels; timeout and retry counts are bounded. After `EXRAM OK`,
-use `XRUN`. A failed transfer that began writing invalidates the image.
+use `XRUN`.
+
+The first block is checked before anything changes. An invalid header, missing
+hardware, too few banks or a bank owned by somebody else cancels the transfer
+and the previously loaded program stays usable. Once writing has started, a
+failed or cancelled transfer leaves no program loaded and releases its banks.
+`XDEL` unloads a program; see the
+[lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle). SD loading follows the
+same rules.
 
 Project65 uses the Rockwell R6551. The firmware polls TDRE (status bit 4)
 before each transmit write. The receiver buffers and checks each packet

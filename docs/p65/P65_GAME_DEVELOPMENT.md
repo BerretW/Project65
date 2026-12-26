@@ -10,10 +10,13 @@ Images are written to `output/examples/p65/`.
 `HELLO.P65` uses only ACIA. `BANKDEMO.P65` calls code in another bank and
 returns. `VGADEMO.P65` uses a PicoVGA sprite packet stored in bank 1.
 `HWTEST.P65` runs the real-hardware acceptance checks documented in
-[examples/p65/README.md](../../examples/p65/README.md).
+[examples/p65/README.md](../../examples/p65/README.md), and `EXRTEST.P65` tests
+the bank allocator and copy calls; see the
+[acceptance procedure](EXRAM_ACCEPTANCE.md).
 `FULL512.P65` occupies all 524288 bytes, including the header, and is useful
 for a maximum-size transfer check on a 32-bank card. Use `XTEST` for a
-destructive whole-card test; no application image is needed.
+destructive whole-card test; no application image is needed. While a program is
+loaded it owns its banks and `XTEST` is refused; run `XDEL` first.
 
 Assemble banks separately with `ca65 -I Firmware\src`. Use
 [p65_bank0.cfg](../../Firmware/config/p65_bank0.cfg) for bank 0: reserve 64 bytes

@@ -230,7 +230,8 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         endArguments(in);
         if (!count || address < 0x8000 || address + count > 0xc000)
             throw std::invalid_argument("Read must fit inside one EXRAM bank.");
-        const auto offset = bank * p65::Board::exramBankSize + address - 0x8000;
+        // Banks above the installed capacity mirror, as on the hardware.
+        const auto offset = (bank * p65::Board::exramBankSize + address - 0x8000) % machine.exram().size();
         out << ",\"bank\":" << bank << ",\"address\":" << address << ",\"physical\":" << offset
             << ",\"hex\":" << jsonString(hexString(machine.exram().subspan(offset, count)));
     } else if (name == "load-bin") {

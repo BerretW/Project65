@@ -65,7 +65,7 @@ BoardRevision Machine::boardRevision() const { return board_.revision(); }
 bool Machine::configureIoDeviceMap(const IoDeviceMap& map) {
     return board_.assignIoDeviceMap(map);
 }
-bool Machine::enableExram(bool enabled) { return board_.enableExram(enabled); }
+bool Machine::enableExram(bool enabled, std::size_t banks) { return board_.enableExram(enabled, banks); }
 bool Machine::exramEnabled() const { return board_.exramEnabled(); }
 std::uint8_t Machine::exramBank() const { return board_.exramBank(); }
 std::span<const std::uint8_t> Machine::exram() const { return board_.exram(); }

@@ -199,8 +199,10 @@ commands:
     shell_entry "XLOAD", _cmd_xload
     shell_entry "XBANK", _cmd_xbank
     shell_entry "XRUN", _cmd_xrun
+    shell_entry "XDEL", _cmd_xdel
     shell_entry "XINFO", _cmd_xinfo
     shell_entry "XTEST", _cmd_xtest
+    shell_entry "XMAP", _cmd_xmap
 .endif
 commands_end:
 .assert commands_end-commands < 256, error, "Shell command table exceeds X index"
@@ -209,6 +211,70 @@ commands_end:
 ; EXRAM and P65 commands
 ; ---------------------------------------------------------------------------
 .if P65_ENABLE_EXRAM
+; Read-only apart from the probe, which restores what it touches.
+_cmd_xmap:
+    JSR _ex_probe
+    LDX #xm_exram-xm_text
+    JSR xm_puts
+    LDX #xm_none-xm_text
+    LDA _ex_count
+    BEQ @capacity
+    LDX #xm_128-xm_text
+    CMP #8
+    BEQ @capacity
+    LDX #xm_512-xm_text
+@capacity:
+    JSR xm_puts
+    LDX #xm_bank-xm_text
+    JSR xm_puts
+    LDA _ex_bank
+    JSR _print_byte
+    LDX #xm_free-xm_text
+    JSR xm_puts
+    LDA #0
+    JSR _ex_owned           ; A = Y = free banks
+    JSR _print_byte
+    LDX #xm_used-xm_text
+    JSR xm_puts
+    TYA
+    EOR #$FF
+    SEC
+    ADC _ex_count           ; count - free
+    JSR _print_byte
+    LDY #0
+@entry:
+    TYA
+    AND #3
+    BNE @space
+    JSR _acia_put_newline   ; ends the header line and every row of four
+    CPY _ex_count           ; 0, 8 or 32: the end is always a row boundary
+    BEQ @done
+    BRA @bank
+@space:
+    LDA #' '
+    JSR _acia_putc
+@bank:
+    TYA
+    JSR _print_byte
+    LDA #':'
+    JSR _acia_putc
+    LDA _ex_owners,Y
+    JSR _print_byte
+    INY
+    BRA @entry
+@done:
+    JMP _shell_loop
+
+; Print the XMAP string at offset X. Preserves Y.
+xm_puts:
+    LDA xm_text,X
+    BEQ @done
+    JSR _acia_putc
+    INX
+    BRA xm_puts
+@done:
+    RTS
+
 _cmd_xbank:
     JSR _tok_next
     LDY #0
@@ -270,7 +336,14 @@ _cmd_xrun:
     JSR _p65_run
     JMP _shell_x_result
 
+_cmd_xdel:
+    JSR _p65_unload         ; also fine when nothing is loaded
+    CLC
+    JMP _shell_x_result
+
 _cmd_xtest:
+    JSR _ex_used            ; the test would destroy the owner's data
+    BCS @used
     LDA #<str_xtest
     LDX #>str_xtest
     JSR _acia_print_nl
@@ -287,9 +360,14 @@ _cmd_xtest:
     BNE _cmd_xtest
     BRA _shell_cancelled
 @confirm:
-    STZ p65_valid
+    JSR _p65_unload
     JSR _ex_test
     JMP _shell_x_result
+@used:
+    LDA #<str_xused
+    LDX #>str_xused
+    JSR _acia_print_nl
+    JMP _shell_loop
 
 _cmd_xinfo:
     JSR _ex_probe
@@ -774,6 +852,15 @@ dump_last:  .res 1          ; index of the last byte in the current row
 
 .if P65_ENABLE_EXRAM
 str_xtest:  .byte "ERASE ALL EXRAM? Y/N",0
+str_xused:  .byte "?EXRAM IN USE",0
+xm_text:
+xm_exram:   .byte "EXRAM: ",0
+xm_none:    .byte "0",0
+xm_128:     .byte "128",0
+xm_512:     .byte "512",0
+xm_bank:    .byte " KiB",13,10,"BANK: ",0
+xm_free:    .byte " FREE: ",0
+xm_used:    .byte " USED: ",0
 .endif
 str_banner:
     .byte "AppartusOS v2.1",0
@@ -791,7 +878,7 @@ str_help:
     .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10
 .if P65_ENABLE_EXRAM
-    .byte "XLOAD file|SERIAL XRUN XBANK 0-31 XTEST XINFO",13,10
+    .byte "XLOAD file|SERIAL XRUN XDEL XBANK 0-31 XTEST XINFO XMAP",13,10
     .byte "XINFO (hex): bank/count name banks size[4] entry[3] ABI HW",13,10
 .endif
     .byte 0

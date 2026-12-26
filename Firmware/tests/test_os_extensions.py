@@ -34,8 +34,11 @@ def test_shell_dispatch(cli, rom):
     studio = boot(cli, rom)
     try:
         for command in ("HELP", "?", "  help  "):
-            shell(studio, command, "HELP VER DIR")
-        for command in ("HEL", "HELPER", "GOO", "XINFO", "RESETX"):
+            help_text = shell(studio, command, "HELP VER DIR")
+        unknown = ["HEL", "HELPER", "GOO", "RESETX"]
+        if "XINFO" not in help_text:        # known only on EXRAM builds
+            unknown.append("XINFO")
+        for command in unknown:
             shell(studio, command, "?Cmd: " + command)
         shell(studio, "VER", "AppartusOS")
         shell(studio, "SAVE A 3000 0001 DATA", "Saved.")
