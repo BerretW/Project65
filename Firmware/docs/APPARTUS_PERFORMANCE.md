@@ -1,5 +1,8 @@
 # AppartusOS performance experiment
 
+These are the results of the first optimization, before the kernel refactor. Current
+sizes and cycle counts are in [APPARTUS_REFACTOR_REPORT.md](APPARTUS_REFACTOR_REPORT.md).
+
 Baseline commit `2fb2b42` and the candidate use the same 4 MHz settings, R6551 polling and cc65 commit `568b49d`. All results are from Studio's W65C02 model. No physical UART or board timings were measured.
 
 ## Reproducing the BASIC measurements
@@ -10,10 +13,10 @@ Run the following from the repository root in PowerShell. Use the same CLI and b
 $env:P65_CPU_MHZ = '4'
 $env:P65_ENABLE_EXRAM = '0'
 .\build_appartus.bat
-python Firmware/tests/benchmark_basic.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/appartus_basic.lst
+python Firmware/tests/benchmark_basic.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
 ```
 
-Set `P65_ENABLE_EXRAM` to `1` for the EXRAM build. Run the script against the baseline artifacts before rebuilding. Set the CLI path to the executable from your local build. Each test measures cycles from one entry into BASIC's line reader to the next, including input, prompt and IRQ processing. The serial model accepts output immediately, so printing on a real serial terminal will also depend on its baud rate.
+Set `P65_ENABLE_EXRAM` to `1` for the EXRAM build and use `APPARTUS_OS_EXRAM.bin`, `appartus_os_exram.map` and the listing in `appartus/exram`. Run the script against the baseline artifacts before rebuilding. Set the CLI path to the executable from your local build. Each test measures cycles from one entry into BASIC's line reader to the next, including input, prompt and IRQ processing. The serial model accepts output immediately, so printing on a real serial terminal will also depend on its baud rate.
 
 | Standard profile, cycles | Baseline | Candidate |
 |---|---:|---:|

@@ -71,7 +71,7 @@ za rozšířenou RAM, kterou lze bezpečně použít.
 Studio umí volitelně simulovat kartu EXRAM na V11:
 
 ```bat
-output\studio\p65studio-cli.exe --board v11-2-1 --exram --interactive output\firmware\APPARTUS_OS.bin
+output\studio\p65studio-cli.exe --board v11-2-1 --exram --interactive output\firmware\APPARTUS_OS_EXRAM.bin
 ```
 
 Při zapnuté emulaci je okno `$8000-$BFFF` mapováno do právě vybrané 16KB banky.

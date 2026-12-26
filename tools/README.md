@@ -10,6 +10,7 @@ python -m pip install -r tools/requirements.txt
 |---|---|
 | [`uploader.py`](uploader.py) | Samostatný tkinter uploader a terminál pro COM (19200 Bd, 8N1) nebo TCP bridge (výchozí `127.0.0.1:6551`) |
 | [`p65pack.py`](p65pack.py) | Vytvoření a kontrola `.P65` nebo export `$FF`-doplněného obrazu pro programátor; viz [formát P65](../docs/p65/P65_FILE_FORMAT.md) |
+| [`rom_report.py`](rom_report.py) | Porovnání obsazení ROM a RAM dvou sestavení AppartusOS podle map linkeru |
 | [`bin2ihex.py`](bin2ihex.py), [`ihex_gen.py`](ihex_gen.py) | Převod binárních programů do Intel HEX |
 | [P65 Asset Editor](asset-editor/README.md), [`convert_shmup_assets.py`](convert_shmup_assets.py) | Tvorba spritů a dlaždic a konverze assetů pro SHMUP |
 

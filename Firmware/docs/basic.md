@@ -64,7 +64,9 @@ Každý řádek programu začíná číslem řádku:
 20 END
 ```
 
-Řádkové číslo může být zadáno jako desetinné číslo nebo hexadecimální konstanta.
+Řádkové číslo 1–65535 může být zadáno jako desetinné číslo nebo hexadecimální
+konstanta. Řádek má nejvýše 80 znaků; delší BASIC odmítne hláškou
+`?LINE TOO LONG` a neuloží ani nespustí jeho začátek.
 
 Více běžných příkazů lze oddělit dvojtečkou na jednom řádku:
 
@@ -76,8 +78,8 @@ Více běžných příkazů lze oddělit dvojtečkou na jednom řádku:
 
 Dvojtečka odděluje příkazy také při přímém zadání na promptu. `FOR`/`NEXT`
 mohou být na jednom řádku, pokud je celé tělo smyčky včetně `NEXT` na tomto
-řádku; jinak používej běžný víceřádkový zápis. `WHILE`/`WEND` zůstávají
-víceřádkové.
+řádku; jinak používej běžný víceřádkový zápis. Je-li podmínka `WHILE` hned na
+začátku nepravdivá, hledá se odpovídající `WEND` jen na začátcích dalších řádků.
 
 ### Nahrání souboru `.bas`
 
@@ -142,9 +144,9 @@ NEW
 LOAD DEMO
 ```
 
-`SAVE` přepíše existující soubor. Při zvětšení souboru se nová data připojí
-na konec RAMDisku; starý blok se neuvolní, takže opakované zvětšování souborů
-může vyčerpat místo. `LOAD` ověří celý uložený program před nahrazením právě
+`SAVE` přepíše existující soubor. Poslední soubor na disku se zvětšuje i zmenšuje
+na místě. Jiný soubor se při zvětšení přesune na konec a jeho starý blok uvolní
+až `PACK`. Když se nová verze nevejde, zůstane na disku původní. `LOAD` ověří celý uložený program před nahrazením právě
 editovaného programu. RAMDisk je vnitřní RAM, po vypnutí napájení jeho obsah
 zaniká. Sériový uploader `.bas` zůstává dostupný pro přenos mezi počítačem
 a deskou.
@@ -307,6 +309,8 @@ Volitelný krok:
 20 PRINT A
 30 NEXT
 ```
+
+Počítadlem může být každá číselná proměnná nebo prvek pole.
 
 ### 4.7 NEXT
 
@@ -510,9 +514,9 @@ Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
 
 ### 5.5 INT / RND / řetězcové funkce
 
-- `INT(výraz)` vrátí celočíselnou část; běžná aritmetika BASICu je celočíselná
-- `RND(1)` vytvoří zlomek pro tvar `INT(RND(1)*N)`, který vrací hodnotu `0..N-1`
-- `RND(N)` pro kladné `N>1` vrací celé číslo `0..N-1`
+- `INT(výraz)` vrátí výraz beze změny; veškerá aritmetika je celočíselná
+- `RND(N)` pro kladné `N` vrací celé číslo `0..N-1`, jinak vyvolá `?RANGE ERROR`.
+  Dřívější zápis `INT(RND(1)*N)` vrací vždy 0; nahraď ho za `RND(N)`
 - `CHR$(výraz)` vytvoří jeden znak pro `PRINT`, `VPRINT` a řetězcové porovnání
 - `LEN(řetězec)` vrátí délku v bajtech
 - `ASC(řetězec)` vrátí první bajt; prázdný řetězec vyvolá `?RANGE ERROR`
@@ -520,7 +524,7 @@ Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
   znamená zbytek řetězce. Počet musí být 0 až 255.
 
 ```basic
-10 A=1+INT(RND(1)*38)
+10 A=1+RND(38)
 20 VPRINT CHR$(65)
 ```
 
@@ -554,24 +558,30 @@ Priorita je následující (od nejnižší po nejvyšší):
 
 ## 7. Chyby a hlášky
 
-Při chybě BASIC vypíše jednu z těchto hlášek:
+Chyba vždy zastaví program. BASIC vypíše jednu z těchto hlášek:
 
 - `?SYNTAX ERROR` — špatný syntax
 - `?UNDEFINED LINE` — neexistující řádek pro `GOTO`, `GOSUB`, `IF`
-- `?FOR OVF` — přetečení zásobníku `FOR`
+- `?RANGE ERROR` — hodnota, index nebo délka mimo povolený rozsah, nebo nedostatek
+  místa pro pole a řetězce
+- `?NESTING` — víc než 8 vnořených `FOR`, `WHILE` nebo `GOSUB`
+- `?NO DEVICE` — příkaz potřebuje PicoVGA a žádná karta neodpovídá
+- `?LINE TOO LONG` — zadaný řádek je delší než 80 znaků
 - `?NEXT WO FOR` — `NEXT` bez odpovídajícího `FOR`
-- `?WHILE OVF` — přetečení zásobníku `WHILE`
 - `?WEND WO WHILE` — `WEND` bez odpovídajícího `WHILE`
-- `?GOSUB OVF` — přetečení zásobníku `GOSUB`
 - `?RET WO GOSUB` — `RETURN` bez `GOSUB`
 - `?DIV/0` — dělení nulou
 - `?PROG FULL` — programová paměť je plná
 - `?OUT OF DATA` — příkaz `READ` nemá další hodnotu `DATA`
-- `?FILE NOT FOUND` — soubor pro `LOAD` na RAMDisku neexistuje
-- `?FILE NAME (1-8 CHARS)` — chybí nebo je neplatné jméno souboru
-- `?BAD FILE OR RAMDISK FULL` — neplatný BASIC soubor nebo nedostatek místa
-- `?RENUM ERROR` — neplatné přečíslování nebo nedostatek programové paměti
-- `?AUTO OVERFLOW` — další automatické číslo řádku překročilo 65535
+- `Not found.` — soubor pro `LOAD` na RAMDisku neexistuje
+- `?FILE NAME` — chybí nebo je neplatné jméno souboru (1–8 znaků)
+- `?SD PATH` — chybí nebo je neplatná cesta; musí začínat `/`
+- `?BAD FILE` — soubor neobsahuje platný BASIC program
+- `?RAMDisk full`, `?INVALID RAMDISK`, `?CLOSE FILES FIRST` — chyby RAMDisku
+- `?SD ERROR` — chyba karty; s dodatkem `?NO DEVICE`, když chybí
+
+`RENUM` a `AUTO` hlásí neplatný výsledek jako `?RANGE ERROR`.
+
 - `?CAN'T CONTINUE` — není pozastavený program pro příkaz `CONT`
 
 ## 8. Příklad programu
