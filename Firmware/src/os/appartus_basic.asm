@@ -38,9 +38,9 @@
 .importzp   rd_ptr, rd_idx, rd_tmp, rd_src, rd_dst
 .importzp   rd_size_lo, rd_size_hi
 .import     _rd_find, _rd_save, _rd_memcpy
-.import     _acia_scan, _acia_getc, _tick_read
+.import     _acia_scan, _acia_getc, _tick_read, _acia_getline
 .import     _picovga_putc, _picovga_clear, _picovga_color, _picovga_cursor
-.import     _sd_open, _sd_mount, _sd_fill, _sd_close, _sd_cleanup, _sd_command, sd_buffer
+.import     _sd_open, _sd_mount, _sd_fill, _sd_close, _sd_cleanup, _sd_command, _sd_meta, sd_buffer
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -125,6 +125,7 @@ bas_var_index: .res 2
 bas_var_first: .res 1
 bas_var_second: .res 1
 bas_vga_fg:    .res 1
+bas_vga_bg:    .res 1
 bas_vga_x:     .res 1
 bas_vga_y:     .res 1
 bas_for_var:   .res 1    ; variable index currently being parsed by FOR
@@ -563,20 +564,8 @@ _basic_sd_save:
 
 _bas_sd_fresult:
     LDA #5
-    STA bas_sd_param
-    LDA #<bas_sd_param
-    STA os_ptr
-    LDA #>bas_sd_param
-    STA os_ptr+1
-    LDA #3
-    LDX #1
-    JSR _sd_command
-    BCS @done
-    LDA #6
-    STA $C0FE
-    LDA $C0FE
+    JSR _sd_meta
     CLC
-@done:
     RTS
 
 _bas_sd_putc:
@@ -719,61 +708,35 @@ _bas_repl:
 ; ============================================================
 _bas_getline:
     STZ bas_input_overflow
-    LDY #0
-@gl:
-    JSR _acia_getc
-    CMP #$1B
-    BEQ @esc   ; ESC → clear
-    CMP #$0D
-    BEQ @done   ; CR  → done
-    CMP #$0A
-    BEQ @gl   ; LF  → ignore
-    CMP #$7F
-    BEQ @bs   ; DEL → backspace
-    CMP #$08
-    BEQ @bs   ; BS
-    STA bas_tmp
+    LDA #<bas_ibuf
+    STA os_ptr
+    LDA #>bas_ibuf
+    STA os_ptr+1
     LDA bas_input_string
     BEQ @command_limit
-    CPY #255
-    BNE @store_input
-    LDA #1
-    STA bas_input_overflow
-    BRA @gl
+    LDA #255
+    BRA @got_limit
 @command_limit:
 .if P65_ENABLE_AUTO
     LDA bas_auto_active
     BEQ @max_normal
-    CPY #74
-    BEQ @gl
-    BRA @store_input
+    LDA #74
+    BRA @got_limit
 @max_normal:
 .endif
-    CPY #80
-    BEQ @gl   ; buffer full
-@store_input:
-    LDA bas_tmp
-    CMP #'a'
-    BCC @st
-    CMP #'z'+1
-    BCS @st
-    AND #$DF                  ; to uppercase
-@st:
-    STA bas_ibuf,Y
-    JSR _acia_putc
-    INY
-    BRA @gl
-@bs:
-    CPY #0
-    BEQ @gl
-    DEY
-    LDA #$08
-    JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
-    LDA #$08
-    JSR _acia_putc
-    BRA @gl
+    LDA #80
+@got_limit:
+    STA rd_size_lo
+    LDA #1
+    JSR _acia_getline
+    BCS @overflow
+    CMP #$1B
+    BEQ @esc
+    BRA @done
+@overflow:
+    LDA #1
+    STA bas_input_overflow
+    BRA @done
 @esc:
     LDA #0
     STA bas_ibuf
@@ -781,15 +744,7 @@ _bas_getline:
     LDA #1
     STA bas_auto_esc
 .endif
-    JSR _acia_put_newline
-    RTS
 @done:
-.if P65_ENABLE_AUTO
-    STZ bas_auto_esc
-.endif
-    LDA #0
-    STA bas_ibuf,Y
-    JSR _acia_put_newline
     RTS
 
 .if P65_ENABLE_AUTO
@@ -2038,135 +1993,10 @@ _bas_save:
     LDA bas_file_size+1
     ADC #0
     STA bas_file_size+1
-
     LDA #<bas_filename
     STA os_ptr
     LDA #>bas_filename
     STA os_ptr+1
-    JSR _rd_find
-    jcs @save_new
-
-    ; Reuse the old data block when it fits; otherwise append a new block.
-    LDA rd_ptr
-    STA bas_file_entry
-    LDA rd_ptr+1
-    STA bas_file_entry+1
-    LDY #RD_RDE_SIZE_HI
-    LDA (rd_ptr),Y
-    CMP bas_file_size+1
-    BCC @save_append
-    BNE @save_reuse
-    LDY #RD_RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    CMP bas_file_size
-    BCC @save_append
-@save_reuse:
-    LDY #RD_RDE_STOR_LO
-    LDA (rd_ptr),Y
-    STA rd_src
-    STA bas_file_dst
-    LDY #RD_RDE_STOR_HI
-    LDA (rd_ptr),Y
-    STA rd_src+1
-    STA bas_file_dst+1
-    LDY #RD_RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    STA rd_size_lo
-    LDY #RD_RDE_SIZE_HI
-    LDA (rd_ptr),Y
-    STA rd_size_hi
-    JSR _bas_validate_file_range
-    jcs @save_error
-    LDA #0
-    STA bas_file_append
-    BRA @save_copy
-@save_append:
-    LDA RD_FREE_LO
-    STA bas_file_dst
-    LDA RD_FREE_HI
-    STA bas_file_dst+1
-    CMP #>RD_DATA
-    jcc @save_error
-    BNE @append_start_ok
-    LDA bas_file_dst
-    CMP #<RD_DATA
-    jcc @save_error
-@append_start_ok:
-    CMP #>RD_END_EXCL
-    BCC @append_end
-    jne @save_error
-    LDA bas_file_dst
-    jne @save_error
-@append_end:
-    CLC
-    LDA bas_file_dst
-    ADC bas_file_size
-    STA bas_load_end
-    LDA bas_file_dst+1
-    ADC bas_file_size+1
-    jcs @save_error
-    STA bas_load_end+1
-    CMP #>RD_END_EXCL
-    BCC @append_valid
-    jne @save_error
-    LDA bas_load_end
-    jne @save_error
-@append_valid:
-    LDA #1
-    STA bas_file_append
-@save_copy:
-    LDA #<BAS_START
-    STA rd_src
-    LDA #>BAS_START
-    STA rd_src+1
-    LDA bas_file_dst
-    STA rd_dst
-    LDA bas_file_dst+1
-    STA rd_dst+1
-    LDA bas_file_size
-    STA rd_size_lo
-    LDA bas_file_size+1
-    STA rd_size_hi
-    JSR _rd_memcpy
-    LDA bas_file_entry
-    STA rd_ptr
-    LDA bas_file_entry+1
-    STA rd_ptr+1
-    LDY #RD_RDE_SIZE_LO
-    LDA bas_file_size
-    STA (rd_ptr),Y
-    LDY #RD_RDE_SIZE_HI
-    LDA bas_file_size+1
-    STA (rd_ptr),Y
-    LDY #RD_RDE_LOAD_LO
-    LDA #<BAS_START
-    STA (rd_ptr),Y
-    LDY #RD_RDE_LOAD_HI
-    LDA #>BAS_START
-    STA (rd_ptr),Y
-    LDY #RD_RDE_FLAGS
-    LDA #RD_RDF_VALID
-    STA (rd_ptr),Y
-    LDA bas_file_append
-    BEQ @save_updated
-    LDY #RD_RDE_STOR_LO
-    LDA bas_file_dst
-    STA (rd_ptr),Y
-    LDY #RD_RDE_STOR_HI
-    LDA bas_file_dst+1
-    STA (rd_ptr),Y
-    LDA bas_load_end
-    STA RD_FREE_LO
-    LDA bas_load_end+1
-    STA RD_FREE_HI
-@save_updated:
-    LDA #<str_saved
-    LDX #>str_saved
-    JSR _acia_print_nl
-    CLC
-    RTS
-
-@save_new:
     LDA #<BAS_START
     STA rd_src
     LDA #>BAS_START
@@ -2655,13 +2485,14 @@ _bas_stmt_vcolor:
     ASL
     ASL
     ASL
+    AND #$F0
+    STA bas_vga_bg
     ORA bas_vga_fg
     JSR _picovga_color
     CLC
     RTS
 @vc_keep_bg:
-    LDA PICOVGA_COLOR
-    AND #$70
+    LDA bas_vga_bg
     ORA bas_vga_fg
     JSR _picovga_color
     CLC

@@ -5,7 +5,7 @@
 
 .importzp os_ptr
 .import _acia_putc
-.export _sd_command, _sd_list, _sd_open, _sd_mount, _sd_ack, _sd_io, _sd_fill, _sd_close, _sd_cleanup, sd_buffer
+.export _sd_command, _sd_list, _sd_open, _sd_mount, _sd_ack, _sd_io, _sd_fill, _sd_close, _sd_cleanup, _sd_meta, sd_buffer
 
 PICO_DATA = $C0F0
 PICO_RESPONSE = $C0FE

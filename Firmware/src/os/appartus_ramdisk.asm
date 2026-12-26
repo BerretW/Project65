@@ -385,6 +385,127 @@ _rd_save:
     BCC @source_valid
     JMP @err_range
 @source_valid:
+    ; Replacing an existing file is handled here, so BASIC and loaders do not
+    ; manipulate RAMDisk directory or free-pointer metadata themselves.
+    JSR _rd_find
+    BCC @replace
+    JMP @new_file
+@replace:
+    ; Reuse the old storage block when it is large enough.
+    LDA rd_src
+    STA rd_dst+1
+    LDA rd_src+1
+    STA rd_idx
+    LDY #RDE_SIZE_LO
+    LDA (rd_ptr),Y
+    STA rd_tmp
+    LDY #RDE_SIZE_HI
+    LDA (rd_ptr),Y
+    STA rd_dst
+    LDY #RDE_STOR_LO
+    LDA (rd_ptr),Y
+    STA rd_src
+    LDY #RDE_STOR_HI
+    LDA (rd_ptr),Y
+    STA rd_src+1
+    LDA rd_dst
+    CMP rd_size_hi
+    BCC @replace_append
+    BNE @replace_copy
+    LDA rd_tmp
+    CMP rd_size_lo
+    BCC @replace_append
+@replace_copy:
+    LDA rd_dst+1
+    STA rd_src
+    LDA rd_idx
+    STA rd_src+1
+    LDY #RDE_STOR_LO
+    LDA (rd_ptr),Y
+    STA rd_dst
+    LDY #RDE_STOR_HI
+    LDA (rd_ptr),Y
+    STA rd_dst+1
+    JSR _rd_memcpy
+    LDY #RDE_SIZE_LO
+    LDA rd_size_lo
+    STA (rd_ptr),Y
+    LDY #RDE_SIZE_HI
+    LDA rd_size_hi
+    STA (rd_ptr),Y
+    LDY #RDE_LOAD_LO
+    LDA os_arg0
+    STA (rd_ptr),Y
+    LDY #RDE_LOAD_HI
+    LDA os_arg1
+    STA (rd_ptr),Y
+    LDY #RDE_FLAGS
+    LDA #0
+    ORA #RDF_VALID
+    STA (rd_ptr),Y
+    CLC
+    RTS
+@replace_append:
+    ; Append a larger replacement and update the existing directory entry.
+    LDA RD_FREE_HI
+    CMP #>RD_DATA
+    jcc @err_full
+    CLC
+    LDA RD_FREE_LO
+    ADC rd_size_lo
+    STA rd_dst
+    LDA RD_FREE_HI
+    ADC rd_size_hi
+    jcs @err_full
+    CMP #>RD_END_EXCL
+    jcc @replace_append_ok
+    jne @err_full
+    LDA rd_dst
+    BEQ @replace_append_ok
+    JMP @err_full
+@replace_append_ok:
+    LDA rd_dst+1
+    STA rd_src
+    LDA rd_idx
+    STA rd_src+1
+    LDA RD_FREE_LO
+    STA rd_dst
+    LDA RD_FREE_HI
+    STA rd_dst+1
+    JSR _rd_memcpy
+    LDY #RDE_STOR_LO
+    LDA rd_dst
+    STA (rd_ptr),Y
+    LDY #RDE_STOR_HI
+    LDA rd_dst+1
+    STA (rd_ptr),Y
+    LDY #RDE_SIZE_LO
+    LDA rd_size_lo
+    STA (rd_ptr),Y
+    LDY #RDE_SIZE_HI
+    LDA rd_size_hi
+    STA (rd_ptr),Y
+    LDY #RDE_LOAD_LO
+    LDA os_arg0
+    STA (rd_ptr),Y
+    LDY #RDE_LOAD_HI
+    LDA os_arg1
+    STA (rd_ptr),Y
+    LDY #RDE_FLAGS
+    LDA #0
+    ORA #RDF_VALID
+    STA (rd_ptr),Y
+    LDA RD_FREE_LO
+    CLC
+    ADC rd_size_lo
+    STA RD_FREE_LO
+    LDA RD_FREE_HI
+    ADC rd_size_hi
+    STA RD_FREE_HI
+    CLC
+    RTS
+@new_file:
+@got_slot_existing:
 
     ; Find first free (invalid) slot
     LDA #0
@@ -561,6 +682,10 @@ _rd_run:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
     AND #RDF_VALID
+    BEQ @err
+    LDY #RDE_FLAGS
+    LDA (rd_ptr),Y
+    AND #RDF_RUN
     BEQ @err
 
     ; Get load/run address → rd_dst and os_ptr
