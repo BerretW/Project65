@@ -28,11 +28,15 @@
 ;   _rd_check   - Check signature; C=0 valid, C=1 invalid
 ;   _rd_find    - Find file by name in os_ptr; C=0 found (rd_idx), C=1 not found
 ;   _rd_list    - Print directory listing to ACIA
-;   _rd_save    - Save RAM region to RAMDisk
+;   _rd_open    - Find a file and validate its stored extent
+;   _rd_save    - Create or replace a file from a RAM region
 ;   _rd_del     - Delete entry by rd_idx
 ;   _rd_run     - Copy+run file by rd_idx
 ;   _rd_free    - Print free/total space to ACIA
 ;   _rd_pack    - Validate and compact RAMDisk data
+;
+; Errors are returned as C=1 with X = MSG_* offset for _msg_print. This module
+; is the only code that reads or writes RAMDisk metadata.
 
 .setcpu     "65C02"
 .smart      on
@@ -46,17 +50,25 @@
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
 .importzp   rd_src, rd_dst, rd_size_lo, rd_size_hi
+.importzp   MSG_ARGS, MSG_FULL, MSG_CORRUPT, MSG_BUSY, MSG_NOTFOUND, MSG_RUNERR
 
-.export _rd_init, _rd_check, _rd_find
+.import _mem_move, _mem_zero
+.if P65_ENABLE_VFS
+.import _fio_rd_open
+.endif
+
+.export _rd_init, _rd_check, _rd_find, _rd_open
 .export _rd_list, _rd_save, _rd_del, _rd_run, _rd_free
-.export _rd_memcpy
 .if P65_ENABLE_PACK
 .export _rd_pack
 .endif
 
 .segment "BSS"
-range_end_lo: .res 1
+rd_end:       .res 2            ; exclusive end of the last validated range
+save_src:     .res 2            ; _rd_save arguments; same order as rd_src,
+save_base:    .res 2            ; rd_dst and rd_size in the OS zero page
 save_size:    .res 2
+save_inplace: .res 1            ; nonzero: the free pointer must not move
 .if P65_ENABLE_PACK
 pack_cursor:  .res 2
 pack_dest:    .res 2
@@ -75,9 +87,14 @@ pack_pass:    .res 1
 RD_MAX_FILES = 16
 RD_DIR_ENT   = 16                   ; bytes per dir entry
 RD_NAME_LEN  = 8
+RD_HDR_SIZE  = 16
 
 RD_END_ADDR  = $7FFF
 RD_END_EXCL  = RD_END_ADDR + 1
+
+; Programs may be started only between the OS variables and the RAMDisk.
+RD_RUN_MIN   = $1800
+RD_RUN_END   = RAMDISK_START
 
 ; Header field absolute addresses
 RD_HDR       = RAMDISK_START        ; $6000
@@ -103,114 +120,119 @@ RDF_RUN      = $02
 
 .segment "CODE"
 
-; Validate the exclusive end of rd_src + rd_size against V11 internal RAM.
-; A range ending exactly at $8000 is valid.
-_rd_validate_ram_range:
+; Validate a range whose start is the zero-page pointer at X and whose length is
+; rd_size. C=0 when it is not empty and ends at or below $8000; rd_end is then
+; its exclusive end. Preserves X, Y, the pointer and rd_size.
+; _rd_check_area also requires the start to lie in the RAMDisk data area.
+_rd_check_area:
+    LDA 0,X
+    CMP #<RD_DATA
+    LDA 1,X
+    SBC #>RD_DATA
+    BCC _rd_range_bad
+_rd_check_range:
     LDA rd_size_lo
     ORA rd_size_hi
-    BEQ @invalid
-    LDA rd_src+1
-    CMP #$80
-    BCS @invalid
+    BEQ _rd_range_bad
+    LDA 1,X
+    BMI _rd_range_bad
     CLC
-    LDA rd_src
+    LDA 0,X
     ADC rd_size_lo
-    STA range_end_lo
-    LDA rd_src+1
+    STA rd_end
+    LDA 1,X
     ADC rd_size_hi
-    BCS @invalid
-    CMP #$80
-    BCC @valid
-    BNE @invalid
-    LDA range_end_lo
-    BNE @invalid
+    STA rd_end+1
+    BCS _rd_range_bad
+    BPL @valid
+    CMP #>RD_END_EXCL
+    BNE _rd_range_bad
+    LDA rd_end
+    BNE _rd_range_bad
 @valid:
     CLC
     RTS
-@invalid:
+_rd_range_bad:
     SEC
     RTS
 
-; ---------------------------------------------------------------------------
-; _rd_ptr_from_idx - helper: set rd_ptr = &RD_DIR[rd_idx]
-; Modifies A only.
-; ---------------------------------------------------------------------------
+; Advance to the next directory entry; C=1 past the last one.
+_rd_next_entry:
+    INC rd_idx
+    LDA rd_idx
+    CMP #RD_MAX_FILES
+    BCS _rd_ptr_done
+; Set rd_ptr = &RD_DIR[rd_idx]. C=0 on return. Modifies A only.
 _rd_ptr_from_idx:
     LDA rd_idx
     ASL
     ASL
     ASL
-    ASL                 ; A = rd_idx * 16
+    ASL
     CLC
     ADC #<RD_DIR
     STA rd_ptr
     LDA #>RD_DIR
     ADC #0
     STA rd_ptr+1
+_rd_ptr_done:
     RTS
+
+; Load the stored extent of the entry at rd_ptr into rd_src and rd_size and
+; validate it. C=1 means damaged metadata. Clobbers A, X and Y.
+_rd_extent:
+    LDY #RDE_STOR_HI
+    LDA (rd_ptr),Y
+    STA rd_src+1
+    DEY
+    LDA (rd_ptr),Y
+    STA rd_src
+    LDY #RDE_SIZE_HI
+    LDA (rd_ptr),Y
+    STA rd_size_hi
+    DEY
+    LDA (rd_ptr),Y
+    STA rd_size_lo
+    LDX #rd_src
+    BRA _rd_check_area
 
 ; ---------------------------------------------------------------------------
 ; _rd_init - Format the RAMDisk (write header, zero directory)
-; Modifies: A, X
+; Modifies: A, X, Y, rd_dst, rd_size
 ; ---------------------------------------------------------------------------
 _rd_init:
-    ; Write "APOS" signature
-    LDA #'A'
-    STA RD_HDR+0
-    LDA #'P'
-    STA RD_HDR+1
-    LDA #'O'
-    STA RD_HDR+2
-    LDA #'S'
-    STA RD_HDR+3
-    ; num_files = 0
-    STZ RD_NUM
-    ; free_ptr = RD_DATA ($6110)
-    LDA #<RD_DATA
-    STA RD_FREE_LO
-    LDA #>RD_DATA
-    STA RD_FREE_HI
-    ; Zero reserved header bytes
-    LDA #0
-    LDX #9
-@clr_hdr:
-    STA RD_HDR+7,X
+    LDX #RD_HDR_SIZE-1
+@header:
+    LDA rd_blank_header,X
+    STA RD_HDR,X
     DEX
-    BPL @clr_hdr
-    ; Zero all directory entries (16 * 16 = 256 bytes, dva průchody po 128)
-    LDX #127
-@clr_dir_lo:
-    STZ RD_DIR,X
-    DEX
-    BPL @clr_dir_lo
-    LDX #127
-@clr_dir_hi:
-    STZ RD_DIR+128,X
-    DEX
-    BPL @clr_dir_hi
-    RTS
+    BPL @header
+    LDA #<RD_DIR
+    STA rd_dst
+    LDA #>RD_DIR
+    STA rd_dst+1
+    STZ rd_size_lo
+    LDA #>(RD_MAX_FILES*RD_DIR_ENT)
+    STA rd_size_hi
+    JMP _mem_zero
 
 ; ---------------------------------------------------------------------------
 ; _rd_check - Verify RAMDisk signature
 ; Output: C=0 valid, C=1 invalid
-; Modifies: A
+; Modifies: A, X
 ; ---------------------------------------------------------------------------
 _rd_check:
-    LDA RD_HDR+0
-    CMP #'A'
+    LDX #3
+@byte:
+    LDA RD_HDR,X
+    CMP rd_blank_header,X
     BNE @bad
-    LDA RD_HDR+1
-    CMP #'P'
-    BNE @bad
-    LDA RD_HDR+2
-    CMP #'O'
-    BNE @bad
-    LDA RD_HDR+3
-    CMP #'S'
-    BNE @bad
+    DEX
+    BPL @byte
     CLC
     RTS
 @bad:
+    LDX #MSG_CORRUPT
     SEC
     RTS
 
@@ -221,10 +243,9 @@ _rd_check:
 ; Modifies: A, X, Y, rd_ptr, rd_idx
 ; ---------------------------------------------------------------------------
 _rd_find:
-    LDA #0
-    STA rd_idx
-@scan:
+    STZ rd_idx
     JSR _rd_ptr_from_idx
+@scan:
     ; Skip invalid entries
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
@@ -250,11 +271,25 @@ _rd_find:
     CLC
     RTS
 @next:
-    INC rd_idx
-    LDA rd_idx
-    CMP #RD_MAX_FILES
-    BNE @scan
-    SEC                     ; not found
+    JSR _rd_next_entry
+    BCC @scan
+    LDX #MSG_NOTFOUND
+    RTS
+
+; ---------------------------------------------------------------------------
+; _rd_open - Locate a file for reading
+; Input:  os_ptr = file name
+; Output: C=0, rd_src = first stored byte, rd_size = length, rd_idx, rd_ptr
+;         C=1, X = MSG_CORRUPT or MSG_NOTFOUND
+; ---------------------------------------------------------------------------
+_rd_open:
+    JSR _rd_check
+    BCS @done
+    JSR _rd_find
+    BCS @done
+    JSR _rd_extent
+    LDX #MSG_CORRUPT
+@done:
     RTS
 
 ; ---------------------------------------------------------------------------
@@ -265,488 +300,322 @@ _rd_list:
     LDA #<str_dir_hdr
     LDX #>str_dir_hdr
     JSR _acia_puts
-    LDA #0
-    STA rd_idx
-    LDA #0
-    STA rd_tmp              ; file count found
-@loop:
+    STZ rd_tmp              ; number of files printed
+    STZ rd_idx
     JSR _rd_ptr_from_idx
+@entry:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
-    AND #RDF_VALID
-    BEQ @next
+    LSR
+    BCC @next
     INC rd_tmp
-    ; Index digit
     LDA rd_idx
     CLC
     ADC #'0'
     JSR _acia_putc
     LDA #' '
     JSR _acia_putc
-    ; Name (8 chars, space-padded)
     LDY #0
-@pname:
+@name:
     LDA (rd_ptr),Y
-    BEQ @pad
+    BNE @name_char
+    LDA #' '
+@name_char:
     JSR _acia_putc
     INY
     CPY #RD_NAME_LEN
-    BNE @pname
-    BRA @after_name
-@pad:
+    BNE @name
     LDA #' '
     JSR _acia_putc
-    INY
-    CPY #RD_NAME_LEN
-    BNE @pad
-@after_name:
-    ; Space before size
-    LDA #' '
-    JSR _acia_putc
-    ; Size in hex (4 digits big-endian)
     LDY #RDE_SIZE_HI
-    LDA (rd_ptr),Y
-    JSR _print_byte
-    LDY #RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    JSR _print_byte
+    JSR @word
     LDA #' '
     JSR _acia_putc
-    ; Load address
     LDA #'@'
     JSR _acia_putc
     LDY #RDE_LOAD_HI
-    LDA (rd_ptr),Y
-    JSR _print_byte
-    LDY #RDE_LOAD_LO
-    LDA (rd_ptr),Y
-    JSR _print_byte
-    ; Runnable flag
+    JSR @word
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
     AND #RDF_RUN
-    BEQ @not_run
+    BEQ @data
     LDA #<str_run_flag
     LDX #>str_run_flag
-    JSR _acia_puts
-    BRA @endl
-@not_run:
+    BRA @type
+@data:
     LDA #<str_data_flag
     LDX #>str_data_flag
-    JSR _acia_puts
-@endl:
-    JSR _acia_put_newline
+@type:
+    JSR _acia_print_nl
 @next:
-    INC rd_idx
-    LDA rd_idx
-    CMP #RD_MAX_FILES
-    BEQ @list_end
-    JMP @loop
-@list_end:
-    ; Empty message
+    JSR _rd_next_entry
+    BCC @entry
     LDA rd_tmp
     BNE @done
     LDA #<str_empty
     LDX #>str_empty
-    JSR _acia_print_nl
+    JMP _acia_print_nl
+@word:
+    LDA (rd_ptr),Y
+    JSR _print_byte
+    DEY
+    LDA (rd_ptr),Y
+    JMP _print_byte
 @done:
     RTS
 
 ; ---------------------------------------------------------------------------
-; _rd_save - Save RAM region to RAMDisk
-; Input:  os_ptr    = pointer to filename (max 8 chars, null-terminated)
-;         rd_src    = source address lo/hi (data to save)
-;         rd_size_lo/hi = number of bytes to save
-;         os_arg0   = load/run address lo (where program expects to run from)
-;         os_arg1   = load/run address hi
-;         rd_tmp    = flags (RDF_RUN if executable, 0 if data)
-; Output: C=0 OK, C=1 error
-; Modifies: A, X, Y, rd_ptr, rd_idx, rd_dst
+; _rd_save - Create a file, or replace the file with the same name
+; Input:  os_ptr    = file name, 1-8 characters, NUL-terminated
+;         rd_src    = first byte to save
+;         rd_size   = number of bytes
+;         os_arg0/1 = load/run address lo/hi
+;         rd_tmp    = RDF_RUN for a program, 0 for data
+; Output: C=0 saved
+;         C=1, X = MSG_ARGS, MSG_CORRUPT, MSG_BUSY or MSG_FULL. The disk is
+;         unchanged: every check is finished before the first byte is copied.
+; Modifies: A, X, Y, rd_ptr, rd_idx, rd_src, rd_dst
+;
+; Storage for the data is chosen in this order:
+;   1. the old block, when it is the last one: it can grow and shrink there
+;   2. the old block, when the new data fits
+;   3. the free space behind the last file
 ; ---------------------------------------------------------------------------
 _rd_save:
-    ; RAMDisk must be valid
     JSR _rd_check
-    BCC @chk_ok1
-    JMP @err_fmt
-@chk_ok1:
-    ; Must not be full
-    LDA RD_NUM
-    CMP #RD_MAX_FILES
-    BCC @chk_ok2
-    JMP @err_full
-@chk_ok2:
-    ; Check size non-zero
-    LDA rd_size_lo
-    ORA rd_size_hi
-    BNE @chk_ok3
-    JMP @err_size
-@chk_ok3:
-    JSR _rd_validate_ram_range
-    BCC @source_valid
-    JMP @err_range
-@source_valid:
-    ; Replacing an existing file is handled here, so BASIC and loaders do not
-    ; manipulate RAMDisk directory or free-pointer metadata themselves.
+    BCS @fail
+    LDA (os_ptr)
+    BEQ @bad_args
+    LDX #rd_src
+    JSR _rd_check_range
+    BCS @bad_args
+    LDX #5                  ; looking up the old file overwrites these
+@keep:
+    LDA rd_src,X
+    STA save_src,X
+    DEX
+    BPL @keep
+    STZ save_inplace
+    LDA RD_FREE_LO
+    STA save_base
+    LDA RD_FREE_HI
+    STA save_base+1
+
     JSR _rd_find
-    BCC @replace
-    JMP @new_file
-@replace:
-    ; Reuse the old storage block when it is large enough.
+    BCS @new
+.if P65_ENABLE_VFS
+    JSR _fio_rd_open
+    LDX #MSG_BUSY
+    BCS @fail
+.endif
+    JSR _rd_extent
+    LDX #MSG_CORRUPT
+    BCS @fail
+    JSR _rd_is_last
+    BEQ @old_block
+    LDA rd_size_lo
+    CMP save_size
+    LDA rd_size_hi
+    SBC save_size+1
+    BCC @place              ; too small: allocate behind the last file
+    INC save_inplace
+@old_block:
     LDA rd_src
-    STA rd_dst+1
+    STA save_base
     LDA rd_src+1
-    STA rd_idx
-    LDY #RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    STA rd_tmp
-    LDY #RDE_SIZE_HI
-    LDA (rd_ptr),Y
-    STA rd_dst
-    LDY #RDE_STOR_LO
-    LDA (rd_ptr),Y
-    STA rd_src
-    LDY #RDE_STOR_HI
-    LDA (rd_ptr),Y
-    STA rd_src+1
-    LDA rd_dst
-    CMP rd_size_hi
-    BCC @replace_append
-    BNE @replace_copy
-    LDA rd_tmp
-    CMP rd_size_lo
-    BCC @replace_append
-@replace_copy:
-    LDA rd_dst+1
-    STA rd_src
-    LDA rd_idx
-    STA rd_src+1
-    LDY #RDE_STOR_LO
-    LDA (rd_ptr),Y
-    STA rd_dst
-    LDY #RDE_STOR_HI
-    LDA (rd_ptr),Y
-    STA rd_dst+1
-    JSR _rd_memcpy
-    LDY #RDE_SIZE_LO
-    LDA rd_size_lo
-    STA (rd_ptr),Y
-    LDY #RDE_SIZE_HI
-    LDA rd_size_hi
-    STA (rd_ptr),Y
-    LDY #RDE_LOAD_LO
-    LDA os_arg0
-    STA (rd_ptr),Y
-    LDY #RDE_LOAD_HI
-    LDA os_arg1
-    STA (rd_ptr),Y
-    LDY #RDE_FLAGS
-    LDA #0
-    ORA #RDF_VALID
-    STA (rd_ptr),Y
-    CLC
-    RTS
-@replace_append:
-    ; Append a larger replacement and update the existing directory entry.
-    LDA RD_FREE_HI
-    CMP #>RD_DATA
-    jcc @err_full
-    CLC
-    LDA RD_FREE_LO
-    ADC rd_size_lo
-    STA rd_dst
-    LDA RD_FREE_HI
-    ADC rd_size_hi
-    jcs @err_full
-    CMP #>RD_END_EXCL
-    jcc @replace_append_ok
-    jne @err_full
-    LDA rd_dst
-    BEQ @replace_append_ok
-    JMP @err_full
-@replace_append_ok:
-    LDA rd_dst+1
-    STA rd_src
-    LDA rd_idx
-    STA rd_src+1
-    LDA RD_FREE_LO
-    STA rd_dst
-    LDA RD_FREE_HI
-    STA rd_dst+1
-    JSR _rd_memcpy
-    LDY #RDE_STOR_LO
-    LDA rd_dst
-    STA (rd_ptr),Y
-    LDY #RDE_STOR_HI
-    LDA rd_dst+1
-    STA (rd_ptr),Y
-    LDY #RDE_SIZE_LO
-    LDA rd_size_lo
-    STA (rd_ptr),Y
-    LDY #RDE_SIZE_HI
-    LDA rd_size_hi
-    STA (rd_ptr),Y
-    LDY #RDE_LOAD_LO
-    LDA os_arg0
-    STA (rd_ptr),Y
-    LDY #RDE_LOAD_HI
-    LDA os_arg1
-    STA (rd_ptr),Y
-    LDY #RDE_FLAGS
-    LDA #0
-    ORA #RDF_VALID
-    STA (rd_ptr),Y
-    LDA RD_FREE_LO
-    CLC
-    ADC rd_size_lo
-    STA RD_FREE_LO
-    LDA RD_FREE_HI
-    ADC rd_size_hi
-    STA RD_FREE_HI
-    CLC
-    RTS
-@new_file:
-@got_slot_existing:
+    STA save_base+1
+    BRA @place
 
-    ; Find first free (invalid) slot
-    LDA #0
-    STA rd_idx
-@find_free:
-    JSR _rd_ptr_from_idx
-    LDY #RDE_FLAGS
-    LDA (rd_ptr),Y
-    AND #RDF_VALID
-    BEQ @got_slot
-    INC rd_idx
-    LDA rd_idx
-    CMP #RD_MAX_FILES
-    BNE @find_free
-    JMP @err_full           ; no free slot (shouldn't happen if num_files < MAX)
-
-@got_slot:
-    ; rd_ptr → free dir entry
-    ; Check that data fits in remaining RAMDisk space
-    ; free_ptr must stay inside the data area and free_ptr + size <= $8000.
-    LDA RD_FREE_HI
-    CMP #>RD_DATA
-    BCS @free_ptr_min_ok
-    JMP @bad_free_ptr
-@free_ptr_min_ok:
-    BNE @free_ptr_lower_ok
-    LDA RD_FREE_LO
-    CMP #<RD_DATA
-    BCS @free_ptr_lower_ok
-    JMP @bad_free_ptr
-@free_ptr_lower_ok:
-    LDA RD_FREE_HI
-    CMP #>RD_END_EXCL
-    BCC @free_ptr_valid
-    JMP @err_full
-@free_ptr_valid:
-    CLC
-    LDA RD_FREE_LO
-    ADC rd_size_lo
-    STA rd_dst
-    LDA RD_FREE_HI
-    ADC rd_size_hi
-    BCS @no_space
-    CMP #>RD_END_EXCL
-    BCC @size_ok
-    BNE @no_space
-    LDA rd_dst
-    BEQ @size_ok            ; an end address of exactly $8000 is valid
-@no_space:
-    JMP @err_full
-@bad_free_ptr:
-    JMP @err_fmt
-@size_ok:
-
-    ; Copy name into dir entry (8 bytes, null-pad remaining)
-    LDY #0
-@cpname:
-    LDA (os_ptr),Y
-    BEQ @pad_name
-    STA (rd_ptr),Y
-    INY
-    CPY #RD_NAME_LEN
-    BNE @cpname
-    BRA @name_done
-@pad_name:
-    LDA #0
-    STA (rd_ptr),Y
-    INY
-    CPY #RD_NAME_LEN
-    BNE @pad_name
-@name_done:
-
-    ; Write load address
-    LDY #RDE_LOAD_LO
-    LDA os_arg0
-    STA (rd_ptr),Y
-    LDY #RDE_LOAD_HI
-    LDA os_arg1
-    STA (rd_ptr),Y
-
-    ; Write size
-    LDY #RDE_SIZE_LO
-    LDA rd_size_lo
-    STA (rd_ptr),Y
-    LDY #RDE_SIZE_HI
-    LDA rd_size_hi
-    STA (rd_ptr),Y
-
-    ; Write flags
-    LDY #RDE_FLAGS
-    LDA rd_tmp
-    ORA #RDF_VALID
-    STA (rd_ptr),Y
-
-    ; Write storage address (current free_ptr)
-    LDY #RDE_STOR_LO
-    LDA RD_FREE_LO
-    STA (rd_ptr),Y
-    LDY #RDE_STOR_HI
-    LDA RD_FREE_HI
-    STA (rd_ptr),Y
-
-    ; Copy data from rd_src to free area (rd_dst = free_ptr)
-    LDA RD_FREE_LO
-    STA rd_dst
-    LDA RD_FREE_HI
-    STA rd_dst+1
-    LDA rd_size_lo
-    STA save_size
-    LDA rd_size_hi
-    STA save_size+1
-    JSR _rd_memcpy
-    ; memcpy consumes the size; retain it to advance the free pointer.
-    LDA RD_FREE_LO
-    CLC
-    ADC save_size
-    STA RD_FREE_LO
-    LDA RD_FREE_HI
-    ADC save_size+1
-    STA RD_FREE_HI
-
-    ; Increment num_files
-    INC RD_NUM
-
-    CLC
-    RTS
-
-@err_fmt:
-@err_size:
-@err_full:
-@err_range:
+@bad_args:
+    LDX #MSG_ARGS
+@fail:
     SEC
     RTS
 
-; ---------------------------------------------------------------------------
-; _rd_del - Delete file by rd_idx (clear VALID flag)
-; Input:  rd_idx = entry to delete
-; Output: C=0 OK, C=1 invalid index or not valid
-; Modifies: A, Y, rd_ptr
-; ---------------------------------------------------------------------------
-_rd_del:
-    LDA rd_idx
-    CMP #RD_MAX_FILES
-    BCS @err
+@new:
+    STZ rd_idx
     JSR _rd_ptr_from_idx
+@slot:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
-    AND #RDF_VALID
-    BEQ @err                ; already empty
-    ; Clear all flags
-    STZ rd_tmp
+    LSR
+    BCC @place
+    JSR _rd_next_entry
+    BCC @slot
+@full:
+    LDX #MSG_FULL
+    BRA @fail
+
+@place:
+    LDX #5
+@restore:
+    LDA save_src,X
+    STA rd_src,X
+    DEX
+    BPL @restore
+    LDX #rd_dst
+    JSR _rd_check_area
+    BCS @full
+
+    JSR _mem_move           ; rd_size and rd_end survive
+    LDY #0
+@name:
+    LDA (os_ptr),Y
+    BEQ @pad
+    STA (rd_ptr),Y
+    INY
+    CPY #RD_NAME_LEN
+    BNE @name
+    BRA @fields
+@pad:
+    STA (rd_ptr),Y
+    INY
+    CPY #RD_NAME_LEN
+    BNE @pad
+@fields:                    ; Y = RDE_LOAD_LO; the rest follows in order
+    LDA os_arg0
+    STA (rd_ptr),Y
+    INY
+    LDA os_arg1
+    STA (rd_ptr),Y
+    INY
+    LDA rd_size_lo
+    STA (rd_ptr),Y
+    INY
+    LDA rd_size_hi
+    STA (rd_ptr),Y
+    INY
     LDA (rd_ptr),Y
-    AND #<~RDF_VALID        ; clear VALID bit
+    LSR
+    BCS @flags
+    INC RD_NUM
+@flags:
+    LDA rd_tmp
+    AND #RDF_RUN
+    ORA #RDF_VALID
+    STA (rd_ptr),Y
+    INY
+    LDA save_base
+    STA (rd_ptr),Y
+    INY
+    LDA save_base+1
+    STA (rd_ptr),Y
+    LDA save_inplace
+    BNE @saved
+    LDA rd_end
+    STA RD_FREE_LO
+    LDA rd_end+1
+    STA RD_FREE_HI
+@saved:
+    CLC
+    RTS
+
+; Z=1 when the extent just validated ends at the free pointer.
+_rd_is_last:
+    LDA rd_end
+    CMP RD_FREE_LO
+    BNE @done
+    LDA rd_end+1
+    CMP RD_FREE_HI
+@done:
+    RTS
+
+; ---------------------------------------------------------------------------
+; _rd_del - Delete file by rd_idx
+; The space of the last file is released immediately; other space needs PACK.
+; Input:  rd_idx = entry to delete
+; Output: C=0 OK; C=1, X = MSG_NOTFOUND or MSG_BUSY
+; Modifies: A, X, Y, rd_ptr, rd_src, rd_size
+; ---------------------------------------------------------------------------
+_rd_del:
+    JSR _rd_valid_entry
+    BCS @done
+.if P65_ENABLE_VFS
+    JSR _fio_rd_open
+    LDX #MSG_BUSY
+    BCS @done
+.endif
+    JSR _rd_extent
+    BCS @remove             ; a damaged entry can still be removed
+    JSR _rd_is_last
+    BNE @remove
+    LDA rd_src
+    STA RD_FREE_LO
+    LDA rd_src+1
+    STA RD_FREE_HI
+@remove:
+    LDY #RDE_FLAGS
+    LDA #0
     STA (rd_ptr),Y
     DEC RD_NUM
     CLC
-    RTS
-@err:
-    SEC
+@done:
     RTS
 
-; ---------------------------------------------------------------------------
-; _rd_run - Copy file to load address and execute it
-; Input:  rd_idx = dir entry index
-; The program is called with JSR-equivalent (can RTS back to OS).
-; On return: C=0 program exited cleanly, C=1 entry invalid/not runnable
-; Modifies: A, X, Y, rd_ptr, rd_src, rd_dst, rd_size_lo/hi, os_ptr
-; ---------------------------------------------------------------------------
-_rd_run:
+; Set rd_ptr from rd_idx. C=0 and A = flags for a used entry, else C=1.
+_rd_valid_entry:
+    LDX #MSG_NOTFOUND
     LDA rd_idx
     CMP #RD_MAX_FILES
-    BCS @err
+    BCS @done
     JSR _rd_ptr_from_idx
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
-    AND #RDF_VALID
-    BEQ @err
-    LDY #RDE_FLAGS
-    LDA (rd_ptr),Y
-    AND #RDF_RUN
-    BEQ @err
+    LSR
+    BCS @used
+    SEC
+    RTS
+@used:
+    ROL
+    CLC
+@done:
+    RTS
 
-    ; Get load/run address → rd_dst and os_ptr
+; ---------------------------------------------------------------------------
+; _rd_run - Copy a program to its load address and call it
+; Input:  rd_idx = dir entry index
+; Output: C=0 the program returned with RTS
+;         C=1, X = MSG_* - not started: no such entry, a DATA file, damaged
+;         metadata, or a target outside RD_RUN_MIN..RD_RUN_END-1
+; Modifies: A, X, Y, rd_ptr, rd_src, rd_dst, rd_size, os_ptr
+; ---------------------------------------------------------------------------
+_rd_run:
+    JSR _rd_valid_entry
+    BCS @done
+    AND #RDF_RUN
+    BEQ @refuse
+    JSR _rd_extent
+    LDX #MSG_CORRUPT
+    BCS @done
     LDY #RDE_LOAD_LO
     LDA (rd_ptr),Y
     STA rd_dst
     STA os_ptr
-    LDY #RDE_LOAD_HI
+    INY
     LDA (rd_ptr),Y
     STA rd_dst+1
     STA os_ptr+1
-
-    ; Get size
-    LDY #RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    STA rd_size_lo
-    LDY #RDE_SIZE_HI
-    LDA (rd_ptr),Y
-    STA rd_size_hi
-
-    ; Validate target before writing to memory-mapped I/O or the MMU window.
-    LDA rd_dst
-    STA rd_src
-    LDA rd_dst+1
-    STA rd_src+1
-    JSR _rd_validate_ram_range
-    BCC @target_valid
-    JMP @err
-@target_valid:
-
-    ; Get storage address → rd_src
-    LDY #RDE_STOR_LO
-    LDA (rd_ptr),Y
-    STA rd_src
-    LDY #RDE_STOR_HI
-    LDA (rd_ptr),Y
-    STA rd_src+1
-
-    ; Copy to load address if storage ≠ load address
-    LDA rd_src
-    CMP rd_dst
-    BNE @do_copy
-    LDA rd_src+1
-    CMP rd_dst+1
-    BEQ @no_copy
-@do_copy:
-    JSR _rd_memcpy
-@no_copy:
-    ; Call program: push return-1, JMP to load addr
-    ; After program RTS, execution continues at @returned
-    LDA #>(@returned - 1)
-    PHA
-    LDA #<(@returned - 1)
-    PHA
-    JMP (os_ptr)            ; jump into program
-@returned:
+    CMP #>RD_RUN_MIN
+    BCC @refuse
+    LDX #rd_dst
+    JSR _rd_check_range
+    BCS @refuse
+    LDA rd_end              ; end - 1 must be below RD_RUN_END
+    CMP #1
+    LDA rd_end+1
+    SBC #>RD_RUN_END
+    BCS @refuse
+    JSR _mem_move
+    JSR @call
     CLC
+@done:
     RTS
-@err:
+@refuse:
+    LDX #MSG_RUNERR
     SEC
     RTS
+@call:
+    JMP (os_ptr)
 
 ; ---------------------------------------------------------------------------
 ; _rd_free - Print free and total space info to ACIA
@@ -755,30 +624,21 @@ _rd_run:
 _rd_free:
     JSR _rd_check
     BCS @invalid
-    ; Free = RD_END_ADDR+1 - free_ptr
-    LDA #<(RD_END_ADDR+1)
-    SEC
-    SBC RD_FREE_LO
-    STA rd_size_lo
-    LDA #>(RD_END_ADDR+1)
-    SBC RD_FREE_HI
-    STA rd_size_hi
     LDA #<str_free
     LDX #>str_free
     JSR _acia_puts
-    LDA rd_size_hi
+    SEC
+    LDA #<RD_END_EXCL
+    SBC RD_FREE_LO
+    PHA
+    LDA #>RD_END_EXCL
+    SBC RD_FREE_HI
     JSR _print_byte
-    LDA rd_size_lo
+    PLA
     JSR _print_byte
-    LDA #<str_of8k
-    LDX #>str_of8k
-    JSR _acia_print_nl
-    RTS
+    JMP _acia_put_newline
 @invalid:
-    LDA #<str_nofmt
-    LDX #>str_nofmt
-    JSR _acia_print_nl
-    RTS
+    JMP _msg_print
 
 ; Validate all extents before moving files in ascending storage order.
 ; C=1 means the header or directory is inconsistent; no data was moved.
@@ -909,7 +769,7 @@ _rd_pack:
     STA rd_size_lo
     LDA pack_size+1
     STA rd_size_hi
-    JSR _rd_memcpy
+    JSR _mem_move
 @advance:
     CLC
     LDA pack_dest
@@ -936,41 +796,10 @@ _rd_pack:
     CLC
     RTS
 @error:
+    LDX #MSG_CORRUPT
     SEC
     RTS
 .endif
-
-; ---------------------------------------------------------------------------
-; _rd_memcpy - Copy rd_size_hi:rd_size_lo bytes from (rd_src) to (rd_dst)
-; Advances rd_src and rd_dst.  Handles 0-byte size gracefully.
-; Modifies: A, Y, rd_src, rd_dst, rd_size_lo, rd_size_hi
-; ---------------------------------------------------------------------------
-_rd_memcpy:
-    LDY #0
-    ; First copy full 256-byte pages (rd_size_hi pages)
-    LDA rd_size_hi
-    BEQ @tail
-@page:
-    LDA (rd_src),Y
-    STA (rd_dst),Y
-    INY
-    BNE @page
-    INC rd_src+1
-    INC rd_dst+1
-    DEC rd_size_hi
-    BNE @page
-@tail:
-    ; Then copy remaining rd_size_lo bytes
-    LDA rd_size_lo
-    BEQ @done
-@byte:
-    LDA (rd_src),Y
-    STA (rd_dst),Y
-    INY
-    DEC rd_size_lo
-    BNE @byte
-@done:
-    RTS
 
 ; ---------------------------------------------------------------------------
 ; Strings
@@ -983,5 +812,8 @@ str_run_flag: .byte " [RUN]",0
 str_data_flag:.byte " [DAT]",0
 str_empty:    .byte "(empty)",0
 str_free:     .byte "Free: $",0
-str_of8k:     .byte " / $1EF0 bytes (8 KB)",0
-str_nofmt:    .byte "RAMDisk not formatted (use FORMAT)",0
+; Header of an empty disk; the first four bytes are also the signature.
+rd_blank_header:
+    .byte "APOS",0
+    .word RD_DATA
+    .res 9,0
