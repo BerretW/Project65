@@ -160,6 +160,20 @@ OS_BANK_FREE    = $FF8D  ; X=bank, A=owner; keeps A, X, Y
 OS_BANK_CLAIM   = $FF90  ; X=bank, A=owner; keeps A, X; clobbers Y
 OS_BANK_COUNT   = $FF93  ; A=owner or 0 (free) → A=banks; clobbers X, Y
 
+; Block copy (EXRAM build only). A=owner of the destination bank, X=source bank,
+; Y=destination bank, OS_ZP_RDSRC/RDDST=offsets $0000-$3FFF inside the bank (not
+; $8000 addresses), OS_ZP_SIZELO/HI=length $0000-$4000. Each offset + length
+; must be <= $4000. The source may belong to anyone; ranges in one bank may
+; overlap. C=0, A=0 copied; C=1, A=BANK_ERR_* and nothing changes.
+; Clobbers A, X, Y and, on success, OS_ZP_RDSRC, RDDST and SIZELO/HI. The
+; selected bank is kept. Not reentrant; not for interrupt handlers.
+OS_BANK_COPY    = $FF96
+
+BANK_ERR_OWNER  = 1      ; A is not a valid owner
+BANK_ERR_BANK   = 2      ; source or destination bank not detected
+BANK_ERR_ACCESS = 3      ; destination bank is free or has another owner
+BANK_ERR_RANGE  = 4      ; offset + length leaves the 16 KiB bank
+
 BANK_OWNER_KERNEL  = $01
 BANK_OWNER_P65     = $02
 BANK_OWNER_BASIC   = $03  ; reserved for BankBASIC

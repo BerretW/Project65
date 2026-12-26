@@ -2,8 +2,11 @@
 
 .export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
-.export _ex_alloc, _ex_free, _ex_claim, _ex_owned
-.importzp os_ptr, rd_dst
+.export _ex_alloc, _ex_free, _ex_claim, _ex_owned, _ex_copy
+.import _mem_move
+.importzp os_ptr, rd_src, rd_dst, rd_size_lo, rd_size_hi
+
+CHUNK = 128                     ; BPL loops below need CHUNK <= 128
 
 .segment "BSS"
 ; Per bank: $00 free, else owner. Zeroed by the hardware reset start-up only, so
@@ -16,6 +19,10 @@ saved0:   .res 1
 saved8:   .res 1
 verify:   .res 1
 previous: .res 1
+copy_from: .res 1
+copy_to:   .res 1
+chunk:     .res 1
+staging:   .res CHUNK           ; private: SD and XMODEM buffers may be in use
 
 .segment "CODE"
 ; A = bank, C = invalid. X clobbered.
@@ -182,6 +189,125 @@ _ex_owned:
 @end:
     TYA
     CLC
+    RTS
+
+; A = owner of the destination bank, X = source bank, Y = destination bank,
+; rd_src/rd_dst = offsets $0000-$3FFF, rd_size = length $0000-$4000.
+; C=0, A=0 copied. C=1, A=error and nothing was changed: 1 invalid owner,
+; 2 invalid bank, 3 destination not owned, 4 range leaves the bank.
+_ex_copy:
+    STX copy_from
+    STY copy_to
+    LDY #1
+    JSR owner_valid
+    BCC @refuse
+    INY                         ; 2
+    CPX _ex_count
+    BCS @refuse
+    LDX copy_to
+    CPX _ex_count
+    BCS @refuse
+    INY                         ; 3
+    CMP owner_of,X
+    BNE @refuse
+    INY                         ; 4
+    LDX #0
+    JSR range_check
+    BCS @refuse
+    LDX #rd_dst-rd_src
+    JSR range_check
+    BCC @checked
+@refuse:
+    TYA
+    SEC
+    RTS
+@checked:
+    ; Offsets become window addresses. _ex_bank keeps the caller's bank.
+    LDA rd_src+1
+    ORA #$80
+    STA rd_src+1
+    LDA rd_dst+1
+    ORA #$80
+    STA rd_dst+1
+    LDX copy_from
+    CPX copy_to
+    BNE @next
+    STA $C080,X
+    JSR _mem_move               ; one bank: the ranges may overlap
+    BRA @done
+
+    ; Two banks cannot overlap; stage one chunk per pair of bank switches.
+@next:
+    LDY #CHUNK
+    LDA rd_size_hi
+    BNE @move
+    LDY rd_size_lo
+    BEQ @done
+    CPY #CHUNK+1
+    BCC @move
+    LDY #CHUNK
+@move:
+    STY chunk
+    LDX copy_from
+    STA $C080,X
+    DEY
+@in:
+    LDA (rd_src),Y
+    STA staging,Y
+    DEY
+    BPL @in
+    LDX copy_to
+    STA $C080,X
+    LDY chunk
+    DEY
+@out:
+    LDA staging,Y
+    STA (rd_dst),Y
+    DEY
+    BPL @out
+
+    LDX #rd_dst-rd_src
+@advance:
+    CLC
+    LDA rd_src,X
+    ADC chunk
+    STA rd_src,X
+    BCC :+
+    INC rd_src+1,X
+:
+    DEX
+    DEX
+    BPL @advance
+    SEC
+    LDA rd_size_lo
+    SBC chunk
+    STA rd_size_lo
+    BCS @next
+    DEC rd_size_hi
+    BRA @next
+
+@done:
+    LDX _ex_bank
+    STA $C080,X
+    LDA #0
+    CLC
+    RTS
+
+; X = 0 source, 2 destination; C=1 when offset + rd_size wraps or passes $4000.
+; Preserves Y.
+range_check:
+    CLC
+    LDA rd_src,X
+    ADC rd_size_lo
+    STA chunk
+    LDA rd_src+1,X
+    ADC rd_size_hi
+    BCS @done
+    CMP #$40
+    BNE @done
+    LDA chunk
+    CMP #1
+@done:
     RTS
 
 ; Probe banks 0 and 8, restoring both bytes and the original bank.
