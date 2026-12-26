@@ -30,6 +30,17 @@ def disk(studio):
     return memory(studio, 0x6000, 4096) + memory(studio, 0x7000, 4096)
 
 
+def layout(studio):
+    """(header, directory, data, data end) of the internal RAMDisk after boot."""
+    if memory(studio, 0x7EF0, 3) == b"AP2":     # EXRAM builds
+        return 0x7EF0, 0x7F00, 0x6000, 0x7EF0
+    return 0x6000, 0x6010, 0x6110, 0x8000
+
+
+def le16(value):
+    return value.to_bytes(2, "little").hex()
+
+
 def test_shell_dispatch(cli, rom):
     studio = boot(cli, rom)
     try:
@@ -66,8 +77,13 @@ def test_go(cli, rom):
 def test_pack(cli, rom):
     studio = boot(cli, rom)
     try:
+        header, directory, data, data_end = layout(studio)
+
+        def free():
+            return int.from_bytes(memory(studio, header + 5, 2), "little")
+
         shell(studio, "PACK", "RAMDisk packed.")
-        assert int.from_bytes(memory(studio, 0x6005, 2), "little") == 0x6110
+        assert free() == data
         payload = bytes((i * 13 + 7) & 255 for i in range(700))
         studio.command("write 3000 " + payload.hex())
         for command in (
@@ -79,40 +95,46 @@ def test_pack(cli, rom):
         shell(studio, "DEL A", "Deleted.")
         shell(studio, "SAVE D 3252 000B DATA", "Saved.")
         before = disk(studio)
-        assert int.from_bytes(before[5:7], "little") == 0x6110 + 17 + 320 + 257 + 11
+        assert free() == data + 17 + 320 + 257 + 11
         shell(studio, "PACK EXTRA", "?")
         assert disk(studio) == before
         shell(studio, "PACK", "RAMDisk packed.")
         after = disk(studio)
-        assert int.from_bytes(after[5:7], "little") == 0x6110 + 320 + 257 + 11
-        assert after[0x110:0x110 + 588] == payload[17:605]
+        assert free() == data + 320 + 257 + 11
+        assert memory(studio, data, 588) == payload[17:605]
+
+        def start(slot):
+            return int.from_bytes(memory(studio, directory + slot * 16 + 13, 2), "little")
+
         # D reused directory slot 0, although its data was allocated last.
-        assert int.from_bytes(after[0x1D:0x1F], "little") == 0x6110 + 320 + 257
-        assert int.from_bytes(after[0x2D:0x2F], "little") == 0x6110
-        assert int.from_bytes(after[0x3D:0x3F], "little") == 0x6110 + 320
+        assert start(0) == data + 320 + 257
+        assert start(1) == data
+        assert start(2) == data + 320
         shell(studio, "PACK", "RAMDisk packed.")
         assert disk(studio) == after
         shell(studio, "SAVE E 3000 0003 DATA", "Saved.")
-        assert memory(studio, 0x6110 + 588, 3) == payload[:3]
+        assert memory(studio, data + 588, 3) == payload[:3]
 
         # A corrupt overlapping extent must be rejected before any bytes move.
-        studio.command("write 602d 1061")
-        studio.command("write 603d 1161")
+        studio.command(f"write {directory + 0x1D:x} {le16(data)}")
+        studio.command(f"write {directory + 0x2D:x} {le16(data + 1)}")
         corrupt = disk(studio)
         shell(studio, "PACK", "?INVALID RAMDISK")
         assert disk(studio) == corrupt
         # Also reject an out-of-range free pointer and a zero-size entry.
-        studio.command("write 602d 1061")
-        studio.command("write 603d 5062")
+        studio.command(f"write {directory + 0x1D:x} {le16(data)}")
+        studio.command(f"write {directory + 0x2D:x} {le16(data + 320)}")
         for address, invalid, valid in (
-            (0x6005, "0180", "5f63"),
-            (0x602A, "0000", "4001"),
+            (header + 5, data_end + 1, data + 591),
+            (header + 5, data - 1, data + 591),
+            (directory + 0x1A, 0, 320),
         ):
-            studio.command(f"write {address:x} {invalid}")
+            studio.command(f"write {address:x} {le16(invalid)}")
             corrupt = disk(studio)
             shell(studio, "PACK", "?INVALID RAMDISK")
             assert disk(studio) == corrupt
-            studio.command(f"write {address:x} {valid}")
+            studio.command(f"write {address:x} {le16(valid)}")
+        shell(studio, "PACK", "RAMDisk packed.")
     finally:
         studio.close()
 
@@ -140,16 +162,17 @@ def test_open_file(cli, rom):
 def test_full_disk(cli, rom):
     studio = boot(cli, rom)
     try:
+        header, _, data, data_end = layout(studio)
         studio.command("write 3000 " + ("a5" * 7920))
         shell(studio, "SAVE FULL 3000 1EF0 DATA", "Saved.")
-        assert int.from_bytes(memory(studio, 0x6005, 2), "little") == 0x8000
+        assert int.from_bytes(memory(studio, header + 5, 2), "little") == data_end
         shell(studio, "PACK", "RAMDisk packed.")
-        assert memory(studio, 0x6110, 4096) == bytes([0xA5]) * 4096
-        assert memory(studio, 0x7110, 3824) == bytes([0xA5]) * 3824
+        assert memory(studio, data, 4096) == bytes([0xA5]) * 4096
+        assert memory(studio, data + 4096, 3824) == bytes([0xA5]) * 3824
         shell(studio, "SAVE MORE 3000 0001 DATA", "?RAMDisk full")
         shell(studio, "DEL FULL", "Deleted.")
         shell(studio, "PACK", "RAMDisk packed.")
-        assert int.from_bytes(memory(studio, 0x6005, 2), "little") == 0x6110
+        assert int.from_bytes(memory(studio, header + 5, 2), "little") == data
     finally:
         studio.close()
 

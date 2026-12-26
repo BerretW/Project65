@@ -61,6 +61,16 @@ BAS_LINE_MAX = 80
 BAS_NAME_MAX = 96       ; longest SD path
 .assert <BAS_START = 0 .and <BAS_MAXEND = 0, error, "Program area must be page aligned"
 
+; With EXRAM the whole area moves up into the internal RAMDisk: _bas_init
+; derives the limits from mem_top, the end of the array area.
+.if P65_ENABLE_EXRAM
+.import     mem_top
+.define BAS_LIMIT_HI bas_maxend
+.assert BAS_ARRAY_START = BAS_MAXEND + $100, error, "Arrays follow the program area"
+.else
+.define BAS_LIMIT_HI #>BAS_MAXEND
+.endif
+
 .zeropage
 bas_ip:   .res 2        ; bas_ip and bas_lp are saved together as a position
 bas_lp:   .res 2
@@ -102,6 +112,9 @@ bas_name_msg:   .res 1
 bas_cont_valid: .res 1
 bas_last_line:  .res 2
 bas_file_end:   .res 2
+.if P65_ENABLE_EXRAM
+bas_maxend:     .res 1  ; high byte of the program RAM limit
+.endif
 
 ; Saved positions (bas_ip, bas_lp), addressed by byte offset.
 POS_GOSUB = 0
@@ -148,6 +161,12 @@ _basic_sd_repl:
     JMP _bas_ready
 
 _bas_init:
+.if P65_ENABLE_EXRAM
+    LDA mem_top
+    SEC
+    SBC #>(BAS_ARRAY_END-BAS_MAXEND)
+    STA bas_maxend
+.endif
     LDA #$E1                    ; the random generator must not start at 0
     STA bas_rng
     LDA #$AC
@@ -429,10 +448,19 @@ _bas_clear_vars:
     LDA #>BAS_START
     STA bas_pos+POS_DATA+3
     STZ bas_str_start
+.if P65_ENABLE_EXRAM
+    LDA mem_top
+.else
     LDA #>BAS_ARRAY_END
+.endif
     STA bas_str_start+1
     STZ bas_array_end
+.if P65_ENABLE_EXRAM
+    LDA bas_maxend
+    INC A
+.else
     LDA #>BAS_ARRAY_START
+.endif
     STA bas_array_end+1
 .assert <BAS_ARRAY_START = 0 .and <BAS_ARRAY_END = 0, error, "Array area must be page aligned"
     LDA #<bas_vars
@@ -603,7 +631,7 @@ _bas_store_line:
     ADC bas_ep
     LDA bas_ep+1
     ADC #0
-    CMP #>BAS_MAXEND
+    CMP BAS_LIMIT_HI
     LDX #(str_full-bas_msgs)
     BCS @refuse
     LDA bas_lp                  ; C=0
@@ -931,8 +959,15 @@ _bas_cmd_load:
 _bas_check_program:
     LDA #0
     CMP rd_size_lo
+.if P65_ENABLE_EXRAM
+    LDA bas_maxend
+    SBC rd_size_hi
+    BCC @bad
+    SBC #>BAS_START             ; C=1
+.else
     LDA #>(BAS_MAXEND-BAS_START)
     SBC rd_size_hi
+.endif
     BCC @bad
 .if P65_ENABLE_EXRAM
     STZ bas_tmp2                ; bas_tmp2 = offset in the file

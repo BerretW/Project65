@@ -1,6 +1,6 @@
 ; appartus_rdbank.inc - EXRAM storage backend of appartus_ramdisk.asm
 ;
-; Directory and header stay at $6000-$610F. In EXRAM mode the storage address of
+; Header and directory are at $7EF0-$7FFF. In EXRAM mode the storage address of
 ; a file (RDE_STOR) and the free pointer are 16-bit numbers of 256-byte pages in
 ; a logical disk; sizes stay in bytes. Logical bank n = pages n*64 to n*64+63 is
 ; held by physical bank rd_map[n], owner BANK_OWNER_RAMDISK. Banks are taken
@@ -14,18 +14,26 @@
 .import _ex_owners, _ex_bank, _ex_count
 .importzp io_buf
 
-.export _rd_mount, _rd_load, _rd_peek
+.export _rd_mount, _rd_load, _rd_peek, mem_top
 .if P65_ENABLE_VFS
 .export _rd_verify
 .endif
 
 BANK_OWNER_RAMDISK = $04
 MMU = $C080
+RD_MAP_SIZE = 32
+
+; End of the BASIC arrays and of the GO area (high bytes). With a card the
+; internal RAMDisk data area becomes program memory.
+MEM_TOP_HI       = $5E
+MEM_TOP_EXRAM_HI = $7E
+.assert MEM_TOP_EXRAM_HI * 256 <= RD_HDR, error, "Program memory overlaps the RAMDisk header"
 
 .segment "BSS"
 rd_mode:    .res 1          ; 0 not mounted (hardware reset), 1 internal, $80 EXRAM
 rd_banks:   .res 1          ; logical banks in use
-rd_map:     .res 32         ; logical bank -> physical bank
+rd_map:     .res RD_MAP_SIZE ; logical bank -> physical bank
+mem_top:    .res 1          ; MEM_TOP_HI or MEM_TOP_EXRAM_HI, set by _rd_mount
 rd_units:   .res 2          ; _rd_units result
 save_units: .res 2          ; units of the data being saved
 xfer_page:  .res 2
@@ -46,8 +54,12 @@ _rd_mount:
     LDA rd_mode
     BNE @keep
     INC rd_mode
+    LDA #MEM_TOP_HI
+    STA mem_top
     LDA _ex_count           ; probed by the caller
     BEQ @keep
+    LDA #MEM_TOP_EXRAM_HI
+    STA mem_top
     LDA #$80
     STA rd_mode
     BRA @format
@@ -295,6 +307,7 @@ _rd_trim:
     LDA RD_FREE_LO
     LDX RD_FREE_HI
     JSR _rd_banks_for
+    BCS @done
     STA bank_need
 @next:
     LDA bank_need
@@ -348,7 +361,10 @@ _rd_reclaim:
     STA rd_idx
     JMP _rd_ptr_from_idx
 
-; C=1 unless the bank map matches the free pointer and the ownership table.
+; C=1 unless the bank map matches the free pointer and the ownership table: the
+; bank count fits the map and the card, and every mapped bank is in range, owned
+; by the RAMDisk and listed once. This also bounds the free pointer by the
+; capacity of the card.
 _rd_bank_check:
     LDA RD_FREE_LO
     LDX RD_FREE_HI
@@ -356,7 +372,12 @@ _rd_bank_check:
     BCS @done
     CMP rd_banks
     BNE @bad
+    CMP #RD_MAP_SIZE+1
+    BCS @done
     TAX
+    LDA _ex_count
+    CMP rd_banks
+    BCC @bad
 @bank:
     DEX
     BMI @good

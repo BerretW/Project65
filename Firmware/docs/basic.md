@@ -50,7 +50,8 @@ skalárních proměnných zůstávají nezávislé:
 ```
 
 Indexy jsou od nuly po uvedenou mez včetně. Pole se při vytvoření vynuluje.
-Pro všechna pole a řetězce je dohromady k dispozici 3584 bajtů v `$5000–$5DFF`;
+Pro všechna pole a řetězce je dohromady k dispozici 3584 bajtů v `$5000–$5DFF`
+(s firmwarem pro EXRAM a osazenou kartou v `$7000–$7DFF`);
 každé pole potřebuje dva bajty pro mez a dva bajty na každý prvek.
 Opakované `DIM` stejného pole, neplatný index nebo nedostatek místa vyvolá
 `?RANGE ERROR`. Pole ruší `NEW`, `CLEAR`, úspěšný `LOAD` a spuštění `RUN`.
@@ -134,6 +135,10 @@ RUN
 ```
 
 ### 3.4 SAVE / LOAD
+
+Program má k dispozici 12032 bajtů (`$2000–$4EFF`). Firmware pro EXRAM
+s osazenou kartou jich má 20224 (`$2000–$6EFF`). Delší program odmítne `LOAD`
+(`?BAD FILE`) i vkládání řádků (`?PROG FULL`).
 
 Ukládá a načítá BASIC programy z RAMDisku AppartusOS. Jméno může mít nejvýše
 8 znaků, uvozovky jsou volitelné.

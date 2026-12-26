@@ -64,6 +64,7 @@ ROM_INIT_VEC  = $FF33   ; Set IRQ/NMI vectors to default ISR
 ; Changes in AppartusOS 2.1 (all addresses are unchanged):
 ;   OS_RD_SAVE  also replaces an existing file; checks everything first
 ;   OS_RD_RUN   refuses data files and targets outside $1800-$5FFF
+;               (EXRAM build with a card: $1800-$7EEF)
 ;   OS_RD_CPY   handles overlapping blocks, keeps the size, clobbers X as well
 ;   PICO_*      return C=1 when no PicoVGA card answers
 ;
@@ -209,13 +210,17 @@ OS_ZP_IOBUF   = $52     ; 2-byte computed read address  ($52 lo, $53 hi)
 ; Part 4 – RAMDisk layout constants
 ; ============================================================
 
-; Header and directory are in internal RAM ($6000-$610F). File data follows them
-; in the 8 KiB internal RAMDisk, or lives in EXRAM banks (see above).
+; Standard firmware: header and directory at $6000-$610F, file data behind them.
+; EXRAM builds keep header and directory at $7EF0-$7FFF instead; file data is in
+; EXRAM banks or, without a card, at $6000-$7EEF. Applications that must run on
+; both use OS_RD_FIND (rd_ptr) instead of these addresses.
 RD_START      = $6000   ; RAMDisk start
 RD_HDR        = $6000   ; Header (16 bytes)
 RD_DIR        = $6010   ; Directory (16 × 16 bytes = 256 bytes)
 RD_DATA       = $6110   ; File data area start (7920 bytes)
 RD_END        = $7FFF   ; RAMDisk end
+RD_EXRAM_HDR  = $7EF0   ; EXRAM builds: header
+RD_EXRAM_DIR  = $7F00   ; EXRAM builds: directory
 
 RD_MAX_FILES  = 16      ; Maximum number of files
 RD_NAME_LEN   = 8       ; Maximum filename length

@@ -31,7 +31,9 @@ The ordinary [kernel ABI](../../Firmware/src/kernel_api.inc) otherwise remains
 unchanged. Use `$80–$FF` for private zero page and `$1800–$5DFF` for
 application working data (overlaps BASIC program storage). The hardware
 stack lives in page 1. Do not use `$5E00–$5FFF`, OS BSS or the RAMDisk as
-scratch memory.
+scratch memory. EXRAM firmware with a card also leaves `$5E00–$7EEF` unused by
+the RAMDisk, but an application that relies on it will not run on a machine
+without that firmware and card.
 
 The EXRAM hardware bit describes a requirement for writable expansion
 memory, not a mandatory encoding for the P65 format. Images without it can

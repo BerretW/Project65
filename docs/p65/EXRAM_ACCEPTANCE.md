@@ -222,6 +222,24 @@ or expect every bank free: use `FORMAT` first.
 On a 128 KiB card `FREE` shows `$020000` empty and `$00C100` after step 3, with
 banks `03`-`07` owned by `04`. The other steps are the same.
 
+## 8. Reclaimed internal RAM (Phase 4B)
+
+Flash the new EXRAM image; the first start may print `RAMDisk init...` once.
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | press the RESET button, `DIR`, `XMAP` | disk empty, every bank free |
+| 2 | `BASIC`; `10 DIM A(1790)`, `20 A(1790)=12345`, `30 PRINT A(1790)`, `RUN` | `12345` |
+| 3 | upload a BASIC program larger than 12032 bytes with Studio (**BASIC: enter text at BASIC prompt**), `RUN`, `SAVE BIG`, `NEW`, `LOAD BIG`, `LIST`, `RUN`, `BYE` | the program runs identically after `LOAD` |
+| 4 | `GO 7E00` | `?Args.` |
+| 5 | serial-load a small program linked at `$7000` with `LOAD`, `GO 7000` | it runs and returns with `Done.` |
+| 6 | `SAVE HI 7000 100`, `RUN HI`, `DIR` | `Saved.`, the program runs, `HI` listed |
+| 7 | `SAVE X 6000 1000 DATA`, `DEL X`, `FORMAT`, `Y` | `Saved.`, `Deleted.`, disk empty |
+
+Without the card (power off first): `FORMAT`, `Y`, `FREE` shows `Free: $1EF0`,
+`GO 5E00` answers `?Args.`, and a BASIC program stops accepting lines with
+`?PROG FULL` near 12 KiB.
+
 ## Known limitations
 
 - **Ownership is cooperative.** Nothing in hardware protects a bank. `POKE` and

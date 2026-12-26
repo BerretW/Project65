@@ -1,7 +1,8 @@
 """EXRAM-banked RAMDisk: every check reads the stored bytes out of the banks.
 
 Needs an EXRAM ROM. PACK and file descriptor cases run when the ROM has them.
-The 8 KiB fallback without a card is covered by test_ramdisk.py.
+BASIC, GO and RUN memory limits are checked with and without a card; the rest of
+the fallback without a card is covered by test_ramdisk.py.
 """
 
 import argparse
@@ -13,12 +14,43 @@ from test_p65_lifecycle import (APP, FULL, KERNEL, P65, RAMDISK, SMALL, THREE,
                                 Lifecycle)
 
 SOURCE, LIMIT = 0x1800, 0x5800      # internal RAM used as SAVE source
-DIRECTORY = 0x6000
+DIRECTORY = 0x7EF0                  # header, then 16 directory entries
 BANK = 0x4000
+MARKER = bytes((0xF0, 0xF1, 0xF2, 0xF3, 0x0C, 0x0D, 0x0E, 0x0F))
 
 
 def pattern(size, seed):
-    return bytes(random.Random(seed).randrange(256) for _ in range(size))
+    rng = random.Random(seed)
+    return bytes(rng.randrange(256) for _ in range(size))
+
+
+def marked(data, *positions):
+    """data with MARKER centred on every position that falls inside it."""
+    result = bytearray(data)
+    for position in positions:
+        for index, value in enumerate(MARKER, position - 4):
+            if 0 <= index < len(result):
+                result[index] = value
+    return bytes(result)
+
+
+def basic_program(size):
+    """A stored BASIC program of exactly size bytes, its lines and its result."""
+    last = (30000, "PRINT A")
+    lines, used, number = [], 2 + 3 + len(last[1]), 1
+    while size - used >= 140:
+        lines.append((number, f"A=A+1:REM {number:04d} " + "x" * 45))
+        used += 3 + len(lines[-1][1])
+        number += 1
+    count = len(lines)
+    for length in (70, size - used - 70):
+        lines.append((number, "REM " + "y" * (length - 7)))
+        number += 1
+    lines.append(last)
+    data = b"".join(n.to_bytes(2, "little") + text.encode() + b"\0"
+                    for n, text in lines) + b"\0\0"
+    assert len(data) == size
+    return data, [f"{n} {text}" for n, text in lines], count
 
 
 class Disk(Lifecycle):
@@ -39,6 +71,18 @@ class Disk(Lifecycle):
         result = self.finish(self.send(line + "\r", steps))
         assert expected.encode() in result, (line, result)
         return result
+
+    def read(self, address, count):
+        data = b""
+        while len(data) < count:
+            data += bytes(self.peek(address + len(data), min(count - len(data), 4096)))
+        return data
+
+    def has_card(self):
+        return self.peek(self.rd_mode) == [0x80]
+
+    def type_line(self, line):
+        return (self.studio.send(line + "\r", 50000) + self.studio.output(600000)).decode()
 
     def format(self):
         self.send("FORMAT\r")
@@ -86,7 +130,7 @@ class Disk(Lifecycle):
 
     def check(self, expected):
         """Exactly these files, not overlapping, in exactly the banks they need."""
-        assert self.peek(self.rd_mode) == [0x80] and self.header()[:4] == b"APOX"
+        assert self.has_card() and self.header()[:4] == b"AP2X"
         found = self.entries()
         assert set(found) == set(expected), (sorted(found), sorted(expected))
         end = 0
@@ -398,8 +442,190 @@ def test_open_files(disk):
     disk.check({"PAD": pad, "LIVE": b"Q"})
 
 
+def test_boundaries(disk):
+    """Exact byte order around page, bank and 64 KiB boundaries, written and read."""
+    sizes = (("S255", 255), ("S256", 256), ("S257", 257), ("PAD0", 59 * 256),
+             ("BANK", 0x300), ("PAD1", 0x3F00), ("PAD2", 0x3F00), ("PAD3", 0x3F00),
+             ("WIDE", 0x301))
+    files, page = {}, 0
+    for seed, (name, size) in enumerate(sizes):
+        start = page * 256
+        positions = [255, 256] + [edge - start for edge in (BANK, 0x10000)]
+        files[name] = b"\x60" + marked(pattern(size, seed), *positions)[1:]    # RTS
+        disk.save(name, files[name], kind="")
+        assert disk.entries()[name]["page"] == page, name
+        page += (size + 255) // 256
+    assert disk.entries()["BANK"]["page"] == 63 and disk.entries()["WIDE"]["page"] == 255
+    disk.check(files)
+    banks = disk.banks_used()
+    for low, high in ((0, 1), (3, 4)):          # the second pair straddles 64 KiB
+        assert disk.bank(banks[low], BANK)[-4:] == MARKER[:4]
+        assert disk.bank(banks[high], 4) == MARKER[4:]
+    for name, data in files.items():
+        disk.load(SOURCE, bytes(len(data)))
+        disk.shell(f"RUN {name}", "Done.", 5000000)
+        assert disk.read(SOURCE, len(data)) == data, name
+
+
+def test_corrupt_map(disk):
+    """A damaged bank map or counter is refused without releasing anything."""
+    banks = disk.banks
+    files = {"ONE": pattern(0x3F00, 1), "TWO": pattern(600, 2)}
+    for name, data in files.items():
+        disk.save(name, data)
+    first, second = disk.banks_used()
+    sentinels = disk.own(APP, 0) | disk.own(KERNEL, 1)
+
+    def state():
+        return (disk.header(), disk.table(), disk.peek(disk.rd_banks),
+                disk.peek(disk.rd_map, 32), disk.bank(first, BANK), disk.bank(second, BANK))
+
+    free, count, table = DIRECTORY + 5, disk.rd_banks, disk.rd_map
+    cases = [
+        [(count, (1,))], [(count, (3,))], [(count, (200,))],
+        [(free, ((banks + 1) * 64).to_bytes(2, "little")), (count, (banks + 1,))],
+        [(free, (33 * 64).to_bytes(2, "little")), (count, (33,))],
+        [(table + 1, (first,))],            # duplicate
+        [(table, (0,))],                    # an application's bank
+        [(table, (2,))],                    # a free bank
+        [(table + 1, (banks,))], [(table + 1, (200,))],
+    ]
+    for case in cases:
+        originals = [(address, disk.peek(address, len(value))) for address, value in case]
+        for address, value in case:
+            disk.poke(address, *value)
+        before = state()
+        for line in ("DEL ONE", "DEL TWO", f"SAVE ONE {SOURCE:04X} 000A DATA"):
+            disk.shell(line, "?INVALID RAMDISK")
+        disk.shell("RUN ONE", "?")
+        assert state() == before, case
+        disk.intact(sentinels)
+        for address, value in originals:
+            disk.poke(address, *value)
+        disk.check(files)
+
+    disk.poke(disk.rd_map, 0)
+    disk.poke(disk.rd_banks, 200)
+    disk.format()
+    disk.check({})
+    assert disk.table()[:2] == [APP, KERNEL] and RAMDISK not in disk.table()
+    disk.intact(sentinels)
+
+
+def test_basic_capacity(disk):
+    """With a card the program area ends at $6F00 instead of $4F00."""
+    limit = 0x6F00 - 0x2000
+    big, lines, count = basic_program(limit)
+    over = basic_program(limit + 1)[0]
+    for name, data in (("BIG", big), ("OVER", over)):
+        disk.load(SOURCE, data)
+        disk.shell(f"SAVE {name} {SOURCE:04X} {len(data):04X} DATA", "Saved.")
+    disk.shell("BASIC", "BASIC>")
+    disk.type_line("10 PRINT 7")
+    disk.shell("LOAD OVER", "?BAD FILE")
+    disk.shell("LIST", "10 PRINT 7")
+    disk.shell("LOAD BIG", "Loaded.")
+    assert disk.read(0x2000, limit) == big
+    disk.shell("RUN", f"\r\n{count}\r\n")
+    disk.shell("DIM Z(1790)", "BASIC>")         # fills the whole array area
+    disk.shell("Z(1790)=7", "BASIC>")
+    disk.shell("PRINT Z(1790)", "\r\n7\r\n")
+    assert disk.read(0x2000, limit) == big
+    assert "?PROG FULL" in disk.type_line("31000 REM")
+    assert disk.read(0x2000, limit) == big
+    disk.type_line("30000")
+    assert "?PROG FULL" not in disk.type_line("30000 PRINT A")
+    assert disk.read(0x2000, limit) == big
+
+    disk.shell("SAVE COPY", "Saved.")
+    item = disk.entries()["COPY"]
+    assert disk.stored(item["page"], item["size"]) == big
+    disk.shell("NEW", "OK")
+    disk.shell("LOAD COPY", "Loaded.")
+    listed = disk.shell("LIST", "BASIC>").decode().split("\r\n")
+    assert listed[1:len(lines) + 1] == lines
+    disk.shell("RUN", f"\r\n{count}\r\n")
+    disk.shell("BYE", "> ")
+    disk.check({"BIG": big, "OVER": over, "COPY": big})
+
+
+def test_basic_limit_without_card(disk):
+    """Without a card the program area still ends at $4F00."""
+    text = "REM " + "z" * 60
+    size = 3 + len(text)
+    accepted = (0x4EFF - 0x2000) // size
+    header = disk.header()
+    disk.shell("BASIC", "BASIC>")
+    for number in range(1, accepted + 1):
+        assert "?PROG FULL" not in disk.type_line(f"{number} {text}"), number
+    end = 0x2000 + accepted * size
+    program = disk.read(0x2000, end + 2 - 0x2000)
+    assert program[-2:] == b"\0\0" and program[-size - 2:-size] == accepted.to_bytes(2, "little")
+    assert "?PROG FULL" in disk.type_line(f"{accepted + 1} {text}")
+    assert disk.read(0x2000, len(program)) == program
+    assert disk.header() == header
+
+
+def test_arrays_strings(disk):
+    """Arrays grow up and strings down in 3584 bytes below $7E00 or $5E00."""
+    top = 0x7E00 if disk.has_card() else 0x5E00
+    base, header = top - 0xE00, disk.header()
+    text = "ABCDEFGHIJKLMNOPQRST"               # exactly what DIM A(1780) leaves
+    disk.shell("BASIC", "BASIC>")
+    for line in ("10 DIM A(1780)", "20 A(0)=111:A(1780)=12345", f'30 B$="{text}"',
+                 "40 PRINT A(0):PRINT A(1780):PRINT B$"):
+        disk.type_line(line)
+    disk.shell("RUN", f"111\r\n12345\r\n{text}\r\n")
+    program = disk.read(0x2000, 0x100)
+    assert disk.read(top - len(text), len(text)) == text.encode()
+    assert disk.read(base + 2 + 2 * 1780, 2) == (12345).to_bytes(2, "little")
+    disk.shell('C$="X"', "?RANGE ERROR")
+    disk.shell("DIM D(0)", "?RANGE ERROR")
+    disk.shell("PRINT B$", f"\r\n{text}\r\n")
+    disk.shell("PRINT A(1780)", "\r\n12345\r\n")
+    disk.shell('B$="Q"', "BASIC>")
+    disk.shell('C$="X"', "BASIC>")
+    disk.shell("PRINT B$:PRINT C$:PRINT A(1780)", "\r\nQ\r\nX\r\n12345\r\n")
+    assert disk.read(0x2000, 0x100) == program and disk.header() == header
+
+
+def test_native_memory(disk):
+    """GO and RUN reach the reclaimed RAM, but never the directory."""
+    card = disk.has_card()
+    go_end, run_end = (0x7E00, 0x7EF0) if card else (0x5E00, 0x6000)
+    code = bytes((0xA9, 0x5A, 0x8D, 0x00, 0x30, 0x60))      # STA $3000
+
+    disk.load(go_end - 0x100, code)
+    disk.poke(0x3000, 0)
+    disk.shell(f"GO {go_end - 0x100:04X}", "Done.")
+    assert disk.peek(0x3000) == [0x5A]
+    disk.shell(f"GO {go_end:04X}", "?Args.")
+
+    programs = [("TOP", run_end - 0x80, 0x80)]
+    if card:
+        programs.append(("CROSS", 0x5F80, 0x100))           # across the old limit
+    for name, address, size in programs:
+        body = code + pattern(size - len(code), size)
+        disk.load(address, body)
+        disk.shell(f"SAVE {name} {address:04X} {size:04X}", "Saved.")
+        disk.load(address, bytes(size))
+        disk.poke(0x3000, 0)
+        disk.shell(f"RUN {name}", "Done.")
+        assert disk.peek(0x3000) == [0x5A] and disk.read(address, size) == body, name
+
+    load = DIRECTORY + 0x10 + 8                             # load address of TOP
+    header = disk.header()
+    for target in (run_end - 0x7F, run_end, 0x7EF0, 0x7F00):
+        disk.poke(load, *target.to_bytes(2, "little"))
+        before = disk.header()
+        disk.shell("RUN TOP", "?Run error.")
+        assert disk.header() == before, hex(target)
+    disk.poke(load, *(run_end - 0x80).to_bytes(2, "little"))
+    assert disk.header() == header
+
+
 def test_without_card(disk):
-    assert disk.peek(disk.rd_mode) == [1] and disk.header()[:4] == b"APOS"
+    assert disk.peek(disk.rd_mode) == [1] and disk.header()[:4] == b"AP2S"
     disk.save("A", pattern(100, 1))
     assert disk.table() == [0] * 32
     disk.shell("RESET", "> ")
@@ -417,8 +643,11 @@ def main():
     args = parser.parse_args()
     full = (args.examples / "FULL512.P65").read_bytes() if args.examples else FULL
     cases = [(test, banks) for banks in (32, 8) for test in (test_storage, test_full,
-             test_p65_conflicts, test_programs, test_corrupt, test_reset, test_basic,
-             test_open_files)] + [(test_without_card, 0)]
+             test_p65_conflicts, test_programs, test_boundaries, test_corrupt,
+             test_corrupt_map, test_reset, test_basic, test_basic_capacity,
+             test_arrays_strings, test_native_memory, test_open_files)]
+    cases += [(test, 0) for test in (test_without_card, test_basic_limit_without_card,
+                                     test_arrays_strings, test_native_memory)]
     failed = 0
     for test, banks in cases:
         if args.only and args.only not in test.__name__:

@@ -101,17 +101,30 @@ RD_HDR_SIZE  = 16
 RD_END_ADDR  = $7FFF
 RD_END_EXCL  = RD_END_ADDR + 1
 
-; Programs may be started only between the OS variables and the RAMDisk.
+; Programs may be started only between the OS variables and the RAMDisk. With
+; EXRAM file data in banks, they may use everything below the header.
 RD_RUN_MIN   = $1800
 RD_RUN_END   = RAMDISK_START
 
-; Header field absolute addresses
+; Header and directory. EXRAM builds keep them at the top of RAM so that the
+; data area is free for programs when a card holds the files.
+.if P65_ENABLE_EXRAM
+RD_HDR       = $7EF0
+RD_DIR       = $7F00
+RD_DATA      = RAMDISK_START        ; $6000 – internal file data area
+RD_DATA_END  = RD_HDR               ; 7920 bytes, as before
+.assert RD_DIR + RD_MAX_FILES*RD_DIR_ENT = RD_END_EXCL, error, "Directory must end at $8000"
+.else
 RD_HDR       = RAMDISK_START        ; $6000
-RD_NUM       = RAMDISK_START + 4    ; num_files byte
-RD_FREE_LO   = RAMDISK_START + 5    ; free_ptr lo
-RD_FREE_HI   = RAMDISK_START + 6    ; free_ptr hi
 RD_DIR       = RAMDISK_START + $10  ; $6010 – directory start (16 × 16 = 256 B)
 RD_DATA      = RAMDISK_START + $110 ; $6110 – file data area start
+RD_DATA_END  = RD_END_EXCL
+.endif
+
+; Header field absolute addresses
+RD_NUM       = RD_HDR + 4           ; num_files byte
+RD_FREE_LO   = RD_HDR + 5           ; free_ptr lo
+RD_FREE_HI   = RD_HDR + 6           ; free_ptr hi
 
 ; Dir entry field offsets (relative to entry base)
 RDE_NAME     = 0
@@ -139,6 +152,16 @@ _rd_check_area:
     LDA 1,X
     SBC #>RD_DATA
     BCC _rd_range_bad
+.if P65_ENABLE_EXRAM
+    JSR _rd_check_range
+    BCS @done
+    LDA rd_end              ; C=1 when rd_end is above the data area
+    CMP #<(RD_DATA_END+1)
+    LDA rd_end+1
+    SBC #>(RD_DATA_END+1)
+@done:
+    RTS
+.endif
 _rd_check_range:
     LDA rd_size_lo
     ORA rd_size_hi
@@ -250,7 +273,15 @@ _rd_init:
 ; _rd_check - Verify RAMDisk signature, and in EXRAM mode the bank map
 ; Output: C=0 valid, C=1 invalid
 ; Modifies: A, X, Y
+; _rd_check_banked does this in EXRAM mode only.
 ; ---------------------------------------------------------------------------
+.if P65_ENABLE_EXRAM
+_rd_check_banked:
+    BIT rd_mode
+    BMI _rd_check
+    CLC
+    RTS
+.endif
 _rd_check:
 .if P65_ENABLE_EXRAM
     LDA #'S'
@@ -603,10 +634,14 @@ _rd_is_last:
 ; _rd_del - Delete file by rd_idx
 ; The space of the last file is released immediately; other space needs PACK.
 ; Input:  rd_idx = entry to delete
-; Output: C=0 OK; C=1, X = MSG_NOTFOUND or MSG_BUSY
+; Output: C=0 OK; C=1, X = MSG_NOTFOUND, MSG_BUSY or MSG_CORRUPT (bank map)
 ; Modifies: A, X, Y, rd_ptr, rd_src, rd_size
 ; ---------------------------------------------------------------------------
 _rd_del:
+.if P65_ENABLE_EXRAM
+    JSR _rd_check_banked    ; releasing banks needs an intact map
+    BCS @done
+.endif
     JSR _rd_valid_entry
     BCS @done
 .if P65_ENABLE_VFS
@@ -666,11 +701,8 @@ _rd_valid_entry:
 ; ---------------------------------------------------------------------------
 _rd_run:
 .if P65_ENABLE_EXRAM
-    BIT rd_mode
-    BPL :+
-    JSR _rd_check
+    JSR _rd_check_banked
     BCS @done
-:
 .endif
     JSR _rd_valid_entry
     BCS @done
@@ -692,10 +724,21 @@ _rd_run:
     LDX #rd_dst
     JSR _rd_check_range
     BCS @refuse
+.if P65_ENABLE_EXRAM
+    BIT rd_mode
+    BPL @internal
+    LDA rd_end              ; end must not reach into the header
+    CMP #<(RD_HDR+1)
+    LDA rd_end+1
+    SBC #>(RD_HDR+1)
+    BRA @limit
+@internal:
+.endif
     LDA rd_end              ; end - 1 must be below RD_RUN_END
     CMP #1
     LDA rd_end+1
     SBC #>RD_RUN_END
+@limit:
     BCS @refuse
 .if P65_ENABLE_EXRAM
     JSR _rd_load
@@ -730,10 +773,10 @@ _rd_free:
 :
 .endif
     SEC
-    LDA #<RD_END_EXCL
+    LDA #<RD_DATA_END
     SBC RD_FREE_LO
     PHA
-    LDA #>RD_END_EXCL
+    LDA #>RD_DATA_END
     SBC RD_FREE_HI
     JSR _print_byte
     PLA
@@ -760,12 +803,20 @@ _rd_pack:
     CMP #<RD_DATA
     jcc @error
 @check_upper:
+.if P65_ENABLE_EXRAM
+    LDA #<RD_DATA_END
+    CMP RD_FREE_LO
+    LDA #>RD_DATA_END
+    SBC RD_FREE_HI
+    jcc @error
+.else
     LDA RD_FREE_HI
     CMP #>RD_END_EXCL
     BCC @start
     jne @error
     LDA RD_FREE_LO
     jne @error
+.endif
 @start:
     STZ pack_pass
 @pass:
@@ -951,7 +1002,11 @@ str_empty:    .byte "(empty)",0
 str_free:     .byte "Free: $",0
 ; Header of an empty disk; the first four bytes are also the signature.
 rd_blank_header:
+.if P65_ENABLE_EXRAM
+    .byte "AP2S",0           ; the layout with the header at RD_HDR
+.else
     .byte "APOS",0
+.endif
     .word RD_DATA
     .res 9,0
 
