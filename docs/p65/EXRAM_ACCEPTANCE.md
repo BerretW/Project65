@@ -11,10 +11,12 @@ RAMDisk (`FORMAT`, or the RESET button).
    full EXRAM profile with `build_appartus.bat D`. It writes
    `output/firmware/APPARTUS_OS_EXRAM.bin`. Flash it as usual. Profile B (compact
    EXRAM) also runs everything except `HWTEST.P65`, which needs VFS (C or D).
-2. Run `build_p65_examples.bat`. It writes `EXRTEST.P65`, `HWTEST.P65` and
-   `FULL512.P65` to `output/examples/p65`.
+2. Run `build_p65_examples.bat`. It writes `COUNTER.P65`, `BANKDEMO.P65`,
+   `HELLO.P65`, `EXRTEST.P65`, `HWTEST.P65` and `FULL512.P65` to
+   `output/examples/p65`. Images from before kernel ABI 2 are refused with
+   `?OLD P65 (V1)`.
 3. Connect a 19200 8N1 terminal that can send files with XMODEM-CRC.
-4. For SD tests, copy the three `.P65` files to the root of the card and create
+4. For SD tests, copy the `.P65` files to the root of the card and create
    `HWTEST.TXT` there with exactly 11 bytes: `P65-SD-OK` and CR LF.
 5. Record the board revision, clock, firmware profile, fitted cards and the
    terminal log.
@@ -28,7 +30,8 @@ HELP for help.
 ```
 
 "Serial load" means: type `XLOAD SERIAL`, send the file with XMODEM-CRC and wait
-for `EXRAM OK`. XTEST and EXRTEST read one `Y` or `N` key without Enter.
+for `n APP bb NAME` (module ID, bank count) and `EXRAM OK`. XTEST and EXRTEST
+read one `Y` or `N` key without Enter.
 
 ## Expected values by card
 
@@ -38,32 +41,34 @@ for `EXRAM OK`. XTEST and EXRTEST read one `Y` or `N` key without Enter.
 | 128 KiB | `00/08 NO P65` | `EXRAM: 128 KiB` / `BANK: 00 FREE: 08 USED: 00` |
 | 512 KiB | `00/20 NO P65` | `EXRAM: 512 KiB` / `BANK: 00 FREE: 20 USED: 00` |
 
-`XMAP` then lists `bank:owner` pairs, four per line. Owner `00` is free and `02`
-is the loaded P65 program. All counts are hexadecimal.
+`XMAP` then lists `bank:owner` pairs, four per line. Owner `00` is free, `02` is
+foreground scratch, `04` is the RAMDisk and `08`-`0F` are modules 1-8. All
+counts are hexadecimal.
 
 ## 1. Without EXRAM
 
 | Command | Expected |
 |---|---|
 | `XINFO`, `XMAP` | the "none" row above, no bank list |
+| `XLIST` | `NO P65` |
 | `XLOAD SERIAL` (start the transfer) | `?EXRAM/P65 ERROR` |
 | `XTEST`, then `Y` | `ERASE ALL EXRAM? Y/N`, then `?EXRAM/P65 ERROR` |
-| `XDEL` | `EXRAM OK` |
+| `XDEL ALL` | `EXRAM OK` |
 | `XRUN` | `?EXRAM/P65 ERROR` |
 
-Then do the BASIC and RAMDisk checks in section 6 (leave out the `XMAP` and
-`XINFO` steps).
+Then do the BASIC and RAMDisk checks in section 7 (leave out the `XMAP` and
+`XLIST` steps).
 
-## 2. 512 KiB card, serial loading
+## 2. 512 KiB card, one application
 
 1. `XINFO` and `XMAP`: the 512 KiB row, every bank `:00`.
-2. Serial load `EXRTEST.P65`.
+2. Serial load `EXRTEST.P65`: `1 APP 01 EXRTEST`, `EXRAM OK`.
 3. `XMAP`:
 
    ```text
    EXRAM: 512 KiB
    BANK: 00 FREE: 1F USED: 01
-   00:02 01:00 02:00 03:00
+   00:08 01:00 02:00 03:00
    04:00 05:00 06:00 07:00
    08:00 09:00 0A:00 0B:00
    0C:00 0D:00 0E:00 0F:00
@@ -73,8 +78,9 @@ Then do the BASIC and RAMDisk checks in section 6 (leave out the `XMAP` and
    1C:00 1D:00 1E:00 1F:00
    ```
 
-4. `XINFO` starts with `00/20 EXRTEST 01` (bank/count, name, number of banks);
-   the size and entry bytes that follow depend on the build.
+4. `XINFO` shows `00/20` and the line `1 APP 01 EXRTEST`. `XINFO EXRTEST` adds
+   the bank count, size, entry (`00 40 80`), ABI, hardware byte and `@ 00`; the
+   size bytes depend on the build.
 5. `XTEST` answers `?EXRAM IN USE` and asks nothing.
 6. `XRUN`, then `N`: `Cancelled, nothing was changed`.
 7. `XRUN`, then `Y`. **This overwrites all free banks.**
@@ -98,50 +104,78 @@ Then do the BASIC and RAMDisk checks in section 6 (leave out the `XMAP` and
    `EXRAM OK` only means that the program started and returned. The verdict is
    the line above it; any `FAIL:` or `EXRAM TEST FAILED` is a failure.
 8. `XMAP`: still `FREE: 1F USED: 01`, so the temporary banks were released.
-9. `XDEL`: `EXRAM OK`. `XMAP`: `FREE: 20 USED: 00`, every bank `:00`.
-   `XINFO`: `00/20 NO P65`. `XRUN`: `?EXRAM/P65 ERROR`.
+9. `XDEL EXRTEST`: `EXRAM OK`. `XMAP`: `FREE: 20 USED: 00`, every bank `:00`.
+   `XINFO`: `00/20 NO P65`. `XRUN`: `?EXRAM/P65 ERROR`. `XDEL` alone: `?Args.`
 10. `XTEST`, then `N`: `ERASE ALL EXRAM? Y/N` and `Cancel.`
 11. `XTEST`, then `Y`. **This erases the whole card.** Expected: `EXRAM OK`.
-12. Serial load `FULL512.P65`. `XINFO` starts with `00/20 FULL512 20`; `XMAP`
-    shows `FREE: 00 USED: 20`, every bank `:02`. `XTEST` answers
-    `?EXRAM IN USE`. `XRUN` prints `HELLO FROM P65` and `EXRAM OK`.
-13. Type `RESET`. `XMAP` shows every bank free again and `XINFO` shows
-    `NO P65`.
+12. Serial load `FULL512.P65`: `1 APP 20 FULL512`. `XMAP` shows
+    `FREE: 00 USED: 20`, every bank `:08`. `XTEST` answers `?EXRAM IN USE`.
+    Loading `HELLO.P65` answers `?NOT ENOUGH BANKS`. `XRUN` prints
+    `HELLO FROM P65` and `EXRAM OK`.
+13. Type `RESET`. `XLIST` still shows `FULL512`. `XDEL ALL`: `XMAP` shows every
+    bank free.
 
-## 3. 128 KiB card
+## 3. Resident applications
 
-Repeat steps 1–11 of section 2. `XMAP` lists only banks `00`–`07`; the values are:
+Start with no module loaded. On a 512 KiB card:
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | serial load `COUNTER.P65`, `BANKDEMO.P65`, `HELLO.P65` | IDs 1, 2 and 3 |
+| 2 | `XLIST` | `1 APP 01 COUNTER`, `2 APP 02 BANKDEMO`, `3 APP 01 HELLO` |
+| 3 | `XMAP` | `FREE: 1C USED: 04`, banks `00:08 01:09 02:09 03:0A` |
+| 4 | `XINFO BANKDEMO` | ends with `@ 01 02` |
+| 5 | `XRUN COUNTER`, `XRUN COUNTER` | `RUN COUNT: $01`, then `$02` |
+| 6 | `XRUN BANKDEMO` | `HELLO FROM BANK 1`, `RETURNED TO BANK 0` |
+| 7 | `XRUN HELLO`, `XRUN COUNTER` | `HELLO FROM P65`, `RUN COUNT: $03` |
+| 8 | `XDEL 2`, `XLIST` | modules 1 and 3 |
+| 9 | `XMAP` | `FREE: 1E USED: 02`, banks `00:08 01:00 02:00 03:0A` |
+| 10 | serial load `EXRTEST.P65` | ID 2; `XMAP` shows `01:09` |
+| 11 | `XRUN EXRTEST`, `Y` | `Free banks: $1D`, `ALL EXRAM TESTS PASSED` |
+| 12 | `XRUN COUNTER` | `RUN COUNT: $04`: the resident data survived |
+| 13 | serial load `COUNTER.P65` again, `XRUN COUNTER` | ID 4; `?AMBIGUOUS NAME` |
+| 14 | `XRUN 4`, `XRUN 1` | `RUN COUNT: $01`, then `$05` |
+| 15 | `RESET`, `XLIST` | all four modules; `XRUN 1` prints `$06` |
+| 16 | press the RESET button, `XLIST`, `XMAP` | `NO P65`, every bank free |
+
+## 4. 128 KiB card
+
+Repeat sections 2 (steps 1–11) and 3. `XMAP` lists only banks `00`–`07`; the
+values are:
 
 | Step | Expected |
 |---|---|
 | empty card | `FREE: 08 USED: 00` |
-| program loaded | `FREE: 07 USED: 01`, `00:02` |
-| `XINFO` | `00/08 EXRTEST 01 ...` |
-| EXRTEST | `Detected banks: $08`, `Free banks: $07`, the same PASS lines |
+| EXRTEST alone | `FREE: 07 USED: 01`, `00:08`, `XINFO` `00/08` |
+| EXRTEST alone, run | `Detected banks: $08`, `Free banks: $07`, the same PASS lines |
+| section 3 steps 3 and 9 | `FREE: 04 USED: 04`, then `FREE: 06 USED: 02` |
+| section 3 step 11 | `Free banks: $05` |
 
-Then, with `EXRTEST.P65` loaded, try to load `FULL512.P65` (serial or SD). It
-must answer `?EXRAM/P65 ERROR`, and `XINFO` and `XMAP` must still show the
-unchanged EXRTEST program.
+With modules loaded, try to load `FULL512.P65` (serial or SD). It must answer
+`?NOT ENOUGH BANKS`, and `XLIST` and `XMAP` must be unchanged.
 
-## 4. SD loading (SD-capable PicoVGA)
+## 5. SD loading (SD-capable PicoVGA)
 
 | Command | Expected |
 |---|---|
-| `SDDIR` | lists `F EXRTEST.P65`, `F HWTEST.P65`, `F FULL512.P65` |
-| `XLOAD /EXRTEST.P65` | `EXRAM OK`; then `XMAP` shows `00:02` |
-| `XLOAD /FULL512.P65` (512 KiB) | `EXRAM OK`; `XMAP` shows `USED: 20`; `XRUN` prints `HELLO FROM P65` |
-| `XDEL`, `XMAP` | `EXRAM OK`, every bank free |
-| `XLOAD /HWTEST.P65`, `XRUN` | see section 5 |
+| `SDDIR` | lists the copied `.P65` files |
+| `XLOAD /EXRTEST.P65` | `1 APP 01 EXRTEST`, `EXRAM OK`; `XMAP` shows `00:08` |
+| `XLOAD /COUNTER.P65` | ID 2; EXRTEST stays in `XLIST` |
+| `XRUN COUNTER` | `RUN COUNT: $01` |
+| `XDEL ALL`, `XLOAD /FULL512.P65` (512 KiB) | `1 APP 20 FULL512`; `XRUN` prints `HELLO FROM P65` |
+| `XDEL ALL`, `XMAP` | `EXRAM OK`, every bank free |
+| `XLOAD /HWTEST.P65`, `XRUN` | see section 6 |
 
 Without PicoVGA (or with a terminal-only setup), `XLOAD /EXRTEST.P65` answers
-`?EXRAM/P65 ERROR`, `SDDIR` answers `?SD ERROR ?NO DEVICE`, and a program that
-was already loaded stays loaded. Serial loading and sections 2, 3 and 6 work the
-same with and without PicoVGA.
+`?EXRAM/P65 ERROR`, `SDDIR` answers `?SD ERROR ?NO DEVICE`, and resident modules
+stay loaded. Serial loading and sections 2, 3 and 7 work the same with and
+without PicoVGA.
 
-## 5. System test (`HWTEST.P65`)
+## 6. System test (`HWTEST.P65`)
 
 This test replaces the RAMDisk file `HWTEST` and **overwrites all free EXRAM
-banks**. Load it by serial or SD, run `XRUN`, and enter `K` when asked:
+banks**. Start with no module loaded, load it by serial or SD, run `XRUN`, and
+enter `K` when asked:
 
 ```text
 P65 REAL-HARDWARE TEST
@@ -156,7 +190,7 @@ PASS: RAMDisk 1/255/255/256/257/1 bytes
 TEST: EXRAM kernel API
 Detected banks: $20
 $1E $1D $1C ... $03 $02 $01
-PASS: bank 0 tail and all free banks
+PASS: own bank tail and all free banks
 TEST: optional SD /HWTEST.TXT
 SKIP: no SD-capable PicoVGA
 SKIP: optional PicoVGA absent
@@ -169,12 +203,12 @@ from `$1E`. The file `HWTEST` keeps the highest bank. With an SD-capable PicoVGA
 the SD and PicoVGA lines become `PASS: SD file bytes and EOF` and
 `PASS: PicoVGA output (visual check required)`; check the screen. Without the
 `/HWTEST.TXT` fixture it reports `FAIL: SD open error` and `P65 TEST FAILED`.
-Finish with `XDEL` and `DEL HWTEST`; `XMAP` must show every bank free.
+Finish with `XDEL ALL` and `DEL HWTEST`; `XMAP` must show every bank free.
 
-## 6. BASIC and RAMDisk regression
+## 7. BASIC and RAMDisk regression
 
 These commands replace the RAMDisk files `T1` and `T2`. With a card, start with
-`EXRTEST.P65` loaded.
+only `EXRTEST.P65` loaded.
 
 | Command | Expected |
 |---|---|
@@ -187,7 +221,8 @@ These commands replace the RAMDisk files `T1` and `T2`. With a card, start with
 | `LIST`, `RUN` | the line, then `OK` and `Ready.` |
 | `BYE`, `DEL T2` | shell prompt, `Deleted.` |
 | `XMAP` | unchanged: `FREE: 1F USED: 01` (`07` on 128 KiB) |
-| `RESET`, `XMAP`, `XINFO` | every bank free, `NO P65` |
+| `RESET`, `XLIST`, `XMAP` | `1 APP 01 EXRTEST`, unchanged |
+| `XDEL ALL`, `XMAP` | every bank free |
 
 With PicoVGA, also run at the BASIC prompt and check the screen:
 
@@ -197,7 +232,7 @@ VCLS:VCOLOR 7,0:VLOCATE 2,2:VPRINT "PICO VGA OK":VPUT 2,3,65
 
 Without PicoVGA the same line reports `?NO DEVICE`.
 
-## 7. Banked RAMDisk (512 KiB card)
+## 8. Banked RAMDisk (512 KiB card)
 
 The RAMDisk must be empty when sections 2 and 3 run `XTEST`, load `FULL512.P65`
 or expect every bank free: use `FORMAT` first.
@@ -213,8 +248,8 @@ or expect every bank free: use `FORMAT` first.
 | 4 | `BASIC`; enter a few lines ending with `PRINT "BANKED OK"`; `SAVE T`, `NEW`, `LOAD T`, `RUN`, `BYE` | `BANKED OK` |
 | 5 | `RESET`, `DIR` | the same six files |
 | 6 | `XTEST` | `?EXRAM IN USE`, no question |
-| 7 | serial load `FULL512.P65` | `?EXRAM/P65 ERROR` |
-| 8 | serial load `EXRTEST.P65`, `XDEL`, `DIR` | `EXRAM OK`, the same six files |
+| 7 | serial load `FULL512.P65` | `?NOT ENOUGH BANKS` |
+| 8 | serial load `EXRTEST.P65`, `XDEL ALL`, `DIR` | `EXRAM OK`, the same six files |
 | 9 | `DEL B`, `PACK` (profile D), `FREE` | `Deleted.`, `RAMDisk packed.`, `FREE` grows by `$4000` after `PACK` |
 | 10 | `FORMAT`, `Y`, `FREE`, `XMAP` | `Free: $080000`, every bank `:00` |
 | 11 | `SAVE F 1800 100 DATA`, press the RESET button, `DIR`, `XMAP` | disk empty, every bank free |
@@ -222,7 +257,7 @@ or expect every bank free: use `FORMAT` first.
 On a 128 KiB card `FREE` shows `$020000` empty and `$00C100` after step 3, with
 banks `03`-`07` owned by `04`. The other steps are the same.
 
-## 8. Reclaimed internal RAM (Phase 4B)
+## 9. Reclaimed internal RAM (Phase 4B)
 
 Flash the new EXRAM image; the first start may print `RAMDisk init...` once.
 
@@ -242,17 +277,19 @@ Without the card (power off first): `FORMAT`, `Y`, `FREE` shows `Free: $1EF0`,
 
 ## Known limitations
 
-- **Ownership is cooperative.** Nothing in hardware protects a bank. `POKE` and
-  `PEEK`, the monitor, or any code writing `$8000–$BFFF` or the bank register
-  `$C080–$C09F` directly bypasses the table. `XTEST` protects only *owned* banks,
-  not data written without allocating them.
-- The ownership table lives in internal RAM. The RESET button clears it, so old
-  data may still be in SRAM but is then treated as free.
-- A soft `RESET` releases only P65 banks. Banks that an application allocated
-  with another owner stay reserved until that application frees them or the
-  RESET button is pressed. After a crashed EXRTEST run, `XMAP` may show owner
-  `EF`; press the RESET button.
-- `XRUN` reports loading and ownership errors, not the program's result.
+- **Ownership is cooperative and code is not sandboxed.** Nothing in hardware
+  protects a bank. `POKE` and `PEEK`, the monitor, or any code writing
+  `$8000–$BFFF` or the bank register `$C080–$C09F` directly bypasses the table.
+  `XTEST` protects only *owned* banks, not data written without allocating them.
+- The ownership table and module registry live in internal RAM. The RESET button
+  clears them, so old data may still be in SRAM but is then treated as free.
+- A soft `RESET` keeps modules and frees only `$02` scratch banks. Banks that an
+  application allocated with another owner stay reserved until that application
+  frees them or the RESET button is pressed. After a crashed EXRTEST run, `XMAP`
+  may show owner `EF`; press the RESET button.
+- `XRUN` checks bank ownership and the header, not the CRC of the whole image,
+  and reports only loading errors, not the program's result.
+- At most eight modules are resident. Only one program runs at a time.
 - The 128 KiB card mirrors banks 8–31 onto 0–7. The kernel calls refuse bank
   numbers 8 and higher, but direct register writes reach the mirrored memory.
 - Interrupt handlers must not leave another bank selected.

@@ -1,42 +1,209 @@
-# P65 application ABI, version 1
+# P65 application ABI, version 2
 
-`XRUN` checks loader validity and hardware before using the entry bank and
-address from the P65 header. The entry is invoked as a subroutine from fixed
-ROM. Initialize registers and working data yourself; do not rely on their
-initial contents. End with a balanced `RTS`; the ROM restores the caller's
-bank, restores the interrupt mask, clears decimal mode and returns to the
-shell. Do not retain addresses of temporary kernel state. The program stays
-loaded after `RTS`; returning through `OS_SHELL` or `RESET` unloads it.
-The flags at `RTS` are not reported: the shell's `EXRAM OK` only means that
-the program was started and returned, so print your own result.
+Kernel ABI 2 keeps up to eight programs resident. This page covers the
+[module lifecycle](#lifecycle), [entry and return](#entry-and-return),
+[calls between banks](#calls-between-banks), [memory rules](#memory-rules), the
+[loader source interface](#loader-sources) and the
+[plan for further module types](#future-module-types). The image layout is in
+[P65_FILE_FORMAT.md](P65_FILE_FORMAT.md).
 
-The loader reserves the image's banks (0 to n-1) as
-[bank owner](EXRAM_KERNEL_API.md#bank-ownership) `$02`. `XRUN` refuses and
-unloads a program that no longer owns all of them. Before using further
-banks, get them from `OS_BANK_ALLOC` with an owner `$10-$FF` and free them
-before you return. Banks claimed as `$02` are released when the program is
-unloaded.
+## Lifecycle
 
-For cross-bank calls, set `OS_ZP_OSPTR` to a logical `$8000–$BFFF` target,
-put the bank (less than the detected count) in A and `JSR OS_BANK_CALL`. The
-target returns with `RTS`.
-The original bank is saved on the hardware stack, so nested calls work
-without a global return address. Each pending bank call uses seven bytes
-including the caller's `JSR`; budget additional stack for application calls
-and system IRQ. The call clobbers A/X/Y and flags; C reports an invalid bank
-or target. Do not use the registers as return values. For values shared
-between banks, use application-owned fixed RAM.
+Each loaded program is a **module** in one of 8 slots. Its **module ID** is the
+slot number 1–8 and stays the same until it is removed. The registry in internal
+RAM holds, per slot, the state, type, bank count, logical entry bank, entry
+address, required hardware and the image CRC32. Names stay in the image header.
 
-The ordinary [kernel ABI](../../Firmware/src/kernel_api.inc) otherwise remains
-unchanged. Use `$80–$FF` for private zero page and `$1800–$5DFF` for
-application working data (overlaps BASIC program storage). The hardware
-stack lives in page 1. Do not use `$5E00–$5FFF`, OS BSS or the RAMDisk as
-scratch memory. EXRAM firmware with a card also leaves `$5E00–$7EEF` unused by
-the RAMDisk, but an application that relies on it will not run on a machine
-without that firmware and card.
+| State | Meaning |
+|---|---|
+| free | no module |
+| loading | banks claimed, data still arriving |
+| ready | loaded and verified |
+| running | the foreground application |
 
-The EXRAM hardware bit describes a requirement for writable expansion
-memory, not a mandatory encoding for the P65 format. Images without it can
-be prepared for a future cartridge, but this firmware only runs RAM-backed
-images. Only run code from a trusted source; the image CRC detects corruption,
-not authorship. Native programs are not sandboxed.
+The module owns its banks with owner `$08 + slot - 1`
+([ownership](EXRAM_KERNEL_API.md#bank-ownership)). Its logical bank *L* is the
+*L*-th lowest physical bank with that owner, so no bank map is stored and the
+banks need not be contiguous.
+
+| Shell command | Effect |
+|---|---|
+| `XLOAD SERIAL`, `XLOAD /GAME.P65` | load into a free slot; prints `n APP bb NAME` and `EXRAM OK` |
+| `XLIST` | one line per module: ID, type, bank count (hex), name |
+| `XRUN [id\|name]` | run a module; without an argument the most recently loaded one |
+| `XDEL id\|name\|ALL` | remove one module, or all of them |
+| `XINFO [id\|name]` | selected/detected banks and the list, or one module in detail |
+| `XMAP` | owner of every physical bank |
+
+A name is matched without regard to case. If several modules have it, the
+command answers `?AMBIGUOUS NAME`; use the ID. An unknown ID or name answers
+`?NO SUCH P65`.
+
+Loading never replaces or moves a resident module. It is refused, before
+anything changes, when the header is invalid, the hardware is missing
+(`?EXRAM/P65 ERROR`), all slots are used (`?NO FREE SLOT`), there are not
+enough free banks (`?NOT ENOUGH BANKS`) or the image is version 1
+(`?OLD P65 (V1)`). A transfer that fails later (cancel, timeout, read error,
+early end, wrong CRC) releases only the banks claimed for it. In every case the
+selected bank is restored.
+
+`XRUN` refuses a module whose banks or header changed since the load (missing
+bank, different magic or CRC field) and removes it. It does not recompute the
+CRC of the code, so a program that writes its own banks keeps its changes: they
+are its persistent data. A module whose hardware has since disappeared is
+refused but kept.
+
+### Reset
+
+| Event | Effect |
+|---|---|
+| Soft `RESET` (`$FF00`), `OS_SHELL` | ready and running modules stay; a running one becomes ready; an unfinished load is removed; scratch banks (`$02`) are freed; bank 0 is selected |
+| Hardware RESET button, power-on | the registry and the ownership table are cleared; no module survives |
+
+The SRAM keeps its contents, but after a hardware reset the kernel treats all of
+it as free.
+
+## Entry and return
+
+`XRUN` calls the entry point of the header as a subroutine, through the same
+gate as [`OS_MOD_CALL`](#calls-between-banks):
+
+| | On entry |
+|---|---|
+| Bank | the module's logical entry bank is selected |
+| A | module ID |
+| X, Y | 0 |
+| C | clear; D is clear and interrupts are enabled |
+
+End with a balanced `RTS`. The program stays resident; the shell's `EXRAM OK`
+only means that it was started and returned, so print your own result. The
+program's registers and flags are not reported. The shell restores its interrupt
+mask and decimal mode and frees the `$02` scratch banks. Leaving through
+`OS_SHELL` or `RESET` keeps the module resident too.
+
+Only one program runs at a time; there is no multitasking. A program may call
+resident modules (including itself) with `OS_MOD_CALL`.
+
+## Calls between banks
+
+### `OS_MOD_CALL` (`$FF99`)
+
+```asm
+    JSR OS_MOD_CALL
+    .byte 0, 1              ; module (0 = the running one), logical bank
+    .addr routine           ; $8000-$BFFF
+    ; execution continues here, in the caller's bank
+```
+
+| | Contract |
+|---|---|
+| Parameters in | A, X, Y and the flags reach the target unchanged. Further arguments go in fixed internal RAM (or the private zero page) agreed by caller and target. |
+| Return | the target ends with `RTS`; its A, X, Y and flags reach the caller. C is the usual success/error flag. |
+| Current module | while the target runs, "0 = current" means the called module; it is restored on return |
+| Bank | the caller's bank is selected again on return, also from fixed RAM |
+| Nesting | allowed, including calls back into the caller; each level uses 6 bytes of stack plus the target's own |
+| Refusal | the target is not entered; C=1, A = `MOD_ERR_ID` (`$F0`), `MOD_ERR_BANK` (`$F1`) or `MOD_ERR_ENTRY` (`$F2`); X and Y unchanged |
+| Clobbers | `OS_ZP_OSPTR` |
+| Restrictions | not for interrupt or NMI handlers; D is cleared on return |
+
+The four bytes after the `JSR` are read while the caller's bank is selected, so
+the call may be made from the EXRAM window. A target must not remove the module
+that is calling it.
+
+### `OS_MOD_BANK` (`$FF9C`)
+
+X = module ID (0 = current), A = logical bank. Returns C=0, A = physical bank,
+X = owner; or C=1, A = `MOD_ERR_*`. Y is preserved. Use it for
+`OS_EXRAM_READ`/`WRITE`, `OS_BANK_COPY` or the bank register:
+
+```asm
+    LDX #0                  ; this program
+    LDA #1                  ; its second bank
+    JSR OS_MOD_BANK         ; A = physical bank, X = owner
+```
+
+`OS_MOD_CURRENT` (`$FFA2`) returns the running module ID in A (0 = none).
+
+`OS_BANK_CALL` still calls a **physical** bank and `OS_ZP_OSPTR` target; it is
+meant for banks a program allocated itself. Never assume that logical bank *n*
+is physical bank *n*.
+
+## Memory rules
+
+- Keep persistent data in the module's own banks. They are untouched by other
+  programs, the RAMDisk and the kernel until the module is removed.
+- Fixed RAM and zero page `$80–$FF` are **not** preserved between runs or across
+  calls to other modules: initialize working data on every entry. Use
+  `$1800–$5DFF` for application working data (overlaps BASIC program storage).
+  The hardware stack lives in page 1. Do not use `$5E00–$5FFF`, OS BSS or the
+  RAMDisk as scratch memory; EXRAM firmware with a card also leaves
+  `$5E00–$7EEF` unused by the RAMDisk, but a program relying on it will not run
+  without that firmware and card.
+- Extra banks come from `OS_BANK_ALLOC`. Owner `$02` marks foreground scratch
+  and is freed when `XRUN` returns or on reset. Owners `$10–$FF` survive until
+  the program or a reset frees them. The module owners `$08–$0F` are refused.
+
+Native code is **not sandboxed**: any program can write any bank, the registry
+or the ownership table. Ownership is a cooperative convention, and the image CRC
+detects corruption, not authorship. Run only code you trust.
+
+## Loader sources
+
+Serial XMODEM, SD and other storage share one loader, `OS_P65_LOAD` (`$FF9F`).
+A/X points to a source table in internal RAM or ROM (not in the EXRAM window):
+
+```asm
+source: .byte flags             ; 0 or P65_SOURCE_PADDED
+        .word open, read, close
+```
+
+| Routine | Contract |
+|---|---|
+| `open` | prepare the stream; C=1 refuses (`close` is then not called) |
+| `read` | C=0: `OS_ZP_RDSRC` = data, A = length 1–255, A=0 = end. C=1: error. The first block must hold at least the 64-byte header. |
+| `close` | C=0 on entry commits, C=1 aborts; return C=1 on failure |
+
+`read` may use any memory outside the window and need not preserve the selected
+bank. `P65_SOURCE_PADDED` ignores bytes beyond the declared size (XMODEM pads);
+otherwise the stream length must match it exactly. The call returns C=0 and the
+new module ID in A, or C=1 and `P65_ERR_IMAGE` (1), `P65_ERR_LEGACY` (2),
+`P65_ERR_SLOTS` (3) or `P65_ERR_BANKS` (4). The
+[floppy loader](../../examples/p65/p65_fdc_loader.asm) is a working example. The
+loader is not reentrant.
+
+## Future module types
+
+Version 2 reserves the fields below; none of this is implemented, and the loader
+currently accepts only `APP`.
+
+| Type | ID | Intended use |
+|---|---:|---|
+| `APP` | 1 | foreground application (implemented) |
+| `DRIVER` | 2 | hardware driver exporting a device interface |
+| `LIBRARY` | 3 | shared routines |
+| `BASIC_EXT` | 4 | BASIC keywords and functions |
+| `SERVICE` | 5 | resident system service |
+
+The manager is meant to grow without changing the existing pieces:
+
+- **Handles:** the module ID is stable while loaded. A future generation byte
+  per slot can detect a reused ID; callers must not cache physical banks.
+- **Init and shutdown:** header `$3A` and `$3C` become entry points in logical
+  bank 0, called through the call gate after a successful load and before
+  removal. A failing init removes the module; a shutdown may refuse removal.
+- **Exported services:** the extension table at `$3E` will describe jump-table
+  entries with an interface ID and version. A driver registry (character or
+  block device: OPEN/READ/CLOSE, matching the loader source) and a BASIC keyword
+  registry will store module ID + logical bank + address and call them with
+  `OS_MOD_CALL`.
+- **Dependencies:** the same table will name required interfaces; a load is
+  refused when one is missing, and `XDEL` refuses a module that others use.
+- **Boot:** optional modules may be loaded from SD at startup through the same
+  loader. The system must stay usable with only the serial terminal, so no
+  module may be required to boot.
+- **Interrupts:** drivers needing interrupt service will need a dedicated,
+  reentrant entry; `OS_MOD_CALL` is not usable from an ISR.
+
+The EXRAM hardware bit describes a requirement for writable expansion memory,
+not a mandatory encoding for the P65 format. Images without it can be prepared
+for a future cartridge, but this firmware only runs RAM-backed images.

@@ -35,9 +35,10 @@ class P65FormatTests(unittest.TestCase):
 
     def test_header_and_payload_corruption_rejected(self):
         image = one_bank()
-        for offset, value in ((0, ord("X")), (4, 2), (5, 63), (6, 1),
+        for offset, value in ((0, ord("X")), (4, 3), (5, 63), (6, 1),
                               (7, 2), (0x0C, 1), (0x0D, 0x00),
-                              (0x14, 0x40), (0x38, 1)):
+                              (0x14, 0x40), (0x38, 2), (0x39, 2), (0x3A, 1),
+                              (0x3F, 1)):
             damaged = bytearray(image)
             damaged[offset] = value
             with self.subTest(offset=offset):
@@ -48,6 +49,15 @@ class P65FormatTests(unittest.TestCase):
         damaged[-1] ^= 0x01
         with self.assertRaisesRegex(ValueError, "CRC32"):
             parse_image(damaged)
+
+    def test_version_2_module_fields_and_legacy_rejection(self):
+        image = one_bank()
+        self.assertEqual(image[4], 2)
+        self.assertEqual(image[0x38:0x40], bytes((1, 1, 0, 0, 0, 0, 0, 0)))
+        legacy = bytearray(image)
+        legacy[4] = 1
+        with self.assertRaisesRegex(ValueError, "version 1"):
+            parse_image(legacy)
 
     def test_transport_padding_is_not_part_of_image(self):
         with self.assertRaisesRegex(ValueError, "file length"):

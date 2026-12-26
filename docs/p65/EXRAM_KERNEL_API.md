@@ -15,8 +15,12 @@ The optional EXRAM build of AppartusOS adds these calls (see
 | `OS_EXRAM_READ` | X=bank, `OS_ZP_OSPTR`=window address; returns A=byte, C=1 invalid |
 | `OS_EXRAM_WRITE` | X=bank, `OS_ZP_OSPTR`=window address, A=byte; C=1 invalid |
 | `OS_EXRAM_INFO` | C=1 if probe passed; A=8 or 32 banks, or 0 on failure; X=64 256-byte pages per bank |
-| `OS_BANK_CALL` | A=bank, `OS_ZP_OSPTR`=target; see [application ABI](P65_APPLICATION_ABI.md) |
+| `OS_BANK_CALL` | A=physical bank, `OS_ZP_OSPTR`=target; clobbers A/X/Y, C=1 invalid |
 | `OS_BANK_COPY` | A=owner, X=source bank, Y=destination bank, offsets and length in `$49-$4E`; see [block copy](#block-copy) |
+| `OS_MOD_CALL` (`$FF99`) | call into a module's logical bank; see [call gate](P65_APPLICATION_ABI.md#calls-between-banks) |
+| `OS_MOD_BANK` (`$FF9C`) | X=module (0=current), A=logical bank; A=physical bank, X=owner |
+| `OS_P65_LOAD` (`$FF9F`) | A/X=[source table](P65_APPLICATION_ABI.md#loader-sources); A=module ID |
+| `OS_MOD_CURRENT` (`$FFA2`) | A=running module ID, 0=none |
 
 The EXRAM firmware probes at startup, on `XINFO`, `XTEST`, and before loading
 or running a P65 image. `OS_EXRAM_INFO` also reprobes; select and access calls
@@ -41,12 +45,12 @@ public [block copy](#block-copy) stays inside one bank at each end. There is
 no clear call.
 
 `XTEST` is refused with `?EXRAM IN USE` while any bank has an
-[owner](#bank-ownership); run `XDEL` first to release a loaded P65 program.
+[owner](#bank-ownership); run `XDEL ALL` first to remove resident modules.
 Otherwise it requires `Y`, probes the card and performs three write/verify
 passes over all detected banks (low address/data, page address, bank). Code
 runs in ROM and exits with bank 0 selected. The contents are destroyed. P65
-images requiring more than the detected number of banks are rejected before the
-image is written.
+images requiring more than the free banks are rejected before the image is
+written.
 
 ## Bank ownership
 
@@ -61,18 +65,22 @@ These calls only change that table: they never select a bank or touch EXRAM.
 | `$FF93` | `OS_BANK_COUNT` | A=owner, 0=free | A=number of banks | X, Y | invalid owner; A=0 |
 
 - Call with `JSR`; C=0 means success. Other flags are undefined.
-- **Owners:** `$01` kernel, `$02` P65 program, `$03` BankBASIC, `$04` RAMDisk,
-  `$10-$FF` applications. `$00` and `$05-$0F` are refused. Constants are in
+- **Owners:** `$01` kernel, `$02` foreground scratch, `$03` BankBASIC, `$04`
+  RAMDisk, `$10-$FF` applications. `$08-$0F` belong to resident modules (module
+  ID n owns `$08 + n - 1`) and only the loader changes them. `$00` and `$05-$0F`
+  are refused by ALLOC, FREE, CLAIM and COUNT. Constants are in
   [kernel_api.inc](../../Firmware/src/kernel_api.inc). Callers are not
   authenticated: an owner ID is a convention, not protection.
 - **Banks:** 0 to detected count − 1, i.e. 0–7 or 0–31. `OS_BANK_ALLOC` returns
-  the highest free one. Without a card ALLOC, FREE and CLAIM fail and COUNT
+  the highest free one; the module loader takes the lowest, so the two usually
+  grow towards each other. Without a card ALLOC, FREE and CLAIM fail and COUNT
   returns 0.
 - **Lifetime:** a probe (`OS_EXRAM_INFO`, `XINFO`, `XTEST`, P65 commands) never
   changes the table; while the count is 0 the calls refuse but the owners stay.
-  A soft `RESET` (`$FF00`) and `OS_SHELL` release the `$02` banks together with
-  the [P65 program](#p65-program-lifecycle) and keep all other owners. The
-  hardware reset clears the whole table; it does not clear EXRAM.
+  `$02` banks are freed when `XRUN` returns and on soft `RESET` (`$FF00`) and
+  `OS_SHELL`; [resident modules](#resident-modules) and all other owners keep
+  their banks. The hardware reset clears the whole table; it does not clear
+  EXRAM.
 - The [RAMDisk](EXRAM_MEMORY_MANAGEMENT.md#ramdisk-in-exram) owns `$04`:
   `FORMAT` releases every `$04` bank, so applications must not use that owner.
 - Not for interrupt handlers, like the other EXRAM calls.
@@ -123,7 +131,7 @@ another, in the same bank or between two banks.
 
 | Argument | Where | Values |
 |---|---|---|
-| Owner of the destination bank | A | `$01-$04`, `$10-$FF` |
+| Owner of the destination bank | A | `$01-$04`, `$08-$FF` (not `$05-$07`); a module gets its own with `OS_MOD_BANK` |
 | Source bank | X | below the detected count |
 | Destination bank | Y | below the detected count |
 | Source offset | `OS_ZP_RDSRC` (`$49-$4A`) | `$0000-$3FFF` |
@@ -229,71 +237,34 @@ wrap-around, unchanged owner table, bank selection, RAMDisk and program RAM, a
 caller running from EXRAM, and 32, 8 (mirroring card) and 0 banks. The copy has
 not been run on the physical board.
 
-## P65 program lifecycle
+## Resident modules
 
-At most one P65 program is loaded. It owns banks 0 to n-1 as owner `$02`, where
-n is the bank count in its header. `XLOAD` from serial and from SD behave the
-same way.
-1. **Checks, before anything changes:** header, required hardware, detected bank
-   count and ownership of banks 0 to n-1. Each of them must be free or `$02`.
-   Any other owner refuses the load with `?EXRAM/P65 ERROR`; the table, EXRAM
-   and the previous program stay as they were.
-2. **Reservation:** all `$02` banks are released, banks 0 to n-1 are claimed and
-   the previous program stops being valid. Data is written only after this.
-3. **Success:** the CRC-32 matches and the new program becomes valid.
-4. **Failure after step 2** (cancel, timeout, too many bad blocks, early end,
-   read error, wrong CRC): no program is loaded and no bank has owner `$02`. The
-   previous program is gone, because it was being overwritten.
+Up to eight P65 programs stay loaded at once. The loader gives each the lowest
+free banks, which need not be contiguous, and never moves or replaces a resident
+one. Module ID n owns its banks as `$08 + n - 1`; its logical bank *L* is the
+*L*-th lowest of them. The lifecycle, shell commands, reset behaviour, call gate
+and loader interface are in the
+[application ABI](P65_APPLICATION_ABI.md#lifecycle).
 
-`XDEL` unloads the program: it releases every `$02` bank and selects bank 0.
-`XINFO` then shows `NO P65` and `XRUN` is refused. EXRAM is not cleared. `XDEL`
-prints `EXRAM OK` also when nothing is loaded or the card does not answer.
+`XDEL id` frees only that module's banks; `XDEL ALL` frees every module and the
+`$02` scratch banks. EXRAM is not cleared. The shell has no command that
+releases `$10-$FF` banks a program left allocated; only their owner or a
+hardware reset can free them.
 
-The same cleanup runs on soft `RESET` and `OS_SHELL` (also when a program
-returns through it). A program that ends with `RTS` stays loaded and can be run
-again.
-
-`XRUN` runs the program only while every bank 0 to n-1 still has owner `$02`
-and bank 0 still holds the loaded header. If a bank was released or given to
-another owner, `XRUN` prints `?EXRAM/P65 ERROR`, does not enter the program and
-unloads it. Only `$02` banks are released; other owners keep their banks and
-contents. `XINFO` keeps showing the program until `XRUN` or another cleanup.
-A missing card refuses `XRUN` without unloading.
-
-Owner `$02` belongs to the loader. A program that claims additional banks as
-`$02` gets them released with itself; use `$10-$FF` for banks that must survive.
-The shell has no command that releases other owners, so after a program leaves
-such banks behind, only their owner or a hardware reset can free them.
-
-### Cost
-
-Measured from the linker maps against Phase 3B, compact and all-options profile
-alike:
-
-| Resource | Cost |
-|---|---:|
-| ROM | 137 bytes (123 code, 19 data, 5 fewer in ROMTAIL) |
-| Internal RAM (BSS) | 0 bytes |
-| Zero page | 0 bytes |
-
-Free ROM went from 4724 to 4587 bytes (compact) and from 2177 to 2040 bytes
-(all options). The standard ROM without EXRAM is byte-identical. The public
-jump table did not change.
-
-### Tests
-
-[test_p65_lifecycle.py](../../Firmware/tests/test_p65_lifecycle.py) loads over
-XMODEM and SD and compares both the owner table and the bytes in the banks:
-full 512 KiB images, smaller and larger replacements, conflicts with each kind
-of owner, every way of failing before and after the first write, `XDEL`, soft
-`RESET`, `OS_SHELL` and the `XTEST` refusal.
+[test_resident.py](../../Firmware/tests/test_resident.py) checks the registry,
+ownership table and bank contents: several modules, calls between banks with
+physical ≠ logical, nesting, deletion and reuse, fragmentation, a full table,
+rejected, interrupted and corrupted images from XMODEM, SD and a custom source,
+RAMDisk coexistence, reset, 0, 8 and 32 banks and the floppy loader.
+[test_p65_lifecycle.py](../../Firmware/tests/test_p65_lifecycle.py) checks
+`XMAP`, the `XRUN` ownership checks and the hardware-test examples.
 
 ```text
-python Firmware/tests/test_p65_lifecycle.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
+python Firmware/tests/test_resident.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map --listing output/firmware/appartus/exram/appartus_p65.lst
 ```
 
-It passes in Studio on the 32-bank and the mirroring 8-bank card. The lifecycle
-has not been run on the physical board.
+Both run in Studio only; resident modules have not been run on the physical
+board.
 
 ## Bank map: XMAP
 
@@ -317,35 +288,11 @@ BANK: 00 FREE: 1C USED: 04
 - `BANK:` is the selected bank; `FREE:` and `USED:` count banks. All numbers
   except the capacity are hexadecimal.
 - Each entry is `bank:owner` with the [owner IDs](#bank-ownership): `00` free,
-  `01` kernel, `02` P65 program, `03` BankBASIC, `04` RAMDisk, `10`-`FF`
-  applications.
+  `01` kernel, `02` scratch, `03` BankBASIC, `04` RAMDisk, `08`-`0F` modules 1-8,
+  `10`-`FF` applications.
 - Without a card it prints the two header lines with 0 KiB and no entries.
 
 `XMAP` probes the card like `XINFO`, so banks 0 and 8 are written and restored.
-It changes no EXRAM content, owner, bank selection or P65 program state. It does
-not check the program; a lost `$02` bank shows up here and `XRUN` acts on it.
-
-### Cost
-
-Measured from the linker maps against Phase 3C, compact and all-options profile
-alike:
-
-| Resource | `XMAP` | `XRUN` owner check | Total |
-|---|---:|---:|---:|
-| ROM | 179 bytes | 13 bytes | 192 bytes |
-| Internal RAM (BSS) | 0 | 0 | 0 |
-| Zero page | 0 | 0 | 0 |
-
-Free ROM went from 4587 to 4395 bytes (compact) and from 2040 to 1848 bytes
-(all options). The standard ROM without EXRAM is byte-identical. The public
-jump table did not change.
-
-### Tests
-
-[test_p65_lifecycle.py](../../Firmware/tests/test_p65_lifecycle.py) compares the
-whole `XMAP` output with the owner table and checks that table, selection,
-program state and the probed banks are unchanged: empty and full EXRAM, several
-owners, before and after `XLOAD` and `XDEL`, and no card. It also removes or
-reassigns banks of a loaded program and checks that `XRUN` refuses it. The
-8-bank case uses the mirroring Studio card (`--exram-banks 8`). `XMAP` has not
+It changes no EXRAM content, owner, bank selection or module state. It does not
+check the modules; a lost bank shows up here and `XRUN` acts on it. It has not
 been run on the physical board.

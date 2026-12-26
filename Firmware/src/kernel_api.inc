@@ -181,10 +181,36 @@ BANK_ERR_ACCESS = 3      ; destination bank is free or has another owner
 BANK_ERR_RANGE  = 4      ; offset + length leaves the 16 KiB bank
 
 BANK_OWNER_KERNEL  = $01
-BANK_OWNER_P65     = $02  ; the P65 loader frees all of these with the program
+BANK_OWNER_P65     = $02  ; foreground scratch, freed when XRUN returns
 BANK_OWNER_BASIC   = $03  ; reserved for BankBASIC
 BANK_OWNER_RAMDISK = $04
 BANK_OWNER_APP     = $10  ; first of $10-$FF, free for applications
+
+; Resident modules (EXRAM build only). See docs/p65/P65_APPLICATION_ABI.md.
+P65_KERNEL_ABI     = 2
+MOD_SLOTS          = 8    ; module IDs are 1-8
+MOD_OWNER          = $08  ; module ID n owns its banks as $08+n-1
+P65_TYPE_APP       = 1    ; reserved: 2 DRIVER, 3 LIBRARY, 4 BASIC_EXT, 5 SERVICE
+
+; JSR OS_MOD_CALL / .byte module (0 = current), logical bank / .addr target
+; A, X, Y and flags pass to the target and back; OS_ZP_OSPTR is clobbered.
+; Nests. A refused call returns C=1, A=MOD_ERR_*. Not for interrupt handlers.
+OS_MOD_CALL        = $FF99
+; X=module (0 = current), A=logical bank -> A=physical, X=owner; keeps Y.
+OS_MOD_BANK        = $FF9C
+; A/X=source table (flags, open, read, close) -> A=module ID, C=1 A=P65_ERR_*.
+OS_P65_LOAD        = $FF9F
+OS_MOD_CURRENT     = $FFA2  ; A=running module ID, 0 = none
+
+MOD_ERR_ID         = $F0  ; no such module
+MOD_ERR_BANK       = $F1  ; logical bank outside the module
+MOD_ERR_ENTRY      = $F2  ; target outside $8000-$BFFF
+
+P65_SOURCE_PADDED  = $80  ; flags: ignore bytes past the declared size
+P65_ERR_IMAGE      = 1    ; invalid image, hardware or source error
+P65_ERR_LEGACY     = 2    ; version 1 image
+P65_ERR_SLOTS      = 3    ; all slots used
+P65_ERR_BANKS      = 4    ; not enough free banks
 
 ; ============================================================
 ; Part 3 – OS zero page variable addresses

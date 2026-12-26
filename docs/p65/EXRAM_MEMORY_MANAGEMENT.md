@@ -3,12 +3,10 @@
 **Status: implemented are the ownership table with ALLOC, FREE, CLAIM and COUNT
 (Phase 3A, [bank ownership](EXRAM_KERNEL_API.md#bank-ownership)),
 `OS_BANK_COPY` (Phase 3B, [block copy](EXRAM_KERNEL_API.md#block-copy)), the
-P65 program lifecycle with `XDEL` and a guarded `XTEST`
-(Phase 3C, [lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle)), the
-`XMAP` bank map with an ownership check in `XRUN`
-(Phase 3D, [XMAP](EXRAM_KERNEL_API.md#bank-map-xmap)), the
-[RAMDisk in EXRAM](#ramdisk-in-exram) (Phase 4A) and the reclaimed
-[internal RAM](#internal-ram) (Phase 4B). BankBASIC is still design.**
+`XMAP` bank map (Phase 3D, [XMAP](EXRAM_KERNEL_API.md#bank-map-xmap)), the
+[RAMDisk in EXRAM](#ramdisk-in-exram) (Phase 4A), the reclaimed
+[internal RAM](#internal-ram) (Phase 4B) and
+[resident P65 modules](#p65-modules) (Phase 5A). BankBASIC is still design.**
 The page fixes the ownership rules and the API that BankBASIC, the RAMDisk and P65
 programs share.
 
@@ -27,9 +25,9 @@ in `_ex_bank` in internal RAM. The ROM is not banked.
 ## What exists today
 
 - `OS_EXRAM_SELECT`, `OS_EXRAM_BANK`, `OS_EXRAM_READ`, `OS_EXRAM_WRITE`,
-  `OS_EXRAM_INFO`, `OS_BANK_CALL`, `OS_BANK_COPY` and the ownership calls; see
-  [EXRAM kernel API](EXRAM_KERNEL_API.md).
-- The kernel claims banks for a loaded P65 program and for RAMDisk files, and
+  `OS_EXRAM_INFO`, `OS_BANK_CALL`, `OS_BANK_COPY`, the ownership calls and the
+  module calls; see [EXRAM kernel API](EXRAM_KERNEL_API.md).
+- The kernel claims banks for resident P65 modules and for RAMDisk files, and
   `XTEST` refuses to run while any bank is owned. BASIC does not use EXRAM.
 - No IRQ or NMI handler of the OS changes the bank.
 
@@ -38,10 +36,11 @@ in `_ex_bank` in internal RAM. The ROM is not banked.
 1. **All allocation data is in internal RAM.** It must survive bank switching, `XTEST`
    and programs that fill their banks. The table is one byte per bank (32 bytes):
    `$00` free, otherwise the owner.
-2. **Owners** are small numbers: `$01` kernel, `$02` P65 program, `$03` BankBASIC,
-   `$04` RAMDisk, `$10-$FF` free for applications.
-3. **Only the owner frees a bank.** The kernel frees everything owned by `$02` before it
-   loads another P65 image.
+2. **Owners** are small numbers: `$01` kernel, `$02` foreground scratch, `$03`
+   BankBASIC, `$04` RAMDisk, `$08-$0F` resident modules 1-8, `$10-$FF` free for
+   applications.
+3. **Only the owner frees a bank.** The kernel frees `$02` banks when `XRUN`
+   returns and on reset, and a module's banks when it is removed.
 4. **Code that switches banks runs from ROM or internal RAM** and restores the previous
    bank before it returns, also on error.
 5. **Interrupt handlers do not select banks.** A handler that must do so later has to save
@@ -58,22 +57,38 @@ segment follows it. Every call returns C=0 on success.
 |---|---|---|---|
 | `$FF8A` | `OS_BANK_ALLOC` | A=owner | A=bank; C=1 none free |
 | `$FF8D` | `OS_BANK_FREE` | X=bank, A=owner | C=1 not owned by A |
-| `$FF90` | `OS_BANK_CLAIM` | X=bank, A=owner | C=1 already used; for fixed layouts such as P65 |
+| `$FF90` | `OS_BANK_CLAIM` | X=bank, A=owner | C=1 already used; for fixed layouts |
 | `$FF93` | `OS_BANK_COUNT` | A=owner, 0 for free banks | A=number of banks |
 | `$FF96` | `OS_BANK_COPY` | A=owner, X=source bank, Y=destination bank, offsets and length in `$49-$4E` | A=0, or C=1 and A=error |
+| `$FF99` | `OS_MOD_CALL` | inline module, logical bank and target | [call gate](P65_APPLICATION_ABI.md#calls-between-banks) |
+| `$FF9C` | `OS_MOD_BANK` | X=module, A=logical bank | A=physical bank, X=owner |
+| `$FF9F` | `OS_P65_LOAD` | A/X=[source table](P65_APPLICATION_ABI.md#loader-sources) | A=module ID, or C=1 and A=error |
+| `$FFA2` | `OS_MOD_CURRENT` | — | A=running module ID |
 
 `OS_BANK_COPY` writes only to a bank owned by the caller and reads from any bank. Between
 banks it stages 128 bytes in its own internal RAM buffer
 ([details](EXRAM_KERNEL_API.md#block-copy)).
 
-## P65 images
+## P65 modules
 
-The P65 format numbers its banks from 0 and programs call each other by physical bank
-number. Relocating an image would need a new format. The loader therefore claims banks
-0 to n-1 **before** writing the first byte and refuses the load with `?EXRAM/P65 ERROR`
-when any of them has another owner
-([lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle)). The RAMDisk allocates
-from the highest bank downwards, and BankBASIC should too.
+P65 version 2 numbers banks logically, relative to each program, so the loader
+can place them anywhere. Up to eight programs are resident
+([lifecycle](P65_APPLICATION_ABI.md#lifecycle)).
+
+- **Allocation:** a module gets the lowest free banks, one per 16 KiB of image,
+  and owns them as `$08 + slot - 1`. The RAMDisk allocates from the highest bank
+  downwards, and BankBASIC should too.
+- **Fragmentation:** banks need not be contiguous; any free bank can be used.
+  A load fails only when the total number of free banks is too small. A single
+  program is still limited to the free banks, and no bank is ever moved.
+- **Mapping:** logical bank *L* is the *L*-th lowest bank with the module's
+  owner, so the 32-byte ownership table is the only bank map. A module's banks
+  cannot be changed by ALLOC, FREE or CLAIM.
+- **Registry:** 90 bytes of internal RAM for 8 slots (state, type, bank count,
+  entry bank and address, hardware and CRC32), plus 7 bytes of call gate state.
+  Names stay in the image header.
+- **Version 1** images used physical bank numbers and are refused before
+  anything changes.
 
 ## RAMDisk in EXRAM
 
@@ -132,8 +147,9 @@ only with the card: without it `LOAD` answers `?BAD FILE`.
   the bank count matches the free pointer and does not exceed the detected count,
   and every mapped bank is in range, owned by `$04` and listed only once.
   `DEL` also refuses a damaged map, so no bank is released through it.
-- P65 programs need banks 0 to n-1. A load that meets a RAMDisk bank is refused,
-  and RAMDisk never takes a bank of another owner. `FULL512.P65` needs an empty
+- P65 modules take the lowest free banks and the RAMDisk the highest, so they
+  meet only when the card is full. A load without enough free banks is refused,
+  and neither ever takes a bank of another owner. `FULL512.P65` needs an empty
   disk and no other owner.
 - `XDEL` does not touch RAMDisk banks. `FORMAT` releases **all** `$04` banks,
   including any that an application claimed with that reserved owner, and no
@@ -194,21 +210,25 @@ Phase 4B alone adds 78 bytes of ROM (74 in D) and 2 bytes of BSS.
 
 The four ownership calls take 118 bytes of ROM and 32 bytes of internal RAM
 ([details](EXRAM_KERNEL_API.md#cost)). `OS_BANK_COPY` adds 200 bytes of ROM and 131 bytes
-of internal RAM ([details](EXRAM_KERNEL_API.md#cost-1)). The P65 lifecycle adds 137 bytes
-of ROM and no internal RAM ([details](EXRAM_KERNEL_API.md#cost-2)). `XMAP` and the `XRUN`
-owner check add 192 bytes of ROM and no internal RAM
-([details](EXRAM_KERNEL_API.md#cost-3)). None of them uses new zero page.
+of internal RAM ([details](EXRAM_KERNEL_API.md#cost-1)). None of this uses new zero
+page.
 
-Totals per profile (linker maps, 4 MHz; free ROM counts every unused region of
-the 16 KiB image):
+The Phase 5A resident module manager replaces the single-program loader. It costs
+1219 bytes of ROM in profiles B and C, and BSS shrinks by 17 bytes. Profile D
+also drops `RENUM` (1275 bytes, together with 36 bytes of BSS), so its free ROM
+grows by 56 bytes and BSS shrinks by 53 bytes. The standard ROM is
+byte-identical to the previous release, and zero page is unchanged.
+
+Totals per profile (linker maps; free ROM counts every unused region of the
+16 KiB image):
 
 | Profile | Free ROM | BSS | Zero page |
 |---|---:|---:|---:|
 | Minimal (`build_minimal.bat`) | 13810 | 8 (+41 DATA) | 46 |
 | Standard (A) | 5589 | 4017 | 74 |
-| Compact EXRAM (B) | 3572 | 4422 | 74 |
-| EXRAM + VFS (C) | 2977 | 4482 | 74 |
-| EXRAM, all options (D) | 840 | 4545 | 74 |
+| Compact EXRAM (B) | 2353 | 4405 | 74 |
+| EXRAM + VFS (C) | 1758 | 4465 | 74 |
+| EXRAM, all options except `RENUM` (D) | 896 | 4492 | 74 |
 
 The limits of cooperative ownership are listed with the
 [manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).

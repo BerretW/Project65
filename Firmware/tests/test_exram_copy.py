@@ -163,7 +163,7 @@ def check_refusals(copier, banks):
     ram = copier.ram()
     copier.select(5)
 
-    for owner in (0x00, 0x05, 0x0F):
+    for owner in (0x00, 0x05, 0x07):
         copier.refuse(BAD_OWNER, 0, 0, 1, 0, 16, owner)
         copier.refuse(BAD_OWNER, 0, 0, 1, 0, 0, owner)
     for bank in {banks, 31 if banks < 31 else 32, 255}:
@@ -177,7 +177,7 @@ def check_refusals(copier, banks):
         copier.refuse(NOT_OWNED, 0, 0, 3, 0, size)
         copier.refuse(NOT_OWNED, 3, 0, 1, 0, size, KERNEL)
         copier.refuse(NOT_OWNED, 3, 0, 3, 16, size, APP)
-    for owner in (P65, RAMDISK, 0x11, 0xFF):
+    for owner in (P65, RAMDISK, 0x08, 0x0F, 0x11, 0xFF):     # $08-$0F: module slots
         copier.refuse(NOT_OWNED, 0, 0, last, 0, 16, owner)
 
     bad = ((0x4000, 1), (0x3FFF, 2), (0x2000, 0x2001), (0, 0x4001), (1, 0x4000),

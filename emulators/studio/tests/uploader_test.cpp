@@ -98,8 +98,8 @@ int main(int argc, char** argv) {
         const auto bad = fixture(directory, "bad.hex", ":013000006000\n:00000001FF\n");
         require(!uploader.startUpload(bad) && sent.isEmpty(), "reject corrupt HEX before transmission");
         const auto p65 = QByteArray::fromHex(
-            "50363543014000014100000000408001fcf367da0000000048454c4c4f000000"
-            "000000000000000000000000000000000000000000000000000000000000000060");
+            "50363543024000014100000000408002321cc3d00000000048454c4c4f000000"
+            "000000000000000000000000000000000000000000000000010100000000000060");
         device = Device::P65;
         const auto p65Path = fixture(directory, "hello.p65", p65);
         require(uploader.startUpload(p65Path), "start P65");
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         const qsizetype prefix = QByteArray("XLOAD SERIAL\r").size();
         require(firstFrame.left(3) == QByteArray::fromHex("0101fe") &&
                 firstFrame.mid(3, p65.size()) == p65 && firstFrame[130] == '\x1a'
-                && firstFrame.right(2) == QByteArray::fromHex("b4d7")
+                && firstFrame.right(2) == QByteArray::fromHex("8164")
                 && sent.mid(prefix + 133, 133) == firstFrame && sent.endsWith('\x04'),
                 "P65 binary frame, CRC16, padding, identical retransmission and EOT");
         done = false; sent.clear(); frames = 0; holdP65 = true;

@@ -1,13 +1,12 @@
-; Project65 / AppartusOS - standalone floppy P65 loader R4
+; Project65 / AppartusOS - floppy P65 loader R5
 ; W65C02, reconstructed from the delivered R3 Intel HEX, annotated.
-; R4: a new load replaces the previous P65 program instead of failing with 07.
-; Linked at $1800. No disk writes.
-; Public entries: loader_entry=$1800, run_entry=$2200.
+; R5: loads through the kernel module manager (OS_P65_LOAD), so it validates
+; images like XLOAD and never touches other modules' banks. Needs kernel ABI 2.
+; Linked at $1800. No disk writes. Public entry: loader_entry=$1800.
 .setcpu "65C02"
 .segment "CODE"
 
-OS_PTR_LO              = $0042
-OS_PTR_HI              = $0043
+OS_ZP_RDSRC            = $0049
 SECTOR_BUF             = $2800
 SECTOR_BUF_PAGE1       = $2900
 FDC_ST0                = $2A00
@@ -35,27 +34,15 @@ CLUSTER_HI             = $2A22
 REMAIN_LO              = $2A23
 REMAIN_MID             = $2A24
 REMAIN_HI              = $2A25
-BANK_CAPACITY          = $2A26
-SAVED_BANK             = $2A27
-IMAGE_BANKS            = $2A28
-ENTRY_BANK             = $2A29
-ENTRY_LO               = $2A2A
-ENTRY_HI               = $2A2B
-CLAIMED_BANKS          = $2A2C
-COPY_BANK              = $2A2D
-FIRST_SECTOR           = $2A2E
-EXPECTED_CRC           = $2A30
-CRC_ACC                = $2A34
 TEMP_LO                = $2A38
 TEMP_HI                = $2A39
 RETRY_COUNT            = $2A3A
 RETRY_ORIGINAL_LBA     = $2A3B
 RETRY_FAT2             = $2A3C
-LOADED_MAGIC0          = $2A3D
-LOADED_MAGIC1          = $2A3E
+SRC_CHUNK              = $2A3D
+SRC_LEN                = $2A3E
 MENU_TABLE             = $2B00
 FAT_CACHE              = $3000
-EXRAM_WINDOW           = $8000
 FDC_DOR                = $C0E2
 FDC_MSR                = $C0E4
 FDC_FIFO               = $C0E5
@@ -65,18 +52,12 @@ ROM_PUTS               = $FF0C
 ROM_GETC               = $FF0F
 ROM_PUTNL              = $FF15
 ROM_PRTBYTE            = $FF1B
-OS_EXRAM_SELECT        = $FF78
-OS_EXRAM_BANK          = $FF7B
-OS_BANK_CALL           = $FF7E
-OS_EXRAM_INFO          = $FF87
-OS_BANK_FREE           = $FF8D
-OS_BANK_CLAIM          = $FF90
-OS_BANK_COUNT          = $FF93
+OS_P65_LOAD            = $FF9F
 
 
-; Public loader entry: GO 1800. R3 clears the loaded marker before any I/O.
+; Public loader entry: GO 1800.
 loader_entry:
-    jmp  loader_reset
+    jmp  loader_start
 
 ; Reset the 82077AA, motor on, 500 kbps; drain IRQ status and set non-DMA mode.
 fdc_initialize:
@@ -816,14 +797,6 @@ L_1D88:
     jmp  bad_file
 L_1D92:
     jsr  ROM_PUTNL
-probe_exram:
-    jsr  OS_EXRAM_INFO
-    bcs  L_1D9D
-    jmp  no_exram
-L_1D9D:
-    sta  BANK_CAPACITY
-    jsr  OS_EXRAM_BANK
-    sta  SAVED_BANK
 
 ; Load nine FAT sectors to $3000-$41FF; operand high bytes self-modify.
 cache_fat:
@@ -855,385 +828,23 @@ fat_copy_dest:
     lda  LBA_LO
     cmp  #$0A
     bne  fat_read_loop
-read_first_cluster:
-    jsr  cluster_read
-    bcc  validate_header
-    jmp  report_error
 
-; Validate P65C header, size, bank count, entry range and supported requirements.
-validate_header:
-    ldx  #$00
-check_magic:
-    lda  SECTOR_BUF,x
-    cmp  p65_magic,x
-    beq  L_1DF7
-    jmp  bad_file
-L_1DF7:
-    inx
-    cpx  #$07
-    bne  check_magic
-    lda  SECTOR_BUF+$07
-    bne  L_1E04
-    jmp  bad_file
-L_1E04:
-    cmp  BANK_CAPACITY
-    bcc  L_1E11
-    bne  L_1E0E
-    jmp  L_1E11
-L_1E0E:
-    jmp  no_exram
-L_1E11:
-    sta  IMAGE_BANKS
-    lda  SECTOR_BUF+$08
-    cmp  REMAIN_LO
-    beq  L_1E1F
-    jmp  bad_file
-L_1E1F:
-    lda  SECTOR_BUF+$09
-    cmp  REMAIN_MID
-    beq  L_1E2A
-    jmp  bad_file
-L_1E2A:
-    lda  SECTOR_BUF+$0A
-    cmp  REMAIN_HI
-    beq  L_1E35
-    jmp  bad_file
-L_1E35:
-    lda  SECTOR_BUF+$0B
-    beq  L_1E3D
-    jmp  bad_file
-L_1E3D:
-    lda  REMAIN_MID
-    ora  REMAIN_HI
-    bne  check_bank_count
-    lda  REMAIN_LO
-    cmp  #$41
-    bcs  check_bank_count
-    jmp  bad_file
-check_bank_count:
-    sec
-    lda  REMAIN_LO
-    sbc  #$01
-    lda  REMAIN_MID
-    sbc  #$00
-    sta  TEMP_LO
-    lda  REMAIN_HI
-    sbc  #$00
-    cmp  #$08
-    bcc  L_1E69
-    jmp  bad_file
-L_1E69:
-    asl  a
-    asl  a
-    sta  TEMP_HI
-    lda  TEMP_LO
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
-    lsr  a
-    ora  TEMP_HI
-    inc  a
-    cmp  IMAGE_BANKS
-    beq  check_entry_bank
-    jmp  bad_file
-check_entry_bank:
-    lda  SECTOR_BUF+$0C
-    cmp  IMAGE_BANKS
-    bcc  L_1E8E
-    jmp  bad_file
-L_1E8E:
-    sta  ENTRY_BANK
-    lda  SECTOR_BUF+$0D
-    sta  ENTRY_LO
-    lda  SECTOR_BUF+$0E
-    sta  ENTRY_HI
-    cmp  #$80
-    bcs  L_1EA4
-    jmp  bad_file
-L_1EA4:
-    cmp  #$C0
-    bcc  L_1EAB
-    jmp  bad_file
-L_1EAB:
-    lda  ENTRY_BANK
-    bne  check_entry_offset
-    lda  ENTRY_HI
-    cmp  #$80
-    bne  check_entry_offset
-    lda  ENTRY_LO
-    cmp  #$40
-    bcs  check_entry_offset
-    jmp  bad_file
-check_entry_offset:
-    lda  ENTRY_BANK
-    lsr  a
-    lsr  a
-    sta  TEMP_HI
-    lda  ENTRY_BANK
-    and  #$03
-    asl  a
-    asl  a
-    asl  a
-    asl  a
-    asl  a
-    asl  a
-    sta  TEMP_LO
-    lda  ENTRY_HI
-    and  #$3F
-    ora  TEMP_LO
-    sta  TEMP_LO
-    lda  ENTRY_LO
-    cmp  REMAIN_LO
-    lda  TEMP_LO
-    sbc  REMAIN_MID
-    lda  TEMP_HI
-    sbc  REMAIN_HI
-    bcc  check_abi
-    jmp  bad_file
-check_abi:
-    lda  SECTOR_BUF+$0F
-    cmp  #$02
-    bcc  check_hardware
-    jmp  bad_file
-
-; Hardware mask supports EXRAM/PicoVGA bits only; actual PicoVGA presence not probed.
-check_hardware:
-    lda  SECTOR_BUF+$14
-    and  #$FC
-    beq  L_1F0D
-    jmp  bad_file
-L_1F0D:
-    lda  SECTOR_BUF+$15
-    ora  SECTOR_BUF+$16
-    ora  SECTOR_BUF+$17
-    beq  L_1F1B
-    jmp  bad_file
-L_1F1B:
-    ldx  #$00
-crc_init:
-    lda  SECTOR_BUF+$10,x
-    sta  EXPECTED_CRC,x
-    lda  #$FF
-    sta  CRC_ACC,x
-    inx
-    cpx  #$04
-    bne  crc_init
-    stz  CLAIMED_BANKS
-
-; Replace the previous P65 program (also the XLOADed FDC.P65 itself), as XLOAD
-; does. Banks of other owners are left alone; OS_BANK_FREE refuses them.
-    ldx  BANK_CAPACITY
-free_old_bank:
-    dex
-    lda  #$02
-    jsr  OS_BANK_FREE
-    txa
-    bne  free_old_bank
-
-; Reserve banks 0..n-1 as P65 owner $02; never overwrite a failed claim.
-claim_bank:
-    ldx  CLAIMED_BANKS
-    lda  #$02
-    jsr  OS_BANK_CLAIM
-    bcc  L_1F3D
-    jmp  claim_error
-L_1F3D:
-    inc  CLAIMED_BANKS
-    lda  CLAIMED_BANKS
-    cmp  IMAGE_BANKS
-    bne  claim_bank
-    stz  COPY_BANK
-    lda  #$00
-    jsr  OS_EXRAM_SELECT
-    bcc  L_1F55
-    jmp  load_error
-L_1F55:
-    lda  #$80
-    sta  image_copy_dest+2
-    lda  #$01
-    sta  FIRST_SECTOR
-
-; Copy file data to EXRAM, update CRC; header CRC bytes are treated as zero.
-copy_sector:
-    lda  #$28
-    sta  image_copy_source+2
-    ldx  #$00
-image_copy_source:
-    lda  SECTOR_BUF,x
-image_copy_dest:
-    sta  EXRAM_WINDOW,x
-    pha
-    lda  FIRST_SECTOR
-    beq  crc_actual_byte
-    lda  image_copy_source+2
-    cmp  #$28
-    bne  crc_actual_byte
-    cpx  #$10
-    bcc  crc_actual_byte
-    cpx  #$14
-    bcs  crc_actual_byte
-    pla
-    lda  #$00
-    bra  update_crc
-crc_actual_byte:
-    pla
-update_crc:
-    jsr  crc32_byte
-    lda  REMAIN_LO
-    bne  decrement_remaining
-    lda  REMAIN_MID
-    bne  L_1F97
-    dec  REMAIN_HI
-L_1F97:
-    dec  REMAIN_MID
-decrement_remaining:
-    dec  REMAIN_LO
-    lda  REMAIN_LO
-    ora  REMAIN_MID
-    ora  REMAIN_HI
-    bne  L_1FAB
-    jmp  check_image_crc
-L_1FAB:
-    inx
-    beq  L_1FB1
-    jmp  image_copy_source
-L_1FB1:
-    inc  image_copy_dest+2
-    lda  image_copy_dest+2
-    cmp  #$C0
-    bne  advance_source_page
-    lda  #$80
-    sta  image_copy_dest+2
-    inc  COPY_BANK
-    lda  COPY_BANK
-    jsr  OS_EXRAM_SELECT
-    bcc  L_1FCE
-    jmp  load_error
-L_1FCE:
-    ldx  #$00
-advance_source_page:
-    inc  image_copy_source+2
-    lda  image_copy_source+2
-    cmp  #$2A
-    beq  fat_next_cluster
-    jmp  image_copy_source
-
-; FAT12 cluster chain: offset = cluster + floor(cluster/2), select 12 bits.
-fat_next_cluster:
-    stz  FIRST_SECTOR
-    lda  CLUSTER_LO
-    sta  TEMP_LO
-    lda  CLUSTER_HI
-    lsr  a
-    sta  TEMP_HI
-    ror  TEMP_LO
-    clc
-    lda  TEMP_LO
-    adc  CLUSTER_LO
-    sta  fat_get_low+1
-    lda  TEMP_HI
-    adc  CLUSTER_HI
-    clc
-    adc  #$30
-    sta  fat_get_low+2
-fat_get_low:
-    lda  FAT_CACHE
-    sta  TEMP_LO
-    inc  fat_get_low+1
-    bne  L_2014
-    inc  fat_get_low+2
-L_2014:
-    lda  fat_get_low+1
-    sta  fat_get_high+1
-    lda  fat_get_low+2
-    sta  fat_get_high+2
-fat_get_high:
-    lda  FAT_CACHE
-    sta  TEMP_HI
-    lda  CLUSTER_LO
-    and  #$01
-    beq  fat_store_cluster
-    ldy  #$04
-fat_odd_shift:
-    lsr  TEMP_HI
-    ror  TEMP_LO
-    dey
-    bne  fat_odd_shift
-fat_store_cluster:
-    lda  TEMP_LO
-    sta  CLUSTER_LO
-    lda  TEMP_HI
-    and  #$0F
-    sta  CLUSTER_HI
-    jsr  cluster_read
-    bcc  L_204E
-    jmp  load_error
-L_204E:
-    jmp  copy_sector
-
-; Finalize reflected CRC32, compare expected bytes; R3 returns without running.
-check_image_crc:
-    ldx  #$00
-crc_compare_loop:
-    lda  CRC_ACC,x
-    eor  #$FF
-    cmp  EXPECTED_CRC,x
-    beq  L_2060
-    jmp  crc_error
-L_2060:
-    inx
-    cpx  #$04
-    bne  crc_compare_loop
+; The kernel loader validates, allocates and checks the image.
+    lda  #<fdc_source
+    ldx  #>fdc_source
+    jsr  OS_P65_LOAD
+    bcs  L_load_failed
     jmp  load_complete
+L_load_failed:
+    jmp  load_failed
 
-crc_error:
-    lda  #$08
-    bra  release_claimed_banks
-claim_error:
-    lda  #$07
-    bra  release_claimed_banks
-load_error:
-    lda  ERROR_CODE
-    bne  release_claimed_banks
-    lda  #$06
-
-; On failure release only successfully claimed banks and restore bank selection.
-release_claimed_banks:
-    sta  ERROR_CODE
-    lda  CLAIMED_BANKS
-    beq  restore_bank
-    dec  CLAIMED_BANKS
-    ldx  CLAIMED_BANKS
-    lda  #$02
-    jsr  OS_BANK_FREE
-    bra  release_loop
-release_loop:
-    lda  CLAIMED_BANKS
-    bne  L_20B5
-    bra  restore_bank
-L_20B5:
-    dec  CLAIMED_BANKS
-    ldx  CLAIMED_BANKS
-    lda  #$02
-    jsr  OS_BANK_FREE
-    bra  release_loop
-restore_bank:
-    lda  SAVED_BANK
-    jsr  OS_EXRAM_SELECT
-    jmp  report_error
 no_files:
     lda  #<msg_no_files
     ldx  #>msg_no_files
     jsr  ROM_PUTS
     jmp  finish
-no_exram:
-    lda  #$07
-    bra  file_error
 bad_file:
     lda  #$06
-file_error:
     sta  ERROR_CODE
     jmp  report_error
 
@@ -1267,39 +878,8 @@ bad_cluster:
     sec
     rts
 
-; CRC-32/ISO-HDLC, reflected polynomial $EDB88320.
-crc32_byte:
-    eor  CRC_ACC
-    sta  CRC_ACC
-    ldy  #$08
-crc_bit:
-    lsr  CRC_ACC+3
-    ror  CRC_ACC+2
-    ror  CRC_ACC+1
-    ror  CRC_ACC
-    bcc  crc_next_bit
-    lda  CRC_ACC
-    eor  #$20
-    sta  CRC_ACC
-    lda  CRC_ACC+1
-    eor  #$83
-    sta  CRC_ACC+1
-    lda  CRC_ACC+2
-    eor  #$B8
-    sta  CRC_ACC+2
-    lda  CRC_ACC+3
-    eor  #$ED
-    sta  CRC_ACC+3
-crc_next_bit:
-    dey
-    bne  crc_bit
-    rts
-p65_magic:
-    .byte $50,$36,$35,$43,$01,$40,$00
 msg_prompt:
     .byte "SELECT 1-9, 0=EXIT: ",$00
-msg_old_run:
-    .byte "CRC OK - RUNNING. XDEL AFTER RETURN.",$0D,$0A,$00
 msg_no_files:
     .byte "NO P65 FILES",$0D,$0A,$00
 
@@ -1347,70 +927,154 @@ retry_restore_lba:
     plp
     rts
 
-; Pad to keep manual execution entry fixed at $2200.
-    .res $2200 - $1800 - (* - loader_entry), $EA
-
-; Public manual run entry: GO 2200. Marker, EXRAM and owner count must match.
-run_entry:
-    php
-    cld
-    lda  LOADED_MAGIC0
-    cmp  #$A5
-    bne  not_loaded
-    lda  LOADED_MAGIC1
-    cmp  #$5A
-    bne  not_loaded
-    jsr  OS_EXRAM_INFO
-    bcc  not_loaded
-    cmp  IMAGE_BANKS
-    bcc  not_loaded
-    lda  #$02
-    jsr  OS_BANK_COUNT
-    bcs  not_loaded
-    cmp  IMAGE_BANKS
-    bne  not_loaded
-    lda  ENTRY_LO
-    sta  a:OS_PTR_LO
-    lda  ENTRY_HI
-    sta  a:OS_PTR_HI
-    lda  ENTRY_BANK
-    plp
-    jmp  OS_BANK_CALL
-not_loaded:
-    lda  #<msg_not_loaded
-    ldx  #>msg_not_loaded
-    jsr  ROM_PUTS
-    plp
-    rts
-
-; Invalidate old loaded marker before jumping to FDC initialization.
-loader_reset:
-    stz  LOADED_MAGIC0
-    stz  LOADED_MAGIC1
+; Interrupts stay off: the FDC polling must not be delayed.
+loader_start:
     php
     cld
     sei
     jmp  fdc_initialize
 
-; Successful load: stop motor, restore prior bank, print message, mark resident, RTS.
+; A = OS_P65_LOAD result. FDC failures also set ERROR_CODE.
+load_failed:
+    pha
+    lda  ERROR_CODE
+    beq  p65_failed
+    pla
+    jmp  report_error
+p65_failed:
+    lda  #<msg_p65_error
+    ldx  #>msg_p65_error
+    jsr  ROM_PUTS
+    pla
+    jsr  ROM_PRTBYTE
+    jsr  ROM_PUTNL
+    jmp  finish
 load_complete:
-    lda  #$0C
-    sta  FDC_DOR
-    lda  SAVED_BANK
-    jsr  OS_EXRAM_SELECT
+    pha
     lda  #<msg_loaded
     ldx  #>msg_loaded
     jsr  ROM_PUTS
-    lda  #$A5
-    sta  LOADED_MAGIC0
-    lda  #$5A
-    sta  LOADED_MAGIC1
-    plp
-    rts
-msg_not_loaded:
-    .byte "NO LOADED P65 / EXRAM NOT READY",$0D,$0A,$00
+    pla
+    ora  #'0'               ; module IDs are 1-8
+    jsr  ROM_PUTC
+    jsr  ROM_PUTNL
+    jmp  finish
+msg_p65_error:
+    .byte "P65 ERROR: ",$00
 msg_loaded:
-    .byte "CRC OK - P65 LOADED. GO 2200 TO RUN.",$0D,$0A,$00
+    .byte "CRC OK - LOADED. XRUN ",$00
+
+; OS_P65_LOAD source for the selected file, read sector by sector along the
+; FAT chain. The kernel validates the image and allocates its banks.
+fdc_source:
+    .byte $00               ; the directory size must match the header
+    .word src_open, src_read, src_close
+
+src_open:
+    stz  SRC_CHUNK
+    jmp  cluster_read
+
+; Returns up to 128 bytes of the current sector; A=0 after the file size.
+src_read:
+    lda  REMAIN_LO
+    ora  REMAIN_MID
+    ora  REMAIN_HI
+    clc
+    beq  src_done
+    lda  SRC_CHUNK
+    cmp  #$04
+    bcc  src_chunk
+    jsr  next_cluster
+    bcs  src_done
+    stz  SRC_CHUNK
+src_chunk:
+    lda  SRC_CHUNK
+    lsr  a
+    tax
+    lda  #$00
+    ror  a
+    sta  OS_ZP_RDSRC
+    txa
+    clc
+    adc  #>SECTOR_BUF
+    sta  OS_ZP_RDSRC+1
+    inc  SRC_CHUNK
+    lda  REMAIN_MID
+    ora  REMAIN_HI
+    bne  src_full
+    lda  REMAIN_LO
+    cmp  #$80
+    bcc  src_take
+src_full:
+    lda  #$80
+src_take:
+    sta  SRC_LEN
+    sec
+    lda  REMAIN_LO
+    sbc  SRC_LEN
+    sta  REMAIN_LO
+    lda  REMAIN_MID
+    sbc  #$00
+    sta  REMAIN_MID
+    lda  REMAIN_HI
+    sbc  #$00
+    sta  REMAIN_HI
+    lda  SRC_LEN
+    clc
+src_done:
+    rts                     ; C=1 from next_cluster reports a read error
+
+src_close:
+    bcs  src_done
+    clc
+    rts
+
+; FAT12 cluster chain: offset = cluster + floor(cluster/2), select 12 bits.
+next_cluster:
+    lda  CLUSTER_LO
+    sta  TEMP_LO
+    lda  CLUSTER_HI
+    lsr  a
+    sta  TEMP_HI
+    ror  TEMP_LO
+    clc
+    lda  TEMP_LO
+    adc  CLUSTER_LO
+    sta  fat_get_low+1
+    lda  TEMP_HI
+    adc  CLUSTER_HI
+    clc
+    adc  #$30
+    sta  fat_get_low+2
+fat_get_low:
+    lda  FAT_CACHE
+    sta  TEMP_LO
+    inc  fat_get_low+1
+    bne  L_2014
+    inc  fat_get_low+2
+L_2014:
+    lda  fat_get_low+1
+    sta  fat_get_high+1
+    lda  fat_get_low+2
+    sta  fat_get_high+2
+fat_get_high:
+    lda  FAT_CACHE
+    sta  TEMP_HI
+    lda  CLUSTER_LO
+    and  #$01
+    beq  fat_store_cluster
+    ldy  #$04
+fat_odd_shift:
+    lsr  TEMP_HI
+    ror  TEMP_LO
+    dey
+    bne  fat_odd_shift
+fat_store_cluster:
+    lda  TEMP_LO
+    sta  CLUSTER_LO
+    lda  TEMP_HI
+    and  #$0F
+    sta  CLUSTER_HI
+    jmp  cluster_read
 
 .assert loader_entry = $1800, lderror, "loader entry moved"
-.assert run_entry = $2200, lderror, "run entry moved"

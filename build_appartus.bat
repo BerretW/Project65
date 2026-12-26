@@ -28,7 +28,7 @@ echo Profily AppartusOS:
 echo   A - Standardni AppartusOS
 echo   B - EXRAM / P65 (kompaktni)
 echo   C - EXRAM / P65 + VFS (HW test)
-echo   D - EXRAM / P65 (vsechny volitelne funkce)
+echo   D - EXRAM / P65 (vsechny volitelne funkce krome RENUM)
 choice /c ABCD /n /m "Vyberte profil [A-D]: "
 if errorlevel 4 goto :profile_choice_d
 if errorlevel 3 goto :profile_choice_c
@@ -84,12 +84,12 @@ set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_exram_full
-set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce)"
+set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce krome RENUM)"
 set "P65_ENABLE_EXRAM=1"
 set "P65_ENABLE_AUTO=1"
 set "P65_ENABLE_VFS=1"
 set "P65_ENABLE_PACK=1"
-set "P65_ENABLE_RENUM=1"
+set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_no_prompt
@@ -108,8 +108,9 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     exit /b 1
 )
 REM ROM feature switches: EXRAM and RENUM are off in the default image. The
-REM EXRAM image leaves AUTO, VFS and PACK out unless they are requested; all of
-REM them fit together, and ld65 stops the build if the ROM ever overflows.
+REM EXRAM image leaves AUTO, VFS and PACK out unless they are requested; all three
+REM fit together with EXRAM, but RENUM no longer does. ld65 stops the build if
+REM the ROM ever overflows.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
 if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (

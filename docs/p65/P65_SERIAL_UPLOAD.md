@@ -14,16 +14,15 @@ big-endian CRC-16/XMODEM. The receiver ACKs accepted packets, NAKs corrupt
 ones and ACKs a retransmission of the previous sequence without writing it
 again. The final block may include padding; the declared image length
 defines its real data. Only a complete, CRC32-valid image is accepted at
-EOT. CAN cancels; timeout and retry counts are bounded. After `EXRAM OK`,
-use `XRUN`.
+EOT. CAN cancels; timeout and retry counts are bounded. After `n APP bb NAME`
+and `EXRAM OK`, use `XRUN`, `XRUN n` or `XRUN NAME`.
 
-The first block is checked before anything changes. An invalid header, missing
-hardware, too few banks or a bank owned by somebody else cancels the transfer
-and the previously loaded program stays usable. Once writing has started, a
-failed or cancelled transfer leaves no program loaded and releases its banks.
-`XDEL` unloads a program; see the
-[lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle). SD loading follows the
-same rules.
+The first block is checked before anything changes. An invalid header, a
+version 1 image, missing hardware, no free slot or not enough free banks cancels
+the transfer with a message and changes nothing. A transfer that fails later
+releases only its own banks. Resident programs are never replaced; remove them
+with `XDEL`. See the [lifecycle](P65_APPLICATION_ABI.md#lifecycle). SD loading
+follows the same rules.
 
 Project65 uses the Rockwell R6551. The firmware polls TDRE (status bit 4)
 before each transmit write. The receiver buffers and checks each packet

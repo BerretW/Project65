@@ -34,6 +34,7 @@ def build(output):
                                         encoding="ascii")
         fdc = assemble("p65_fdc_boot", True)
         exramtest = assemble("exramtest", True)
+        counter = assemble("counter", True)
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         for name, banks, hardware in (
@@ -41,6 +42,7 @@ def build(output):
             ("FDC", [fdc], 1),
             ("HWTEST", [hwtest], 1),
             ("EXRTEST", [exramtest], 1),
+            ("COUNTER", [counter], 0),
             ("BANKDEMO", [bankdemo, assemble("bank1", False)], 0),
             ("VGADEMO", [vgademo, assemble("vga1", False)], 2),
             ("FULL512", [hello.ljust(BANK_SIZE, b"\0")] + [bytes(BANK_SIZE)] * 30

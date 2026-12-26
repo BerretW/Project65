@@ -1,7 +1,7 @@
 ; EXRTEST.P65 - EXRAM acceptance test through the bank ownership API.
 ; It writes only to banks it has allocated itself, never to another owner's,
 ; and releases them on success and on failure. Temporary banks mostly use
-; BANK_OWNER_P65, so XDEL or a soft RESET also releases them after a crash.
+; BANK_OWNER_P65, which the kernel frees when this program returns or on RESET.
 ; XRUN does not report the program's carry: read the final PASS/FAIL line.
 .setcpu "65C02"
 .macpack longbranch
@@ -23,6 +23,7 @@ sum         = $8C       ; 2 bytes
 p65_before  = $8E
 temp_before = $8F
 called      = $90
+own_bank    = $91       ; physical bank holding this program
 
 .macro COPY owner, src, soff, dst, doff, len
     LDA #<(soff)
@@ -96,14 +97,14 @@ start:
     JSR ROM_PRINTHEX
     JSR ROM_PUTNL
 
-    LDX #0                  ; this program's bank must already be owned
-    LDA #TEMP
-    JSR OS_BANK_CLAIM
-    BCS @owned
-    JSR OS_BANK_FREE
+    LDX #0                  ; loaded as a resident module?
+    LDA #0
+    JSR OS_MOD_BANK
+    BCC @loaded
     OS_PRINTLN not_loaded
     RTS
-@owned:
+@loaded:
+    STA own_bank
     LDA #0
     JSR OS_BANK_COUNT
     STA free_count
@@ -305,14 +306,15 @@ marker_address:
     STA OS_ZP_OSPTR+1
     RTS
 
-; Checksum every bank that is neither ours nor this program's (bank 0).
+; Checksum every bank that is neither a temporary one nor this program's.
 others:
-    LDA #1
-    STA chk_bank
+    STZ chk_bank
 @bank:
     LDA chk_bank
     CMP banks
     BCS @done
+    CMP own_bank
+    BEQ @next
     JSR listed
     BCS @next
     JSR checksum
@@ -407,7 +409,7 @@ t_conflicts:
     CMP #1
     jne bad
 @own:
-    LDX #0                  ; this program's own bank
+    LDX own_bank            ; this program's own bank
     LDA #TEMP
     JSR OS_BANK_CLAIM
     jcc bad
@@ -541,9 +543,10 @@ t_others:
     STA mode
     JMP others
 
-; C=1 unless this program's bank 0 is selected.
+; C=1 unless this program's bank is selected.
 restored:
     JSR OS_EXRAM_BANK
+    EOR own_bank
     CMP #1
     RTS
 
@@ -606,7 +609,7 @@ verify:
     SEC
     RTS
 
-; Bank 0 is RAM owned by this program, so these live inside the image.
+; In this program's own bank, so they live inside the image.
 temp_list:  .res 32
 sums:       .res 64
 

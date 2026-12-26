@@ -1,5 +1,5 @@
-; FDC.P65: the floppy loader is linked for internal RAM and overwrites bank 0,
-; so copy it out of the EXRAM window and leave the window for good.
+; FDC.P65: the floppy loader is linked for internal RAM, so copy it out of the
+; EXRAM window. FDC.P65 itself stays resident; its loads never overwrite it.
 .setcpu "65C02"
 
 SRC = $80           ; application zero page

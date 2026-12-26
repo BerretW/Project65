@@ -1,10 +1,10 @@
-"""Pack ordered bank binaries into a validated P65 v1 image."""
+"""Pack ordered bank binaries into a validated P65 v2 image."""
 
 import argparse
 from pathlib import Path
 import sys
 
-from p65_format import IMAGE_SIZE_MAX, build_image, parse_image
+from p65_format import IMAGE_SIZE_MAX, KERNEL_ABI_VERSION, build_image, parse_image
 
 
 def _integer(value):
@@ -20,10 +20,10 @@ def main(argv=None):
     parser.add_argument("--entry-bank", type=_integer, required=True)
     parser.add_argument("--entry-address", type=_integer, required=True,
                         help="logical 6502 entry address, $8000-$BFFF")
-    parser.add_argument("--minimum-abi", type=_integer, default=1)
+    parser.add_argument("--minimum-abi", type=_integer, default=KERNEL_ABI_VERSION)
     parser.add_argument("--required-hardware", type=_integer, default=0,
                         help="hardware requirement bit mask (bits 0-5)")
-    parser.add_argument("--flags", type=_integer, default=0, help="reserved; must be zero in v1")
+    parser.add_argument("--flags", type=_integer, default=0, help="reserved; must be zero in v2")
     parser.add_argument("--flash-output", type=Path,
                         help="also write a 512 KiB image padded with $FF")
     parser.add_argument("output", type=Path, help="output P65 image")

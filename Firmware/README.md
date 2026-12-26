@@ -54,9 +54,12 @@ profile and `0` in the EXRAM profile. Disabling VFS preserves its fixed
 jump-table addresses; its calls return carry set rather than shifting later
 entries. Disabling `PACK` removes that shell command and its compaction code.
 
-All options fit together, also in the EXRAM profile. Free ROM of each build, by
-module and region, is measured with [rom_report.py](../tools/rom_report.py); current
-numbers are in the [refactor report](docs/APPARTUS_REFACTOR_REPORT.md).
+All options fit together in the standard profile. With EXRAM, the resident
+module manager leaves no room for `RENUM` together with `AUTO`, VFS and `PACK`,
+so profile D builds without `RENUM`; it still fits if VFS or `PACK` is off.
+Free ROM of each build is measured with [rom_report.py](../tools/rom_report.py);
+current numbers are in the
+[memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
 
 The PicoVGA card is detected through its API ID register (`$C0FF` = `$A4`-`$A6`).
 For an old card without that register, assemble `picovga.asm` with
@@ -93,8 +96,8 @@ read-enable and data bus in the schematic; do not populate both devices together
 
 The default firmware is unchanged. The EXRAM profile retains BASIC,
 Intel HEX, RAMDisk and BASIC SD commands. Optional `AUTO`, `PACK`, VFS and
-`RENUM` are off unless requested; all of them fit together with EXRAM
-(`build_appartus.bat D`). From the repository root, run in PowerShell:
+`RENUM` are off unless requested; `build_appartus.bat D` enables all of them
+except `RENUM`. From the repository root, run in PowerShell:
 
 ```powershell
 $env:P65_ENABLE_EXRAM = '1'
@@ -107,40 +110,43 @@ In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
 filename. All firmware profiles use the Rockwell R6551 at 19200 baud,
 8N1. The driver polls TDRE before writing each byte.
 
-`XLOAD filename.P65` uses the A5/A6 SD service; `XLOAD SERIAL` uses XMODEM-CRC.
-`XRUN` calls the verified entry and `XBANK` takes a decimal bank number within
-the detected capacity (0–7 or 0–31). `XRUN` refuses and unloads a program whose
-banks are no longer all owned by the loader. `XMAP` lists the capacity, current
-bank, free and used counts and the [owner of every bank](../docs/p65/EXRAM_KERNEL_API.md#bank-map-xmap)
-without changing anything. `XINFO` probes the card and shows the
-current bank and detected bank count in hexadecimal, for example `00/08` for
-128 KiB or `00/20` for 512 KiB. It then shows either `NO P65` or the
-validated image's name and hex metadata in header byte order. A count of `00`
-means the probe failed. `XDEL` unloads the P65 program and releases its banks
-without clearing EXRAM. `XTEST` is refused with `?EXRAM IN USE` while any bank
-is owned; otherwise it erases all detected banks only after `Y`, and `N` cancels.
-The confirmation ignores CR/LF, and any other key repeats the prompt.
-If the test fails after confirmation, check that EXRAM is attached.
-The EXRAM profile includes these commands and the `XINFO` field order
-in `HELP` (also `?`).
-The EXRAM profile probes at boot; the reversible probe is not a full memory
-test. P65 images larger than the detected capacity, or needing a bank that
-another owner holds, are rejected before loading. A soft `RESET` or
-`OS_SHELL` unloads the program too. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
-[P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
+Up to eight P65 version 2 programs stay resident, each in its own banks:
+
+| Command | Effect |
+|---|---|
+| `XLOAD filename.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot |
+| `XLIST` | ID, type, bank count and name of every module |
+| `XRUN [id\|name]` | run a module (default: the last loaded); it stays resident |
+| `XDEL id\|name\|ALL` | remove one or all modules |
+| `XINFO [id\|name]` | current and detected bank count, then the list or one module in detail |
+| `XMAP` | capacity, current bank, free and used counts and the [owner of every bank](../docs/p65/EXRAM_KERNEL_API.md#bank-map-xmap) |
+| `XBANK n` | select a bank (decimal, 0–7 or 0–31) |
+| `XTEST` | erase and test all banks; refused with `?EXRAM IN USE` while any bank is owned |
+
+Loading never replaces a resident module; see the
+[lifecycle](../docs/p65/P65_APPLICATION_ABI.md#lifecycle) for errors and reset
+behaviour. `XINFO` shows the bank numbers in hexadecimal, for example `00/08`
+for 128 KiB or `00/20` for 512 KiB; a count of `00` means the probe failed.
+`XTEST` erases only after `Y`, and `N` cancels. The confirmation ignores CR/LF,
+and any other key repeats the prompt. If the test fails after confirmation,
+check that EXRAM is attached. The EXRAM profile lists these commands in `HELP`
+(also `?`) and probes at boot; the reversible probe is not a full memory test.
+A soft `RESET` or `OS_SHELL` keeps resident modules; the RESET button removes
+them. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
+[P65 format](../docs/p65/P65_FILE_FORMAT.md),
+[application ABI](../docs/p65/P65_APPLICATION_ABI.md) and
+[serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
 At 4 MHz, all AppartusOS images are 16 KiB. The standard build leaves 5459
 bytes between the end of RODATA and the jump table at `$FF00`. The compact
-EXRAM build leaves 4323 bytes there and the all-options build 1776. The EXRAM
-jump table ends at `$FF98`, and ROMTAIL follows it, below the vectors. EXRAM
-profile BSS ends at `$1517` (compact) or `$1590` (all options), below
-application working RAM at `$1800`.
-No new zero-page locations are reserved;
-the loader borrows shell pointers while it owns the command. The normal
-`XRUN` trampoline uses the page-1 stack, not the software stack. Bank ownership
-is cooperative: `POKE`, the monitor and direct hardware access bypass it. The
-[acceptance procedure](../docs/p65/EXRAM_ACCEPTANCE.md) lists the manual board
-tests and all known limitations.
+EXRAM build leaves 2268 bytes there and profile D 811. The EXRAM jump table
+ends at `$FFA4`. EXRAM profile BSS ends at `$1534` (compact) or `$158B`
+(profile D), below application working RAM at `$1800`. No new zero-page
+locations are reserved; the loader borrows shell pointers while it owns the
+command. Calls into modules use the page-1 stack, not the software stack. Bank
+ownership is cooperative: `POKE`, the monitor and direct hardware access bypass
+it. The [acceptance procedure](../docs/p65/EXRAM_ACCEPTANCE.md) lists the manual
+board tests and all known limitations.
 
 ## 11.2 hardware revision
 

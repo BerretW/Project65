@@ -1,7 +1,7 @@
 .setcpu "65C02"
 .include "kernel_api.inc"
 
-; Private zero page. The P65 image itself runs in EXRAM bank 0.
+; Private zero page. The P65 image itself runs in one EXRAM bank.
 bank        = $80
 bank_count  = $81
 expected    = $82
@@ -23,6 +23,7 @@ saved_bfff  = $91
 status      = $92
 index       = $93
 taken       = $94
+own_bank    = $95           ; physical bank holding this program
 
 test_buffer = $3000
 test_name   = hw_filename
@@ -36,6 +37,11 @@ start:
     OS_PRINTLN banner
     OS_PRINTLN ramdisk_warning
     OS_PRINTLN exram_warning
+    LDX #0
+    LDA #0
+    JSR OS_MOD_BANK
+    BCS failed
+    STA own_bank
     JSR test_serial
     BCS failed
     JSR test_tick
@@ -266,7 +272,7 @@ test_exram:
     BCS @failed
     JSR test_exram_rejections
     BCS @failed
-    LDA #0
+    LDA own_bank            ; selecting any other bank would unmap this code
     JSR OS_EXRAM_SELECT
     BCS @failed
     JSR ROM_PUTNL
@@ -279,7 +285,7 @@ test_exram:
     RTS
 
 ; Only banks allocated here are written, so other owners keep their data. They
-; use BANK_OWNER_P65: XDEL or a soft RESET releases them if the test stops.
+; use BANK_OWNER_P65: the kernel frees them when this program returns or on RESET.
 test_free_banks:
     STZ taken
 @alloc:
@@ -344,7 +350,7 @@ test_exram_rejections:
     RTS
 
 test_bank_zero_tail:
-    LDX #0
+    LDX own_bank
     LDA #$BF
     STA OS_ZP_OSPTR+1
     LDA #$FE
@@ -354,7 +360,7 @@ test_bank_zero_tail:
     STA saved_bffe
     LDA #$FF
     STA OS_ZP_OSPTR
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_READ
     BCS @failed
     STA saved_bfff
@@ -362,23 +368,23 @@ test_bank_zero_tail:
     LDA #$FE
     STA OS_ZP_OSPTR
     LDA #$A5
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_WRITE
     BCS @restore_fail
     INC OS_ZP_OSPTR
     LDA #$5A
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_WRITE
     BCS @restore_fail
     LDA #$FE
     STA OS_ZP_OSPTR
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_READ
     BCS @restore_fail
     CMP #$A5
     BNE @restore_fail
     INC OS_ZP_OSPTR
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_READ
     BCS @restore_fail
     CMP #$5A
@@ -391,12 +397,12 @@ test_bank_zero_tail:
     LDA #$FE
     STA OS_ZP_OSPTR
     LDA saved_bffe
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_WRITE
     BCS @restore_error
     INC OS_ZP_OSPTR
     LDA saved_bfff
-    LDX #0
+    LDX own_bank
     JSR OS_EXRAM_WRITE
     BCS @failed
     LDA status
@@ -479,7 +485,7 @@ advance_address:
     CMP #$C0
     RTS
 
-taken_list: .res 32             ; in bank 0, which this program owns
+taken_list: .res 32             ; in this program's own bank
 
 test_sd:
     OS_PRINTLN sd_started
@@ -603,7 +609,7 @@ ramdisk_save_failed:.asciiz "FAIL: RAMDisk save/replace"
 ramdisk_verify_failed:.asciiz "FAIL: RAMDisk readback or EOF"
 exram_started:      .asciiz "TEST: EXRAM kernel API"
 exram_bank_count:   .asciiz "Detected banks: "
-exram_passed:       .asciiz "PASS: bank 0 tail and all free banks"
+exram_passed:       .asciiz "PASS: own bank tail and all free banks"
 exram_failed:       .asciiz "FAIL: EXRAM API or readback"
 exram_mismatch:     .asciiz "FAIL bank/address: "
 expected_label:     .asciiz " expected "
