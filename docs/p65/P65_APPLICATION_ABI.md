@@ -5,7 +5,14 @@ address from the P65 header. The entry is invoked as a subroutine from fixed
 ROM. Initialize registers and working data yourself; do not rely on their
 initial contents. End with a balanced `RTS`; the ROM restores the caller's
 bank, restores the interrupt mask, clears decimal mode and returns to the
-shell. Do not retain addresses of temporary kernel state.
+shell. Do not retain addresses of temporary kernel state. The program stays
+loaded after `RTS`; returning through `OS_SHELL` or `RESET` unloads it.
+
+The loader reserves the image's banks (0 to n-1) as
+[bank owner](EXRAM_KERNEL_API.md#bank-ownership) `$02`. Before using further
+banks, get them from `OS_BANK_ALLOC` with an owner `$10-$FF` and free them
+before you return. Banks claimed as `$02` are released when the program is
+unloaded.
 
 For cross-bank calls, set `OS_ZP_OSPTR` to a logical `$8000–$BFFF` target,
 put the bank (less than the detected count) in A and `JSR OS_BANK_CALL`. The

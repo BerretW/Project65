@@ -1,10 +1,11 @@
 # EXRAM memory management
 
 **Status: implemented are the ownership table with ALLOC, FREE, CLAIM and COUNT
-(Phase 3A, [bank ownership](EXRAM_KERNEL_API.md#bank-ownership)) and
-`OS_BANK_COPY` (Phase 3B, [block copy](EXRAM_KERNEL_API.md#block-copy)).
-Every other use of the allocator (P65 loader, `XTEST`, BankBASIC, RAMDisk) is
-still design.** The page fixes the ownership rules and the API that BankBASIC, a
+(Phase 3A, [bank ownership](EXRAM_KERNEL_API.md#bank-ownership)),
+`OS_BANK_COPY` (Phase 3B, [block copy](EXRAM_KERNEL_API.md#block-copy)) and the
+P65 program lifecycle with `XDEL` and a guarded `XTEST`
+(Phase 3C, [lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle)). BankBASIC,
+the RAMDisk in EXRAM and `XMAP` are still design.** The page fixes the ownership rules and the API that BankBASIC, a
 RAMDisk in EXRAM and P65 programs are meant to share.
 
 ## Memory
@@ -24,9 +25,8 @@ in `_ex_bank` in internal RAM. The ROM is not banked.
 - `OS_EXRAM_SELECT`, `OS_EXRAM_BANK`, `OS_EXRAM_READ`, `OS_EXRAM_WRITE`,
   `OS_EXRAM_INFO`, `OS_BANK_CALL`, `OS_BANK_COPY` and the ownership calls; see
   [EXRAM kernel API](EXRAM_KERNEL_API.md).
-- The kernel itself claims no bank. A P65 image is still loaded to bank 0 upwards
-  without consulting the table, and `XTEST` destroys all banks. BASIC and the RAMDisk
-  do not use EXRAM.
+- The kernel claims banks only for a loaded P65 program, and `XTEST` refuses to run
+  while any bank is owned. BASIC and the RAMDisk do not use EXRAM.
 - No IRQ or NMI handler of the OS changes the bank.
 
 ## Rules for the allocator
@@ -65,13 +65,16 @@ banks it stages 128 bytes in its own internal RAM buffer
 ## P65 images
 
 The P65 format numbers its banks from 0 and programs call each other by physical bank
-number. Relocating an image would need a new format. Until then the loader has to
-`OS_BANK_CLAIM` banks 0 to n-1 **before** writing the first byte and refuse the load with
-`?EXRAM/P65 ERROR` when any of them has another owner. BankBASIC and the RAMDisk therefore
-allocate from the highest bank downwards.
+number. Relocating an image would need a new format. The loader therefore claims banks
+0 to n-1 **before** writing the first byte and refuses the load with `?EXRAM/P65 ERROR`
+when any of them has another owner
+([lifecycle](EXRAM_KERNEL_API.md#p65-program-lifecycle)). BankBASIC and the RAMDisk
+should allocate from the highest bank downwards.
 
 ## Budget
 
 The four ownership calls take 118 bytes of ROM and 32 bytes of internal RAM
 ([details](EXRAM_KERNEL_API.md#cost)). `OS_BANK_COPY` adds 200 bytes of ROM and 131 bytes
-of internal RAM ([details](EXRAM_KERNEL_API.md#cost-1)). Neither uses new zero page.
+of internal RAM ([details](EXRAM_KERNEL_API.md#cost-1)). The P65 lifecycle adds 137 bytes
+of ROM and no internal RAM ([details](EXRAM_KERNEL_API.md#cost-2)). None of them uses new
+zero page.

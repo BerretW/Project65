@@ -4,7 +4,7 @@
 - [Formát souboru `.P65`](P65_FILE_FORMAT.md) – hlavička, banky a packer.
 - [Aplikační ABI](P65_APPLICATION_ABI.md) – vstupní bod, návrat a volání mezi bankami.
 - [EXRAM kernel API](EXRAM_KERNEL_API.md) – registry a služby firmware.
-- [Správa paměti EXRAM](EXRAM_MEMORY_MANAGEMENT.md) – vlastnictví bank; alokátor je hotový, kopírování a napojení na loader zatím ne.
+- [Správa paměti EXRAM](EXRAM_MEMORY_MANAGEMENT.md) – vlastnictví bank; alokátor, kopírování a správa P65 programů (`XDEL`) jsou hotové, `XMAP`, RAMDisk a BankBASIC v EXRAM zatím ne.
 - [Sériové nahrávání](P65_SERIAL_UPLOAD.md) – Studio, XMODEM a hardwarové požadavky.
 
 Pro sestavení ROM zapni [profil EXRAM](../../Firmware/README.md#exram-512-and-p65).

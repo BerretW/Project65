@@ -175,7 +175,7 @@ BANK_ERR_ACCESS = 3      ; destination bank is free or has another owner
 BANK_ERR_RANGE  = 4      ; offset + length leaves the 16 KiB bank
 
 BANK_OWNER_KERNEL  = $01
-BANK_OWNER_P65     = $02
+BANK_OWNER_P65     = $02  ; the P65 loader frees all of these with the program
 BANK_OWNER_BASIC   = $03  ; reserved for BankBASIC
 BANK_OWNER_RAMDISK = $04
 BANK_OWNER_APP     = $10  ; first of $10-$FF, free for applications

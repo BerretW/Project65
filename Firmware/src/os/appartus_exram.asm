@@ -3,6 +3,7 @@
 .export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
 .export _ex_alloc, _ex_free, _ex_claim, _ex_owned, _ex_copy
+.export _ex_release, _ex_reserve, _ex_used
 .import _mem_move
 .importzp os_ptr, rd_src, rd_dst, rd_size_lo, rd_size_hi
 
@@ -189,6 +190,58 @@ _ex_owned:
 @end:
     TYA
     CLC
+    RTS
+
+; Internal helpers for the kernel. They cover all 32 entries, whatever the last
+; probe found, so they also work while the card does not answer.
+
+; A = owner: free all of its banks. Preserves A, Y.
+_ex_release:
+    LDX #31
+@next:
+    CMP owner_of,X
+    BNE @keep
+    STZ owner_of,X
+@keep:
+    DEX
+    BPL @next
+    RTS
+
+; A = owner, X = n (1-32): the owner ends up with exactly banks 0 to n-1.
+; C=1 and nothing changes when one of them belongs to somebody else.
+_ex_reserve:
+    PHX
+    DEX
+@check:
+    LDY owner_of,X
+    BEQ @usable
+    CMP owner_of,X
+    BNE @refuse
+@usable:
+    DEX
+    BPL @check
+    JSR _ex_release
+    PLX
+@take:
+    STA owner_of-1,X
+    DEX
+    BNE @take
+    CLC
+    RTS
+@refuse:
+    PLX
+    SEC
+    RTS
+
+; C=1 when any bank has an owner.
+_ex_used:
+    LDX #31
+    LDA #0
+@next:
+    ORA owner_of,X
+    DEX
+    BPL @next
+    CMP #1
     RTS
 
 ; A = owner of the destination bank, X = source bank, Y = destination bank,

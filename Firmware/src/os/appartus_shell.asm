@@ -199,6 +199,7 @@ commands:
     shell_entry "XLOAD", _cmd_xload
     shell_entry "XBANK", _cmd_xbank
     shell_entry "XRUN", _cmd_xrun
+    shell_entry "XDEL", _cmd_xdel
     shell_entry "XINFO", _cmd_xinfo
     shell_entry "XTEST", _cmd_xtest
 .endif
@@ -270,7 +271,14 @@ _cmd_xrun:
     JSR _p65_run
     JMP _shell_x_result
 
+_cmd_xdel:
+    JSR _p65_unload         ; also fine when nothing is loaded
+    CLC
+    JMP _shell_x_result
+
 _cmd_xtest:
+    JSR _ex_used            ; the test would destroy the owner's data
+    BCS @used
     LDA #<str_xtest
     LDX #>str_xtest
     JSR _acia_print_nl
@@ -287,9 +295,14 @@ _cmd_xtest:
     BNE _cmd_xtest
     BRA _shell_cancelled
 @confirm:
-    STZ p65_valid
+    JSR _p65_unload
     JSR _ex_test
     JMP _shell_x_result
+@used:
+    LDA #<str_xused
+    LDX #>str_xused
+    JSR _acia_print_nl
+    JMP _shell_loop
 
 _cmd_xinfo:
     JSR _ex_probe
@@ -774,6 +787,7 @@ dump_last:  .res 1          ; index of the last byte in the current row
 
 .if P65_ENABLE_EXRAM
 str_xtest:  .byte "ERASE ALL EXRAM? Y/N",0
+str_xused:  .byte "?EXRAM IN USE",0
 .endif
 str_banner:
     .byte "AppartusOS v2.1",0
@@ -791,7 +805,7 @@ str_help:
     .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
     .byte "SAVE <n> <a> <sz> [DATA]",13,10
 .if P65_ENABLE_EXRAM
-    .byte "XLOAD file|SERIAL XRUN XBANK 0-31 XTEST XINFO",13,10
+    .byte "XLOAD file|SERIAL XRUN XDEL XBANK 0-31 XTEST XINFO",13,10
     .byte "XINFO (hex): bank/count name banks size[4] entry[3] ABI HW",13,10
 .endif
     .byte 0

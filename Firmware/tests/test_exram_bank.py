@@ -8,7 +8,7 @@ import argparse
 from pathlib import Path
 import re
 
-from test_p65 import Studio, confirm_exram_test
+from test_p65 import Studio
 
 SHELL, EXRAM_INFO = 0xFF36, 0xFF87
 ALLOC, FREE, CLAIM, COUNT = 0xFF8A, 0xFF8D, 0xFF90, 0xFF93
@@ -17,14 +17,14 @@ INVALID_OWNERS = (0x00, 0x05, 0x0F)
 
 
 class Machine:
-    def __init__(self, cli, rom, map_path, exram=True):
+    def __init__(self, cli, rom, map_path, exram=True, sd=False):
         text = map_path.read_text(encoding="utf-8")
         bss = re.search(r"^BSS\s+([0-9A-F]{6})", text, re.MULTILINE)
         module = re.search(r"^appartus_exram\.o:\n(?:    .*\n)*?    BSS +Offs=([0-9A-F]+)",
                            text, re.MULTILINE)
         self.table_address = int(bss[1], 16) + int(module[1], 16)
         self.count_address = int(re.search(r"\b_ex_count\s+([0-9A-F]{6})", text)[1], 16)
-        self.studio = Studio(cli, rom, exram=exram)
+        self.studio = Studio(cli, rom, exram=exram, sd=sd)
         assert b"> " in self.studio.output(1000000)
 
     def go(self, program, steps=200000):
@@ -138,15 +138,16 @@ def test_cards(cli, rom, map_path, banks):
         for _ in range(2):
             assert f"/{banks:02X} ".encode() in studio.send("XINFO\r")
             assert machine.call(EXRAM_INFO)[:3] == (1, banks, 64)
+        # OS_SHELL and soft RESET ($FF00) release the P65 banks only.
+        owned[0] = 0
         machine.go(bytes((0x4C, SHELL & 255, SHELL >> 8)), 1000000)  # reprobes too
-        assert b"ERASE ALL EXRAM?" in studio.send("XTEST\r", 1000000)
-        assert b"EXRAM OK" in confirm_exram_test(studio, b"Y")
         assert machine.table() == owned
-        assert machine.count() == banks - 2
-
-        # Soft RESET ($FF00) keeps BSS; only a hardware reset releases the banks.
+        assert b"?EXRAM IN USE" in studio.send("XTEST\r", 1000000)
+        assert machine.claim(0, P65)
         assert b"> " in studio.send("RESET\r", 1000000)
-        assert machine.table() == owned and machine.count() == banks - 2
+        assert machine.table() == owned and machine.count() == banks - 1
+
+        # Only a hardware reset releases everything.
         studio.command("reset")
         assert b"> " in studio.output(1000000)
         assert machine.table() == [0] * 32 and machine.count() == banks

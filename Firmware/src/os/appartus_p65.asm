@@ -1,9 +1,15 @@
 .setcpu "65C02"
 .macpack longbranch
+.include "../kernel_api.inc"
 .import _ex_probe, _ex_select, _ex_call, _ex_bank, _ex_count, _sd_open, _sd_io
+.import _ex_release, _ex_reserve
 .import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
 .importzp os_ptr, rd_src, rd_dst
-.export _p65_sd, _p65_serial, _p65_run, _p65_reset, p65_valid, p65_header
+.export _p65_sd, _p65_serial, _p65_run, _p65_reset, _p65_unload, p65_valid, p65_header
+
+; Program lifecycle: begin() reserves banks 0 to n-1 for BANK_OWNER_P65 before
+; the first byte is written. From then on every way of losing the program goes
+; through _p65_unload, so p65_valid=0 leaves no P65 bank behind.
 
 .segment "BSS"
 p65_valid:  .res 1
@@ -28,9 +34,18 @@ signature: .byte "P65C",1,64,0
 
 .segment "CODE"
 _p65_reset:
-    STZ p65_valid
-    STZ _ex_bank
+    JSR _p65_unload
     JMP _ex_probe
+
+; Forget the program, free all of its banks and select bank 0. Safe to repeat
+; and without a card: only the table in internal RAM decides what is freed.
+_p65_unload:
+    STZ p65_valid
+    LDA #BANK_OWNER_P65
+    JSR _ex_release
+    STZ _ex_bank
+    STZ $C080
+    RTS
 
 ; A = present requirements, C = unsupported by this machine.
 requirements:
@@ -64,7 +79,7 @@ _p65_run:
     CMP p65_header+7
     BCC @bad
     JSR compare_header
-    BNE @bad
+    BNE @stale
     LDA p65_header+20
     JSR requirements
     BCS @end
@@ -74,6 +89,8 @@ _p65_run:
     STA os_ptr+1
     LDA p65_header+12
     JMP _ex_call
+@stale:
+    JSR _p65_unload         ; bank 0 no longer holds the loaded image
 @bad:
     SEC
 @end:
@@ -194,6 +211,10 @@ begin:
     LDA _ex_count
     CMP pending+7
     jcc invalid
+    LDA #BANK_OWNER_P65     ; last check; nothing has been changed until here
+    LDX pending+7
+    JSR _ex_reserve
+    jcs invalid
     STZ p65_valid
     STZ bank
     STZ rd_dst
@@ -347,25 +368,26 @@ _p65_sd:
     JSR _sd_open
     BCS invalid
     JSR read_sd
-    BCS @fail
+    BCS @reject
     JSR begin
-    BCS @fail
+    BCS @reject
 @block:
     JSR append
     LDA index
     CMP count
-    BNE @fail
+    BNE @abort
     JSR read_sd
-    BCS @fail
+    BCS @abort
     CPX #0
     BNE @block
     JSR check
-    BCS @fail
+    BCS @abort
     LDA #1
     JSR _sd_io
-    BCS restore
-    BRA commit
-@fail:
+    BCC commit
+@abort:                         ; the old program has been overwritten
+    JSR _p65_unload
+@reject:                        ; nothing has been changed
     LDA #1
     JSR _sd_io
     SEC
@@ -516,6 +538,10 @@ _p65_serial:
     JSR _acia_putc
     JMP commit
 @abort:
+    LDA count               ; set once begin() has given up the old program
+    BEQ @cancel
+    JSR _p65_unload
+@cancel:
     LDA #$18
     JSR _acia_putc
     JSR _acia_putc
@@ -536,8 +562,5 @@ compare_header:
     CPY #64
     BNE @next
 @restore:
-    STA $C080,X
-    BEQ @done
-    STZ p65_valid
-@done:
+    STA $C080,X             ; keeps Z: set when the headers match
     RTS

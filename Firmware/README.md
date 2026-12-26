@@ -115,20 +115,23 @@ the detected capacity (0–7 or 0–31). `XINFO` probes the card and shows the
 current bank and detected bank count in hexadecimal, for example `00/08` for
 128 KiB or `00/20` for 512 KiB. It then shows either `NO P65` or the
 validated image's name and hex metadata in header byte order. A count of `00`
-means the probe failed. `XTEST` erases all detected banks only after `Y`; `N` cancels.
+means the probe failed. `XDEL` unloads the P65 program and releases its banks
+without clearing EXRAM. `XTEST` is refused with `?EXRAM IN USE` while any bank
+is owned; otherwise it erases all detected banks only after `Y`, and `N` cancels.
 The confirmation ignores CR/LF, and any other key repeats the prompt.
 If the test fails after confirmation, check that EXRAM is attached.
 The EXRAM profile includes these commands and the `XINFO` field order
 in `HELP` (also `?`).
 The EXRAM profile probes at boot; the reversible probe is not a full memory
-test. P65 images larger than the detected capacity are rejected before
-loading. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
+test. P65 images larger than the detected capacity, or needing a bank that
+another owner holds, are rejected before loading. A soft `RESET` or
+`OS_SHELL` unloads the program too. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 [P65 format](../docs/p65/P65_FILE_FORMAT.md) and [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
 At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
 The standard build leaves 1053 bytes between the end of RODATA (`$FAE2`)
-and the jump table at `$FF00`. The compact EXRAM build leaves 4657 bytes there
-and the all-options build 2110. Its extended jump table ends at `$FF98`, and
+and the jump table at `$FF00`. The compact EXRAM build leaves 4515 bytes there
+and the all-options build 1968. Its extended jump table ends at `$FF98`, and
 ROMTAIL follows it, below the vectors. EXRAM profile BSS ends at `$1517`
 (compact) or `$1590` (all options), below application working RAM at `$1800`.
 No new zero-page locations are reserved;

@@ -108,6 +108,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Firmware/tests/test_exram_copy.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_p65_lifecycle.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --map output/firmware/appartus_os_exram.map --listing output/firmware/appartus/exram/appartus_basic.lst
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --mhz 4

@@ -146,6 +146,8 @@ def test_capacity(cli, rom, banks):
             assert studio.send(frame(1, oversized[:128])).startswith(b"\x18\x18")
             assert studio.command("read-bank 0 8000 128")["hex"] == before
             assert b"SHORT" in studio.send("XINFO\r")
+            assert b"?EXRAM IN USE" in studio.send("XTEST\r", 1000000)
+            assert b"EXRAM OK" in studio.send("XDEL\r")
             assert b"ERASE ALL EXRAM?" in studio.send("XTEST\r", 1000000)
             assert b"EXRAM OK" in confirm_exram_test(studio, b"Y")
     finally:
@@ -172,7 +174,7 @@ def test(cli, rom, full):
         for command in ("HELP", "?"):
             help_text = studio.send(command + "\r", 1000000)
             assert b"HELP VER DIR" in help_text and help_text.endswith(b"> "), help_text
-            assert b"XLOAD file|SERIAL XRUN XBANK 0-31 XTEST XINFO\r\n" in help_text, help_text
+            assert b"XLOAD file|SERIAL XRUN XDEL XBANK 0-31 XTEST XINFO\r\n" in help_text, help_text
             assert b"XINFO (hex):" in help_text and b"XHELP" not in help_text, help_text
         retired_help = studio.send("XHELP\r", 1000000)
         assert b"?EXRAM/P65 ERROR" in retired_help, retired_help
@@ -191,9 +193,8 @@ def test(cli, rom, full):
         assert b"?EXRAM" in studio.send("XBANK 32\r")
         assert b"?EXRAM" in studio.send("XBANK 000000001\r")
 
-        result = studio.send("XTEST\r\n", 1000000)
-        assert result.endswith(b"ERASE ALL EXRAM? Y/N\r\n"), result
-        assert b"Cancel." in studio.send(b"N", 1000000)
+        result = studio.send("XTEST\r", 1000000)
+        assert b"?EXRAM IN USE" in result and b"ERASE" not in result, result
         assert b"BANKDEMO" in studio.send("XINFO\r", 1000000)
 
         start(studio)
@@ -214,6 +215,9 @@ def test(cli, rom, full):
         assert studio.send(b"\x04").startswith(b"\x18\x18")
         assert b"?EXRAM" in studio.send("XRUN\r")
 
+        result = studio.send("XTEST\r\n", 1000000)
+        assert result.endswith(b"ERASE ALL EXRAM? Y/N\r\n"), result
+        assert b"Cancel." in studio.send(b"N", 1000000)
         studio.send("XTEST\r", 1000000)
         result = studio.send(b"Z", 1000000)
         assert result == b"ERASE ALL EXRAM? Y/N\r\n", result

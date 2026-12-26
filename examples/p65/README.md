@@ -12,10 +12,12 @@
 
 The program uses a one-bank image and preserves the two bytes it temporarily
 tests at `$BFFE-$BFFF`. It verifies API rejection of an invalid bank and address.
-The contents of detected EXRAM banks 1 through the last bank are overwritten.
+The contents of detected EXRAM banks 1 through the last bank are overwritten,
+without consulting the bank ownership table.
 It also replaces the RAMDisk file `HWTEST`. Back up any data that matters and
 rename/remove an existing `HWTEST` file before starting. This is not a substitute
-for the ROM `XTEST`, which tests the entire card including the active image bank.
+for the ROM `XTEST`, which tests the entire card including bank 0. `XTEST` is
+refused while a program is loaded; unload it with `XDEL` first.
 
 ## Prepare the board
 
@@ -91,7 +93,8 @@ currently loaded image.
 Use [`irq_tick_test`](../irq_tick_test/README.md) with a stopwatch for the
 nominal 100 Hz wall-clock check; `HWTEST.P65` only checks that ticks advance.
 Repeat timing and serial tests at each supported clock/firmware pairing. Run
-`XTEST` before the application test and confirm its reported bank count.
+`XTEST` before the application test (after `XDEL` if a program is loaded) and
+confirm its reported bank count.
 
 Record the board revision, detected bank count, CPU clock, firmware profile,
 test output and any visual artifacts with the hardware results. Emulator success
