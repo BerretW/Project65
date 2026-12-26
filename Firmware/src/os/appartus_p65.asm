@@ -1,10 +1,9 @@
 .setcpu "65C02"
 .macpack longbranch
 .import _ex_probe, _ex_select, _ex_call, _ex_bank, _ex_count, _sd_open, _sd_io
-.import _tick_read, _acia_putc
+.import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
 .importzp os_ptr, rd_src, rd_dst
 .export _p65_sd, _p65_serial, _p65_run, _p65_reset, p65_valid, p65_header
-.include "../io.inc65"
 
 .segment "BSS"
 p65_valid:  .res 1
@@ -36,27 +35,25 @@ _p65_reset:
 ; A = present requirements, C = unsupported by this machine.
 requirements:
     STA index
-    AND #$DC                    ; unsupported devices and unknown bits
+    AND #$DC
     BNE @bad
     LDA index
     AND #$22
-    BEQ @ok
-    LDA $C0FF
-    CMP #$A5
-    BEQ @ok
-    CMP #$A6
-    BEQ @ok
-    CMP #$A4
-    BNE @bad
+    BEQ @ok                 ; no optional device needed
+    JSR _picovga_check
+    BCS @bad
     LDA index
     AND #$20
-    BNE @bad
+    BEQ @ok
+    JSR _sd_present
+    BCS @bad
 @ok:
     CLC
     RTS
 @bad:
     SEC
     RTS
+
 
 _p65_run:
     LDA p65_valid
@@ -380,21 +377,17 @@ receive:
     JSR _tick_read
     STA tick
 @wait:
-    LDA ACIA_STATUS
-    AND #ACIA_STATUS_RX_FULL
-    BNE @byte
+    JSR _acia_poll
+    BCC @done
     JSR _tick_read
     SEC
     SBC tick
     CMP #100
     BCC @wait
+@done:
     PLX
     RTS
-@byte:
-    LDA ACIA_DATA
-    CLC
-    PLX
-    RTS
+
 
 packet:
     JSR receive
