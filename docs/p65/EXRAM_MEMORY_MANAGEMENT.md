@@ -1,7 +1,9 @@
 # EXRAM memory management
 
-**Status: design for Phase 3. Nothing on this page except the section "What exists
-today" is implemented.** The page fixes the ownership rules and the API that
+**Status: Phase 3A, the ownership table and the four calls ALLOC, FREE, CLAIM and
+COUNT, is implemented; see [bank ownership](EXRAM_KERNEL_API.md#bank-ownership).
+`OS_BANK_COPY` and every use of the allocator (P65 loader, `XTEST`, BankBASIC,
+RAMDisk) are still design.** The page fixes the ownership rules and the API that
 BankBASIC, a RAMDisk in EXRAM and P65 programs are meant to share.
 
 ## Memory
@@ -19,9 +21,11 @@ in `_ex_bank` in internal RAM. The ROM is not banked.
 ## What exists today
 
 - `OS_EXRAM_SELECT`, `OS_EXRAM_BANK`, `OS_EXRAM_READ`, `OS_EXRAM_WRITE`,
-  `OS_EXRAM_INFO` and `OS_BANK_CALL`; see [EXRAM kernel API](EXRAM_KERNEL_API.md).
-- One owner at a time. A P65 image is always loaded to bank 0 upwards, and `XTEST`
-  destroys all banks. BASIC and the RAMDisk do not use EXRAM, so nothing can collide yet.
+  `OS_EXRAM_INFO`, `OS_BANK_CALL` and the ownership calls; see
+  [EXRAM kernel API](EXRAM_KERNEL_API.md).
+- The kernel itself claims no bank. A P65 image is still loaded to bank 0 upwards
+  without consulting the table, and `XTEST` destroys all banks. BASIC and the RAMDisk
+  do not use EXRAM.
 - No IRQ or NMI handler of the OS changes the bank.
 
 ## Rules for the allocator
@@ -37,13 +41,13 @@ in `_ex_bank` in internal RAM. The ROM is not banked.
    bank before it returns, also on error.
 5. **Interrupt handlers do not select banks.** A handler that must do so later has to save
    and restore `_ex_bank` together with the hardware selection.
-6. **Banks above the detected count are marked as used** when the OS starts, so the same
-   code serves 8 and 32 banks.
+6. **Every call is limited to the detected count**, so the same code serves 8 and 32 banks
+   and a repeated probe never rewrites the table.
 
-## Proposed calls
+## Calls
 
-The jump table has room behind `OS_EXRAM_INFO` (`$FF87-$FF89`): `$FF8A-$FFF9` holds only the
-movable `ROMTAIL` segment. Every call returns C=0 on success.
+The jump table continues behind `OS_EXRAM_INFO` (`$FF87-$FF89`); the movable `ROMTAIL`
+segment follows it. Every call returns C=0 on success. `OS_BANK_COPY` is not implemented.
 
 | Address | Call | In | Out |
 |---|---|---|---|
@@ -66,5 +70,6 @@ allocate from the highest bank downwards.
 
 ## Budget
 
-An estimate, to be checked against the linker map: about 250 bytes of ROM for the five calls
-and 33 bytes of internal RAM.
+The four implemented calls take 118 bytes of ROM and 32 bytes of internal RAM
+([details](EXRAM_KERNEL_API.md#cost)). `OS_BANK_COPY` is estimated at about 130 bytes of ROM,
+to be checked against the linker map.

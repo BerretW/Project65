@@ -128,8 +128,8 @@ loading. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 At 4 MHz with the CI toolchain, both AppartusOS images are 16 KiB.
 The standard build leaves 1053 bytes between the end of RODATA (`$FAE2`)
 and the jump table at `$FF00`. The EXRAM build leaves 469 bytes after
-`$FD2A`. Its extended jump table ends at `$FF89`, and ROMTAIL ends at
-`$FFF9`, immediately before the vectors. EXRAM profile BSS ends
+`$FD2A`. Its extended jump table ends at `$FF95`, and ROMTAIL follows it,
+below the vectors. EXRAM profile BSS ends
 at `$152A`, below application working RAM at `$1800`. No new zero-page
 locations are reserved;
 the loader borrows shell pointers while it owns the command. The normal

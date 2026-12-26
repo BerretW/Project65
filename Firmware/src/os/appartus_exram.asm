@@ -2,9 +2,14 @@
 
 .export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
+.export _ex_alloc, _ex_free, _ex_claim, _ex_owned
 .importzp os_ptr, rd_dst
 
 .segment "BSS"
+; Per bank: $00 free, else owner. Zeroed by the hardware reset start-up only, so
+; a soft RESET ($FF00) keeps it. Keep it first in this module's BSS:
+; test_exram_bank.py finds it there.
+owner_of: .res 32
 _ex_bank: .res 1
 _ex_count: .res 1
 saved0:   .res 1
@@ -94,6 +99,90 @@ _ex_call:
     RTS
 @jump:
     JMP (os_ptr)
+
+; Bank ownership. Only banks below _ex_count are visible to these calls, and
+; probing never changes the table. Owners are $01-$04 and $10-$FF.
+
+; C=1 when A is a valid owner. Preserves A, X, Y.
+owner_valid:
+    CMP #$10
+    BCS @done
+    CMP #$05
+    BCS @reserved
+    CMP #$01
+@done:
+    RTS
+@reserved:
+    CLC
+    RTS
+
+; A = owner, X = bank; C=0 when both are valid.
+owner_args:
+    JSR owner_valid
+    BCC owner_refuse
+    CPX _ex_count
+    RTS
+
+; A = owner. Returns A = the highest free bank, C=1 refused.
+_ex_alloc:
+    JSR owner_valid
+    BCC owner_refuse
+    LDX _ex_count
+@next:
+    DEX
+    BMI owner_refuse
+    LDY owner_of,X
+    BNE @next
+    STA owner_of,X
+    TXA
+    CLC
+    RTS
+
+; X = bank, A = owner; C=1 invalid or already owned.
+_ex_claim:
+    JSR owner_args
+    BCS owner_done
+    LDY owner_of,X
+    BNE owner_refuse
+    STA owner_of,X
+owner_done:
+    RTS
+owner_refuse:
+    SEC
+    RTS
+
+; X = bank, A = owner; C=1 invalid or not owned by A.
+_ex_free:
+    JSR owner_args
+    BCS owner_done
+    CMP owner_of,X
+    BNE owner_refuse
+    STZ owner_of,X
+    CLC
+    RTS
+
+; A = owner, or 0 for free banks. Returns A = number of banks, C=1 bad owner.
+_ex_owned:
+    TAY
+    BEQ @count
+    JSR owner_valid
+    BCS @count
+    LDA #0
+    BRA owner_refuse
+@count:
+    LDY #0
+    LDX _ex_count
+@next:
+    DEX
+    BMI @end
+    CMP owner_of,X
+    BNE @next
+    INY
+    BRA @next
+@end:
+    TYA
+    CLC
+    RTS
 
 ; Probe banks 0 and 8, restoring both bytes and the original bank.
 _ex_probe:

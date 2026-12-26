@@ -78,6 +78,10 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     JMP _ex_read                   ; $FF81
     JMP _ex_write                  ; $FF84
     JMP _ex_info                   ; $FF87
+    JMP _ex_alloc                  ; $FF8A
+    JMP _ex_free                   ; $FF8D
+    JMP _ex_claim                  ; $FF90
+    JMP _ex_owned                  ; $FF93
 .endif
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND

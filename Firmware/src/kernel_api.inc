@@ -152,6 +152,20 @@ OS_EXRAM_READ   = $FF81  ; X=bank, OS_ZP_OSPTR=address; returns A=byte
 OS_EXRAM_WRITE  = $FF84  ; X=bank, OS_ZP_OSPTR=address, A=byte
 OS_EXRAM_INFO   = $FF87  ; C=1 probe passed; A=8 or 32 banks (0 on failure), X=$40
 
+; Bank ownership (EXRAM build only). C=0 success, C=1 refused and nothing changes.
+; Owners are $01-$04 and $10-$FF. Banks must be below the detected count.
+; Not for interrupt handlers. See docs/p65/EXRAM_KERNEL_API.md.
+OS_BANK_ALLOC   = $FF8A  ; A=owner → A=highest free bank; clobbers X, Y
+OS_BANK_FREE    = $FF8D  ; X=bank, A=owner; keeps A, X, Y
+OS_BANK_CLAIM   = $FF90  ; X=bank, A=owner; keeps A, X; clobbers Y
+OS_BANK_COUNT   = $FF93  ; A=owner or 0 (free) → A=banks; clobbers X, Y
+
+BANK_OWNER_KERNEL  = $01
+BANK_OWNER_P65     = $02
+BANK_OWNER_BASIC   = $03  ; reserved for BankBASIC
+BANK_OWNER_RAMDISK = $04
+BANK_OWNER_APP     = $10  ; first of $10-$FF, free for applications
+
 ; ============================================================
 ; Part 3 – OS zero page variable addresses
 ; (read/write these to pass arguments to OS routines)
