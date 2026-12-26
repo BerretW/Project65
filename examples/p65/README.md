@@ -1,0 +1,98 @@
+# P65 real-hardware acceptance test
+
+`HWTEST.P65` exercises the P65/kernel boundary on a physical EXRAM build:
+
+- R6551 keyboard-to-terminal round trip (enter `K`)
+- advancing 100 Hz IRQ tick
+- RAMDisk create/replace and byte-for-byte readback at 1, 255, 255, 256,
+  257 and 1 bytes, including EOF checks
+- bank-0 EXRAM API access and full write/read verification of every other
+  detected bank
+- optional SD readback and optional PicoVGA character output
+
+The program uses a one-bank image and preserves the two bytes it temporarily
+tests at `$BFFE-$BFFF`. It verifies API rejection of an invalid bank and address.
+The contents of detected EXRAM banks 1 through the last bank are overwritten.
+It also replaces the RAMDisk file `HWTEST`. Back up any data that matters and
+rename/remove an existing `HWTEST` file before starting. This is not a substitute
+for the ROM `XTEST`, which tests the entire card including the active image bank.
+
+## Prepare the board
+
+Match `P65_CPU_MHZ` to the physical clock jumper (2, 4 or 8 MHz), connect a
+19200-baud 8N1 serial terminal, then build standard and EXRAM firmware as
+required. `REAL_HW_ACCEPTANCE.bas` runs with standard firmware. `HWTEST.P65`
+requires an EXRAM ROM with VFS enabled (`P65_ENABLE_EXRAM=1`,
+`P65_ENABLE_VFS=1`); the default EXRAM profile disables VFS and cannot run
+file-descriptor readback checks.
+
+From the repository root, run `build_p65_examples.bat`; it writes
+`output/examples/p65/HWTEST.P65` and `FULL512.P65`.
+
+## BASIC checks
+
+Upload [`REAL_HW_ACCEPTANCE.bas`](../basic/REAL_HW_ACCEPTANCE.bas) to the
+AppartusOS BASIC prompt and run it. It checks integer arithmetic, `WAIT` against
+the IRQ tick counter, serial `INPUT` and `RND`. Type `1`, then `12345` when
+prompted.
+
+Exercise BASIC persistence manually:
+
+```text
+SAVE HWTBASIC
+NEW
+LOAD HWTBASIC
+LIST
+RUN
+```
+
+Compare `LIST` with the supplied source, enter the prompted values, and repeat
+the save/load cycle to test replacement. This replaces any existing `HWTBASIC`
+file. Run [`exram512_test.bas`](../basic/exram512_test.bas) only when ready for
+a destructive whole-card test; it detects 8 or 32 banks and overwrites every
+byte of every detected bank. The ROM shell's `XTEST` is preferred because it
+also checks the active bank.
+
+## P65 checks
+
+Use the EXRAM AppartusOS build. Upload by `XLOAD SERIAL` with XMODEM-CRC or
+`XLOAD /HWTEST.P65` with an SD-capable PicoVGA, then run `XRUN`. The application
+returns to the shell with `RTS`.
+
+`ALL REQUIRED P65 TESTS PASSED` is the final serial result. A printed
+`PASS: PicoVGA output` still requires visually checking the VGA display.
+Missing PicoVGA/SD are reported as optional skips.
+
+## Optional SD fixture
+
+For the SD readback test, create `/HWTEST.TXT` in the SD card root. Its exact
+11 bytes must be ASCII `P65-SD-OK` followed by CR LF, with no BOM or final
+extra newline. If there is no SD-capable PicoVGA, the program reports a skip.
+
+## Optional-device manual checks
+
+At the BASIC prompt, with PicoVGA fitted, run:
+
+```basic
+VCLS:VCOLOR 7,0:VLOCATE 2,2:VPRINT "PICO VGA OK":VPUT 2,3,65
+```
+
+On a terminal-only board, the same command should report `?NO DEVICE`.
+For SD driver checks, use `SDDIR` and `SDLOAD /HWTEST.TXT`; without the
+SD-capable PicoVGA both should report `?SD ERROR ?NO DEVICE`.
+
+For the P65 SD fixture, use `XLOAD /HWTEST.P65` only after adding the
+`/HWTEST.TXT` fixture. `FULL512.P65` exercises a maximum-sized transfer and
+image CRC on a 32-bank card: start `XLOAD SERIAL`, send the file using
+XMODEM-CRC, check for `EXRAM OK`, then run `XRUN` and verify `HELLO FROM P65`.
+An 8-bank/128 KiB card must reject this oversized image without modifying its
+currently loaded image.
+
+Use [`irq_tick_test`](../irq_tick_test/README.md) with a stopwatch for the
+nominal 100 Hz wall-clock check; `HWTEST.P65` only checks that ticks advance.
+Repeat timing and serial tests at each supported clock/firmware pairing. Run
+`XTEST` before the application test and confirm its reported bank count.
+
+Record the board revision, detected bank count, CPU clock, firmware profile,
+test output and any visual artifacts with the hardware results. Emulator success
+does not verify electrical timing, bus integrity or physical SD behavior.
