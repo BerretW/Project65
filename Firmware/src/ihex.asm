@@ -32,242 +32,156 @@
 .importzp   ptr1
 
 .segment "BSS"
-ihex_errs:     .res 1
-ihex_cksum:    .res 1
-ihex_cnt:      .res 1
-ihex_type:     .res 1
-ihex_addrH:    .res 1
-ihex_addrL:    .res 1
-ihex_tmp:      .res 1
-ihex_ext_data: .res 1
-ihex_ext:      .res 1
-ihex_bad:      .res 1
+ihex_errs:   .res 1     ; rejected records, saturates at 255
+ihex_cksum:  .res 1     ; running sum of the current record
+ihex_type:   .res 1
+ihex_cnt:    .res 1     ; data bytes declared by the record
+ihex_tmp:    .res 1
+ihex_or:     .res 1     ; OR of all bytes of a record that is not stored
+ihex_ext:    .res 1     ; nonzero: an extended address outside 64 KiB is active
+ihex_bad:    .res 1
 
 .export _ihex_load
 
 .segment "CODE"
 
-; ============================================================
-; _ihex_load – načte Intel HEX ze sériového portu
-; ============================================================
+; Out: A = 0 OK, 1-254 number of rejected records, $FF cancelled with ESC
 _ihex_load:
-        stz ihex_errs           ; nuluj počítač chyb
-        stz ihex_ext
-
-; ---- čekáme na ':' (začátek záznamu) nebo ESC ----
-@find_colon:
-        jsr _acia_getc
-        cmp #$1B                ; ESC = přerušení
-        bne @not_esc
-        jmp @done_esc
+    stz ihex_errs
+    stz ihex_ext
+@record:
+    jsr _acia_getc
+    cmp #$1B
+    bne @not_esc
+    lda #$FF
+    rts
 @not_esc:
-        cmp #':'
-        bne @find_colon         ; ignoruj CR, LF, mezery, …
+    cmp #':'
+    bne @record
+    stz ihex_cksum
+    stz ihex_bad
+    stz ihex_or
+    jsr @rd_byte
+    sta ihex_cnt
+    tax                     ; X = remaining data bytes
+    jsr @rd_byte
+    sta ptr1+1
+    jsr @rd_byte
+    sta ptr1
+    jsr @rd_byte
+    sta ihex_type
+    cmp #1
+    beq @end_record
+    cmp #0
+    bne @other              ; only type 0 is stored
 
-; ---- nalezeno ':' – zpracování záznamu ----
-        stz ihex_cksum          ; nuluj průběžný součet
-
-        ; LL – počet datových bajtů
-        jsr @rd_byte
-        sta ihex_cnt
-
-        ; AAAA – adresa (big-endian: nejprve high)
-        jsr @rd_byte
-        sta ihex_addrH
-
-        jsr @rd_byte
-        sta ihex_addrL
-
-        ; TT – typ záznamu
-        jsr @rd_byte
-        sta ihex_type
-        stz ihex_bad
-
-        cmp #$01                ; EOF?
-        bne :+
-        jmp @eof_record
-:
-        cmp #$02                ; Extended segment address?
-        beq @extended_record
-        cmp #$04                ; Extended linear address?
-        beq @extended_record
-        cmp #$00                ; Data?
-        beq :+
-        jmp @skip_record        ; jiný typ → přeskočit datové bajty
-:
-
-; ---- záznam typu 00 (data) – pouze interní RAM $0000-$7FFF ----
-        ldx ihex_cnt
-        bne :+
-        jmp @verify
-:
-        lda ihex_ext
-        beq @check_address
-        jmp @invalid_address
-@check_address:
-        lda ihex_addrH
-        cmp #$80
-        bcc @below_8000
-        jmp @invalid_address
-@below_8000:
-        cmp #$7F
-        bne @write_record
-        clc
-        lda ihex_addrL
-        adc ihex_cnt            ; exclusive end must not exceed $8000
-        bcc @write_record
-        beq @write_record       ; exactly ending at $8000 is valid
-        jmp @invalid_address
-
-@invalid_address:
-        inc ihex_bad
-        ldx ihex_cnt
-@skip_data:
-        jsr @rd_byte
-        dex
-        bne @skip_data
-        bra @verify
-
-@write_record:
-        lda ihex_addrL
-        sta ptr1
-        lda ihex_addrH
-        sta ptr1+1
-
-        ldx ihex_cnt
-
-@data_loop:
-        jsr @rd_byte
-        sta (ptr1)
-        inc ptr1
-        bne @data_cnt
-        inc ptr1+1
-@data_cnt:
-        dex
-        bne @data_loop
-
-        bra @verify             ; → verifikace checksumu
-
-; Non-zero extended bases are outside this 16-bit V11 RAM loader.
-@extended_record:
-        stz ihex_ext_data
-        ldx ihex_cnt
-        beq @extended_check
-@extended_read:
-        jsr @rd_byte
-        ora ihex_ext_data
-        sta ihex_ext_data
-        dex
-        bne @extended_read
-@extended_check:
-        lda ihex_addrH
-        ora ihex_addrL
-        bne @extended_invalid
-        lda ihex_cnt
-        cmp #2
-        bne @extended_invalid
-        lda ihex_ext_data
-        sta ihex_ext
-        beq @verify
-@extended_invalid:
-        lda #$01
-        sta ihex_ext
-        sta ihex_bad
-        bra @verify
-
-; ---- záznam jiného typu (03, 05…) – přečíst a zahodit ----
-@skip_record:
-        ldx ihex_cnt
-        beq @verify
-@skip_loop:
-        jsr @rd_byte            ; čteme a zahazujeme (stále přičítáme do checksumu)
-        dex
-        bne @skip_loop
-        ; fall-through → @verify
-
-; ---- verifikace checksumu záznamu ----
+    ; The data must fit in $0000-$7FFF and no extended address may be active.
+    lda ihex_ext
+    bne @reject
+    lda ptr1+1
+    bmi @reject
+    txa
+    clc
+    adc ptr1
+    tay
+    lda ptr1+1
+    adc #0
+    bpl @data               ; ends below $8000
+    tya
+    beq @data               ; ends exactly at $8000
+@reject:
+    inc ihex_bad
+@other:
+    lda #1                  ; read the data, but do not store it
+    bra @start
+@data:
+    lda #0
+@start:
+    tay                     ; Y=0 store, Y=1 skip
+    txa
+    beq @data_end
+@next:
+    jsr @rd_byte
+    cpy #0
+    bne @skip
+    sta (ptr1)
+    inc ptr1
+    bne @count
+    inc ptr1+1
+    bra @count
+@skip:
+    ora ihex_or
+    sta ihex_or
+@count:
+    dex
+    bne @next
+@data_end:
+    lda ihex_type
+    cmp #2
+    beq @extended
+    cmp #4
+    bne @verify
+@extended:                  ; only a zero segment/linear base is supported
+    lda ihex_cnt
+    eor #2
+    ora ptr1
+    ora ptr1+1
+    ora ihex_or
+    sta ihex_ext
+    sta ihex_bad
 @verify:
-        jsr @rd_byte            ; CC – checksum bajt (přičte se k ihex_cksum)
-        lda ihex_cksum          ; výsledný součet musí být 0
-        bne @cksum_err
-        lda ihex_bad
-        bne @cksum_err
-        lda #'.'
-        jsr _acia_putc          ; záznam OK
-        jmp @find_colon         ; další záznam
+    jsr @rd_byte
+    lda ihex_cksum
+    ora ihex_bad
+    beq @good
+    jsr @count_error
+    lda #'X'
+    bra @report
+@good:
+    lda #'.'
+@report:
+    jsr _acia_putc
+    jmp @record
 
-@cksum_err:
-        lda #'X'
-        jsr _acia_putc          ; chyba checksumu
-        inc ihex_errs           ; počítej chybu
-        bne @cksum_next         ; ne $FF → pokračuj
-        dec ihex_errs           ; saturace: zpět na $FE+1=$FF … undo wrap
-@cksum_next:
-        jmp @find_colon
+@end_record:
+    jsr @rd_byte
+    lda ihex_cksum
+    beq @finish
+    jsr @count_error
+@finish:
+    jsr _acia_put_newline
+    lda ihex_errs
+    rts
 
-; ---- záznam typu 01 (EOF) ----
-@eof_record:
-        ; EOF záznam má LL=00; přečteme checksum bajt a ověříme
-        jsr @rd_byte            ; CC
-        lda ihex_cksum
-        beq @eof_ok
-        inc ihex_errs           ; chyba v EOF záznamu
-        bne @eof_ok
-        dec ihex_errs           ; saturace
-@eof_ok:
-        lda #$0D                ; CR+LF před návratem
-        jsr _acia_putc
-        lda #$0A
-        jsr _acia_putc
-        lda ihex_errs           ; A=0 OK, A!=0 chyby
-        rts
+@count_error:
+    inc ihex_errs
+    bne @counted
+    dec ihex_errs
+@counted:
+    rts
 
-@done_esc:
-        lda #$FF                ; ESC – přerušení
-        rts
-
-
-; ============================================================
-; @rd_byte – přečte 2 ASCII hex znaky z ACIA → bajt v A
-; Přičítá výsledek do ihex_cksum (průběžný checksum).
-; Ničí: A, ihex_tmp
-; ============================================================
+; Read two hex digits into A and add them to the checksum. Preserves X and Y.
+; A character that is not a hex digit rejects the whole record.
 @rd_byte:
-        jsr _acia_getc
-        jsr @hex_nib            ; A = hodnota prvního nibblu (0–15)
-        asl
-        asl
-        asl
-        asl
-        sta ihex_tmp            ; uložíme high nibble × 16
-        jsr _acia_getc
-        jsr @hex_nib            ; A = hodnota druhého nibblu (0–15)
-        and #$0F
-        ora ihex_tmp            ; A = plný bajt
-        pha                     ; uložíme bajt na zásobník
-        clc
-        adc ihex_cksum          ; přičteme k průběžnému checksumu
-        sta ihex_cksum
-        pla                     ; vrátíme bajt
-        rts
-
-
-; ============================================================
-; @hex_nib – převede ASCII hex znak v A na hodnotu 0–15
-; Vstup:  A = '0'–'9' nebo 'A'–'F' nebo 'a'–'f'
-; Výstup: A = 0–15
-; ============================================================
-@hex_nib:
-        cmp #'a'                ; lowercase?
-        bcc @upper_or_digit
-        and #$DF                ; lowercase → uppercase (clear bit 5)
-@upper_or_digit:
-        cmp #'A'
-        bcc @digit              ; < 'A' → '0'–'9'
-        sec
-        sbc #'A' - 10           ; 'A'→10, 'B'→11, …, 'F'→15
-        rts
-@digit:
-        sec
-        sbc #'0'                ; '0'→0, …, '9'→9
-        rts
+    jsr @rd_nib
+    asl
+    asl
+    asl
+    asl
+    sta ihex_tmp
+    jsr @rd_nib
+    ora ihex_tmp
+    pha
+    clc
+    adc ihex_cksum
+    sta ihex_cksum
+    pla
+    rts
+@rd_nib:
+    jsr _acia_getc
+    jsr _hex_nib
+    bcc @valid
+    inc ihex_bad
+@valid:
+    and #$0F
+    rts

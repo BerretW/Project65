@@ -20,9 +20,8 @@
 					          .export _acia_getc
                     .export _acia_put_newline
                     .export _acia_scan
+                    .export _acia_poll
                     .export _acia_print_nl
-                    .export _acia_getline
-                    .importzp os_ptr, rd_size_lo
 
                     .code
 
@@ -83,88 +82,26 @@ _acia_print_nl:  JSR     _acia_puts
                  JMP     _acia_put_newline
 
 
-; char acia_getc()
-; Wait until a character was reveiced and return it
-; @out A The received character
-_acia_getc:
-@wait_rxd_full:     lda ACIA_STATUS
+; Non-blocking receive that can tell a received NUL from "nothing waiting".
+; @out C=0 and A=byte, or C=1 when the receiver is empty. X and Y preserved.
+_acia_poll:         lda ACIA_STATUS
                     and #ACIA_STATUS_RX_FULL
-                    beq @wait_rxd_full
+                    eor #ACIA_STATUS_RX_FULL
+                    cmp #1
+                    bcs @empty
                     lda ACIA_DATA
+@empty:             rts
+
+; char acia_getc()
+; Wait until a character was received and return it
+; @out A The received character
+_acia_getc:         jsr _acia_poll
+                    bcs _acia_getc
                     rts
 
-_acia_scan:         lda ACIA_STATUS           ;nacte status ACIA
-                    and #ACIA_STATUS_RX_FULL  ;porovna status s RX_full bitem
-                    beq @end                  ;pokud je vysledek 0 skoci na @end, pokud ne tak pokracuje
-                    lda ACIA_DATA             ;nacte do A data z ACIA
-                    RTS                       ;vyskočí z podprogramu
-@end:               LDA #$00                   ;načte 0 do A
-                    RTS                       ;vyskočí z podprogramu
-
-; Shared line editor.
-; os_ptr=target, rd_size_lo=max length, A=1 uppercase.
-; C=1 on overflow; A=$1B on ESC; otherwise C=0 and target is NUL terminated.
-_acia_getline:
-                    TAX
-                    STZ tmp1
-                    LDY #0
-@loop:
-                    JSR _acia_getc
-                    CMP #$1B
-                    BEQ @esc
-                    CMP #$0D
-                    BEQ @done
-                    CMP #$0A
-                    BEQ @loop
-                    CMP #$7F
-                    BEQ @backspace
-                    CMP #$08
-                    BEQ @backspace
-                    CPY rd_size_lo
-                    BCC @store
-                    LDA #1
-                    STA tmp1
-                    BRA @loop
-@store:
-                    CPX #0
-                    BEQ @store_raw
-                    CMP #'a'
-                    BCC @upper_done
-                    CMP #'z'+1
-                    BCS @upper_done
-                    AND #$DF
-@upper_done:
-@store_raw:
-                    STA (os_ptr),Y
-                    JSR _acia_putc
-                    INY
-                    BRA @loop
-@backspace:
-                    CPY #0
-                    BEQ @loop
-                    DEY
-                    LDA #$08
-                    JSR _acia_putc
-                    LDA #' '
-                    JSR _acia_putc
-                    LDA #$08
-                    JSR _acia_putc
-                    BRA @loop
-@esc:
-                    LDY #0
-                    LDA #0
-                    STA (os_ptr),Y
-                    JSR _acia_put_newline
-                    LDA #$1B
-                    CLC
-                    RTS
-@done:
-                    LDA #0
-                    STA (os_ptr),Y
-                    JSR _acia_put_newline
-                    CLC
-                    LDA tmp1
-                    BEQ @normal
-                    SEC
-@normal:
-                    RTS
+; char acia_scan()
+; @out A The received character, or 0 when nothing is waiting
+_acia_scan:         jsr _acia_poll
+                    bcc @received
+                    lda #0
+@received:          rts
