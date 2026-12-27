@@ -459,8 +459,18 @@ void Uploader::processP65() {
         stage_ = Stage::P65Result;
         timer_->start(15000);
     }
-    if (pending_.contains("EXRAM OK"))
+    if (pending_.contains("EXRAM OK")) {
         finish(true, "P65 validated and loaded. Use XRUN to start it.");
+        return;
+    }
+    // A missing dependency, an interface conflict or a failing init is reported
+    // only after the transfer, as a line starting with "?".
+    const auto error = pending_.startsWith('?') ? 0 : pending_.indexOf("\n?") + 1;
+    if (!pending_.startsWith('?') && error == 0) return;
+    const auto end = pending_.indexOf('\r', error);
+    if (end >= 0)
+        finish(false, "AppartusOS did not load the module: "
+                   + QString::fromLatin1(pending_.mid(error, end - error)));
 }
 
 void Uploader::process() {

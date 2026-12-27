@@ -1,0 +1,217 @@
+# P65 system modules
+
+Kernel ABI 3 loads drivers, libraries and services next to applications. Modules
+publish numbered **interfaces**, other modules and programs call them without
+knowing which slot or bank they are in, and the kernel tracks who depends on
+whom. The calling convention, shell commands and lifecycle are in the
+[application ABI](P65_APPLICATION_ABI.md); the image layout is in the
+[file format](P65_FILE_FORMAT.md). This needs the EXRAM firmware.
+
+## Extension table
+
+Header `$3E` points to a table in logical bank 0 (0 = the module has none). The
+kernel reads it from the module's bank whenever it needs it; nothing is copied to
+fixed RAM.
+
+```asm
+    .byte 1, E, R               ; table version 1, 0-8 exports, 0-8 requirements
+    ; E exports, ascending by ID
+    .byte id, version, bank     ; bank = logical bank of the routine
+    .addr routine               ; $8000-$BFFF
+    ; R requirements, ascending by ID
+    .byte id, minimum_version
+```
+
+IDs are `$01-$FE`, versions are non-zero and IDs within one list must ascend.
+An invalid table, or a routine outside the image, refuses the load.
+
+| Rule | Result of breaking it |
+|---|---|
+| One resident provider per interface ID | `?IFACE IN USE`, the new module is removed |
+| Every requirement has a resident provider with at least that version | `?MISSING IFACE`: load providers first |
+
+Because providers must be loaded first, dependency cycles cannot occur. A
+module may require and export nothing.
+
+| Interface IDs | Use |
+|---|---|
+| `$10-$1F` | [block devices](#block-device-interface-version-1); `$10` = floppy drive 0 (`FDC.P65`), `$1F` = the test driver `TESTDRV.P65` |
+| `$40` | the example library `TESTLIB.P65` |
+
+## Calling an interface
+
+```asm
+    JSR OS_IFACE_CALL           ; $FFA8
+    .byte $40, 1                ; interface ID, minimum version
+    ; execution continues here, in the caller's bank
+```
+
+A, X, Y and the flags pass to the provider routine and back, with the same
+stack, bank and nesting rules as [`OS_MOD_CALL`](P65_APPLICATION_ABI.md#calls-between-banks).
+The provider is looked up **on every call**, so there is no handle that could go
+stale after `XDEL` and reload. With no suitable provider the call returns C=1,
+A = `MOD_ERR_IFACE` (`$F3`), X and Y unchanged.
+
+`OS_IFACE_FIND` (`$FFA5`): A = ID, Y = minimum version → C=0, X = module ID,
+A = version of the provider; C=1, A = `MOD_ERR_IFACE`.
+
+The provider runs with its own banks mapped, so it cannot see the caller's
+EXRAM window. Pass data in registers or in fixed RAM. Do not call interfaces
+from interrupt handlers.
+
+`OS_MOD_UNLOAD` (`$FFAB`): X = module ID → C=0, or C=1 with `MOD_ERR_ID`
+(`$F0`), `MOD_ERR_INUSE` (`$F4`, running or on the call chain),
+`MOD_ERR_DEPEND` (`$F5`, required by another module), `MOD_ERR_SHUTDOWN`
+(`$F6`) or `MOD_ERR_BUSY` (`$F7`, called during init, shutdown or a load).
+
+## Init and shutdown
+
+Header `$3A` (init) and `$3C` (shutdown) are routines in logical bank 0;
+0 = none. Both are entered with A = module ID, X = Y = 0, C = 0, bank 0 and
+must end with `RTS`.
+
+| Routine | When | C=1 means |
+|---|---|---|
+| init | after the image is loaded and verified, before the module is published | the load fails with `?INIT FAILED` and the module is removed |
+| shutdown | on `XDEL` / `OS_MOD_UNLOAD`, after all checks | the module stays (`?REFUSED`) |
+
+- Init runs once per load, not after a soft reset: module RAM keeps its state,
+  and a driver should recover if its hardware was reset.
+- A module's own interfaces are not visible during its init. It may call
+  interfaces of other modules (declare them as requirements).
+- Init and shutdown cannot load or unload modules.
+- Shutdown should release scratch banks it allocated with its own owner and put
+  the hardware into a safe state. It is not called on reset, after a damaged
+  image, or when the hardware RESET button is used.
+
+A module keeps private data in its own banks (writable SRAM). It persists until
+the module is removed.
+
+## Block device interface, version 1
+
+Interface IDs `$10-$1F`, one per device (constants in
+[`kernel_api.inc`](../../Firmware/src/kernel_api.inc)). Call with X = function
+and A/Y = address of a 10-byte request in fixed RAM.
+
+| Offset | Field |
+|---:|---|
+| 0 | unit |
+| 1 | status (output of `BLK_STATUS`) |
+| 2 | LBA, 32 bit |
+| 6 | sector count |
+| 7 | buffer address |
+| 9 | flags: bit 0 `BLK_F_KEEP` = keep the motor on for a following request |
+
+| X | Function | Effect |
+|---:|---|---|
+| 0 | `BLK_INFO` | buffer ← sector size (word), sector count (dword), flags (`BLK_INFO_RO`, `BLK_INFO_REMOVABLE`), 0 |
+| 1 | `BLK_READ` | read `count` sectors from `LBA` into the buffer |
+| 2 | `BLK_WRITE` | write sectors (optional; may return unsupported) |
+| 3 | `BLK_STATUS` | request status byte ← `BLK_ST_READY`, `BLK_ST_MEDIA`, `BLK_ST_WP` |
+| 4 | `BLK_RESET` | reset the device and recalibrate |
+
+C=0, A=0 on success; C=1, A = error:
+
+| A | Error |
+|---:|---|
+| 1 | bad function, count or address |
+| 2 | unsupported |
+| 3 | no media |
+| 4 | timeout |
+| 5 | read error (CRC, missing sector) |
+| 6 | LBA range |
+| 7 | write protected |
+| 8 | no such unit |
+
+The request and the buffer must lie in `$0200-$7FFF` (not in the EXRAM
+window). The provider may change the request. `OS_ZP_OSPTR` is clobbered. A
+status of C=0 with no media bit is not an error.
+
+```asm
+request: .byte 0, 0             ; unit, status
+         .dword 0               ; LBA 0
+         .byte 1                ; one sector
+         .word $1A00            ; buffer
+         .byte 0
+
+    ; copy the request to fixed RAM first, e.g. $1800
+    LDA #<$1800
+    LDY #>$1800
+    LDX #BLK_READ
+    JSR OS_IFACE_CALL
+    .byte IFACE_FLOPPY, 1
+    BCS error                   ; A = BLK_ERR_* or MOD_ERR_IFACE
+```
+
+## Floppy driver FDC.P65
+
+[`fdc.asm`](../../examples/p65/fdc.asm) is a `DRIVER` exporting interface `$10`
+version 1 for drive 0 of an [82077AA card](../../hardware/Karty/FDC_82077AA.md)
+at `$C0E0`, with 1.44 MB media.
+
+- **Read only:** `BLK_WRITE` returns `BLK_ERR_UNSUPPORTED`; `BLK_INFO` reports
+  `BLK_INFO_RO | BLK_INFO_REMOVABLE`, 2880 sectors of 512 bytes.
+- **Init** only resets the controller and checks the `$90` version byte. It does
+  not touch the disk, so it loads with an empty drive. Without a controller it
+  fails (`?INIT FAILED`).
+- `BLK_READ` takes 1-63 sectors. A CRC or missing-sector error is tried up to
+  three times, recalibrating between attempts. Every wait has a timeout; a stuck
+  controller is reset.
+- Polled, non-DMA; interrupts are disabled only while one sector (about 8 ms,
+  shorter than a tick period) is transferred.
+- The motor stops after each request unless `BLK_F_KEEP` is set. `XDEL` turns it
+  off.
+
+[`fdctest.asm`](../../examples/p65/fdctest.asm) (`FDCTEST.P65`, requires `$10`)
+is a read-only check: it prints the driver module, status and sector count, reads
+LBA 0, 18 and 2879, compares a repeated read, checks three error cases, that the
+selected bank and the module list are unchanged, and ends with
+`FDCTEST PASSED`. It never writes to the disk.
+
+```text
+XLOAD SERIAL        ; FDC.P65     -> 1 DRV 01 FDC
+XLIST
+XINFO FDC           ; EXP 10 01
+XLOAD SERIAL        ; FDCTEST.P65
+XRUN FDCTEST        ; ... FDCTEST PASSED
+XDEL FDC            ; ?IN USE, FDCTEST needs it
+XDEL FDCTEST
+XDEL FDC
+XMAP                ; all banks free again
+```
+
+`FDCLOAD.P65` is the separate [floppy P65 loader](../../examples/p65/README.md#floppy-loader-82077aa);
+it requires `FDC.P65` and reads the disk through the block interface.
+
+The driver has been tested against the 82077AA model in Studio
+(`fdc on`, `fdc insert disk.img` in the CLI), **not on real hardware**.
+
+## Writing a module
+
+1. Reserve the 64-byte header (`.segment "HEADER"`, `.res 64`) and link bank 0
+   with [`p65_bank0.cfg`](../../Firmware/config/p65_bank0.cfg).
+2. Put the extension table and routines in bank 0.
+3. Pack it, giving the type and addresses:
+
+```powershell
+python .\tools\p65pack.py --name MYLIB --type library --entry-bank 0 `
+  --entry-address 0x8040 --init-address 0x8043 --shutdown-address 0x8046 `
+  --extension-table 0x8049 .\MYLIB.P65 .\mylib.bin
+```
+
+A module (any type) still needs a valid entry address; libraries point it at a
+routine that returns C=1. The packer sets the minimum kernel ABI to 3 for
+everything except a plain application.
+
+Reference modules built by
+[`build_examples.py`](../../examples/p65/build_examples.py):
+
+| Image | Type | Shows |
+|---|---|---|
+| [`TESTLIB.P65`](../../examples/p65/testlib.asm) | LIBRARY | export `$40`, init, private state |
+| [`MODCLIENT.P65`](../../examples/p65/modclient.asm) | APP | requirement `$40`, `OS_IFACE_FIND`/`CALL`, optional `$1F` |
+| [`TESTDRV.P65`](../../examples/p65/testdrv.asm) | DRIVER | block interface `$1F` without hardware |
+| [`FDC.P65`](../../examples/p65/fdc.asm) | DRIVER | floppy driver, `$10` |
+
+Modules are native code with full access to the machine; load only code you
+trust.

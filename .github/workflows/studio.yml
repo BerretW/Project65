@@ -100,7 +100,6 @@ jobs:
           foreach ($name in 'default', 'full') {
             Write-Output "::group::Build and test the $name EXRAM profile"
             if ($name -eq 'full') {
-              $env:P65_ENABLE_AUTO = '1'
               $env:P65_ENABLE_VFS = '1'
               $env:P65_ENABLE_PACK = '1'
             }
@@ -116,6 +115,7 @@ jobs:
             Invoke-Test Firmware/tests/test_p65_lifecycle.py --cli $cli --rom $rom --map $map --examples output/examples/p65 @hwtest
             Invoke-Test Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_resident.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
+            Invoke-Test Firmware/tests/test_modules.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
             Invoke-Test Firmware/tests/test_sprite_game.py --cli $cli --rom $rom --map $map --listing $lst/appartus_basic.lst
             Invoke-Test Firmware/tests/test_irq_tick.py --cli $cli --rom $rom --mhz 4
             if ($name -eq 'full') {

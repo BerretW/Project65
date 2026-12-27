@@ -67,6 +67,7 @@ without quotes. Byte strings are contiguous hexadecimal pairs.
 | `load-p65 PATH` | Validate and copy into EXRAM; report entry without changing PC or firmware metadata |
 | `read-bank BANK ADDRESS COUNT` | Inspect a physical bank without switching it |
 | `sd-import-p65 /NAME.P65 PATH` | Add a new root file to an idle volatile SD image |
+| `fdc on\|off\|insert PATH\|eject\|wp 0\|1\|fail LBA COUNT` | Optional polled 82077AA model at `$C0E0` with one read-only 1.44 MB drive (test aid, not cycle accurate; `fail` injects data CRC errors) |
 | `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
 | `serial-send HEX` | Queue bytes for the emulated ACIA input |
 | `serial-read COUNT` | Remove up to COUNT bytes of ACIA output; returns `hex` |

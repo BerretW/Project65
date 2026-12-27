@@ -1,0 +1,595 @@
+; FDC.P65: 82077AA floppy driver. Block interface $10 version 1 (kernel_api.inc)
+; for drive 0, 1.44 MB media, read only. Polled, non-DMA; initialization never
+; touches the media. Interrupts are masked only while a sector is transferred.
+.setcpu "65C02"
+.macpack longbranch
+.include "kernel_api.inc"
+
+FDC_DOR   = $C0E2
+FDC_MSR   = $C0E4
+FDC_FIFO  = $C0E5
+FDC_CCR   = $C0E7
+DOR_IDLE  = $0C                 ; controller enabled, motors off
+DOR_MOTOR = $1C                 ; drive 0 selected, motor on
+SECTORS   = 2880                ; 80 cylinders, 2 heads, 18 sectors
+MAX_COUNT = 63                  ; more cannot fit below $8000
+INFO_SIZE = 8
+
+.segment "HEADER"
+    .res 64
+
+.segment "CODE"
+    jmp  no_entry               ; $8040: a driver is not a program
+    jmp  init                   ; $8043
+    jmp  shutdown               ; $8046
+    .byte 1, 1, 0               ; $8049: one export, no requirements
+    .byte IFACE_FLOPPY, 1, 0
+    .addr block_call
+
+no_entry:
+    sec
+    rts
+
+; C=1 (XLOAD reports "?INIT FAILED") when no 82077AA answers.
+init:
+    cld
+    jmp  reset_controller
+
+shutdown:
+    jsr  motor_off
+    clc
+    rts
+
+; X = function, A/Y = request. C=0, A=0; C=1, A = BLK_ERR_*.
+block_call:
+    php
+    cld
+    jsr  dispatch
+    bcs  @failed
+    plp
+    clc
+    lda  #0
+    rts
+@failed:
+    plp
+    sec
+    rts
+
+dispatch:
+    cpy  #$02
+    bcc  bad_request
+    cpy  #$7F
+    bcc  @copy
+    bne  bad_request
+    cmp  #<($8000-BLK_REQ_SIZE+1)
+    bcs  bad_request
+@copy:
+    sta  OS_ZP_OSPTR
+    sty  OS_ZP_OSPTR+1
+    ldy  #BLK_REQ_SIZE-1
+:
+    lda  (OS_ZP_OSPTR),y
+    sta  request,y
+    dey
+    bpl  :-
+    cpx  #BLK_RESET+1
+    bcs  bad_request
+    lda  request+BLK_REQ_UNIT
+    beq  :+
+    lda  #BLK_ERR_ABSENT
+    sec
+    rts
+:
+    txa
+    asl  a
+    tax
+    jsr  @jump
+    php
+    pha
+    lda  request+BLK_REQ_FLAGS
+    and  #BLK_F_KEEP
+    bne  :+
+    jsr  motor_off
+:
+    pla
+    plp
+    rts
+@jump:
+    jmp  (functions,x)
+
+functions:
+    .addr do_info, do_read, do_write, do_status, do_reset
+
+bad_request:
+    lda  #BLK_ERR_REQUEST
+    sec
+    rts
+
+do_write:
+    lda  #BLK_ERR_UNSUPPORTED
+    sec
+    rts
+
+do_info:
+    lda  request+BLK_REQ_BUFFER+1
+    cmp  #$02
+    bcc  bad_request
+    cmp  #$7F
+    bcc  :+
+    bne  bad_request
+    lda  request+BLK_REQ_BUFFER
+    cmp  #<($8000-INFO_SIZE+1)
+    bcs  bad_request
+:
+    lda  request+BLK_REQ_BUFFER
+    sta  OS_ZP_OSPTR
+    lda  request+BLK_REQ_BUFFER+1
+    sta  OS_ZP_OSPTR+1
+    ldy  #INFO_SIZE-1
+:
+    lda  info,y
+    sta  (OS_ZP_OSPTR),y
+    dey
+    bpl  :-
+    clc
+    rts
+info:
+    .word 512
+    .dword SECTORS
+    .byte BLK_INFO_RO | BLK_INFO_REMOVABLE, 0
+.assert * - info = INFO_SIZE, error, "info size"
+
+do_reset:
+    jsr  reset_controller
+    bcs  :+
+    jmp  prepare
+:
+    lda  #BLK_ERR_TIMEOUT
+    rts
+
+; Ready, media present and write protect, written to the request.
+do_status:
+    jsr  prepare
+    bcs  @done
+    lda  #$04                   ; SENSE DRIVE STATUS
+    jsr  send
+    bcs  @done
+    lda  #0
+    jsr  send
+    bcs  @done
+    jsr  fdc_result
+    bcs  timeout
+    sta  st3
+    lda  #$4A                   ; READ ID: hangs without media
+    jsr  send
+    bcs  @done
+    lda  #0
+    jsr  send
+    bcs  @done
+    ldx  #BLK_ST_READY
+    jsr  wait_long
+    bcc  :+
+    jsr  reset_controller
+    bcs  timeout
+    ldx  #BLK_ST_READY
+    bra  @store
+:
+    jsr  fdc_results
+    bcs  timeout
+    ldx  #BLK_ST_READY
+    lda  status
+    and  #$C0
+    bne  @store
+    ldx  #BLK_ST_READY | BLK_ST_MEDIA
+    bit  st3
+    bvc  @store
+    ldx  #BLK_ST_READY | BLK_ST_MEDIA | BLK_ST_WP
+@store:
+    txa
+    ldy  #BLK_REQ_STATUS
+    sta  (OS_ZP_OSPTR),y
+    clc
+@done:
+    rts
+
+timeout:
+    jsr  reset_controller
+    lda  #BLK_ERR_TIMEOUT
+    sec
+    rts
+
+do_read:
+    ldx  request+BLK_REQ_COUNT
+    jeq  bad_request
+    cpx  #MAX_COUNT+1
+    jcs  bad_request
+    lda  request+BLK_REQ_BUFFER+1
+    cmp  #$02
+    jcc  bad_request
+    txa
+    asl  a
+    adc  request+BLK_REQ_BUFFER+1   ; C=0: count < 128
+    cmp  #$80
+    bcc  :+
+    jne  bad_request
+    lda  request+BLK_REQ_BUFFER
+    jne  bad_request
+:
+    lda  request+BLK_REQ_LBA+2
+    ora  request+BLK_REQ_LBA+3
+    bne  @range
+    clc
+    lda  request+BLK_REQ_LBA
+    sta  lba
+    adc  request+BLK_REQ_COUNT
+    tax
+    lda  request+BLK_REQ_LBA+1
+    sta  lba+1
+    adc  #0
+    bcs  @range
+    cmp  #>SECTORS
+    bcc  :+
+    bne  @range
+    cpx  #<SECTORS+1
+    bcs  @range
+:
+    lda  request+BLK_REQ_BUFFER
+    sta  buffer
+    lda  request+BLK_REQ_BUFFER+1
+    sta  buffer+1
+@sector:
+    jsr  read_sector
+    bcs  @done
+    inc  lba
+    bne  :+
+    inc  lba+1
+:
+    inc  buffer+1
+    inc  buffer+1
+    dec  request+BLK_REQ_COUNT
+    bne  @sector
+    clc
+@done:
+    rts
+@range:
+    lda  #BLK_ERR_RANGE
+    sec
+    rts
+
+; One sector at lba into buffer; CRC errors are retried after recalibrating.
+read_sector:
+    lda  #3
+    sta  tries
+@again:
+    jsr  prepare
+    bcs  @done
+    jsr  read_once
+    bcc  @done
+    cmp  #BLK_ERR_READ
+    bne  @fail
+    dec  tries
+    beq  @fail
+    stz  calibrated
+    bra  @again
+@fail:
+    sec
+@done:
+    rts
+
+read_once:
+    jsr  chs
+    jsr  seek
+    jcs  @done
+    ldx  #0
+:
+    lda  command,x
+    jsr  send
+    jcs  @done
+    inx
+    cpx  #9
+    bne  :-
+    lda  buffer
+    sta  @store0+1
+    sta  @store1+1
+    lda  buffer+1
+    sta  @store0+2
+    inc  a
+    sta  @store1+2
+    jsr  wait_long
+    jcs  @no_data
+    cmp  #$C0
+    beq  @results               ; the command failed before any data
+    php
+    sei                         ; a sector arrives in about 8 ms
+    ldx  #0
+@page0:
+    ldy  #0
+@wait0:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$E0
+    beq  @byte0
+    cmp  #$C0
+    beq  @short
+    dey
+    bne  @wait0
+    bra  @short
+@byte0:
+    lda  FDC_FIFO
+@store0:
+    sta  $FFFF,x
+    inx
+    bne  @page0
+@page1:
+    ldy  #0
+@wait1:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$E0
+    beq  @byte1
+    cmp  #$C0
+    beq  @short
+    dey
+    bne  @wait1
+    bra  @short
+@byte1:
+    lda  FDC_FIFO
+@store1:
+    sta  $FFFF,x
+    inx
+    bne  @page1
+    plp
+    jsr  fdc_results
+    jcs  timeout
+    lda  status+2               ; ST2
+    bne  @bad
+    lda  status+1               ; ST1
+    and  #$7F
+    bne  @bad
+    lda  status
+    and  #$D8
+    beq  @ok
+    cmp  #$40                   ; no TC: abnormal end at end of cylinder
+    bne  @bad
+    lda  status+1
+    cmp  #$80
+    bne  @bad
+@ok:
+    clc
+@done:
+    rts
+@short:
+    plp
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$C0
+    jne  timeout
+@results:
+    jsr  fdc_results
+    jcs  timeout
+@bad:
+    lda  #BLK_ERR_READ
+    sec
+    rts
+@no_data:                       ; no index pulses: no media
+    jsr  reset_controller
+    bcs  :+
+    lda  #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+    lda  #BLK_ERR_TIMEOUT
+    sec
+    rts
+
+; Wait up to about 1.5 s at 4 MHz for the execution or result phase.
+; C=0: A = MSR & $E0. Preserves X.
+wait_long:
+    lda  #5
+    sta  TIMEOUT_HI
+    stz  wait_mid
+    ldy  #0
+@loop:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$E0
+    beq  @done
+    cmp  #$C0
+    beq  @done
+    dey
+    bne  @loop
+    dec  wait_mid
+    bne  @loop
+    dec  TIMEOUT_HI
+    bne  @loop
+    sec
+    rts
+@done:
+    clc
+    rts
+
+; Command byte; a controller that does not take it is reset. C=1, A=BLK_ERR_*.
+send:
+    jsr  fdc_send
+    bcs  :+
+    rts
+:
+    jmp  timeout
+
+; C=1: not an 82077AA. Leaves the motor off and the head position unknown.
+reset_controller:
+    stz  calibrated
+    stz  motor
+    stz  FDC_DOR
+    lda  #1
+    jsr  delay
+    lda  #DOR_IDLE
+    sta  FDC_DOR
+    stz  FDC_CCR                ; 500 kbit/s
+    lda  #1
+    jsr  delay
+    ldx  #4
+@drain:
+    lda  #$08                   ; SENSE INTERRUPT STATUS
+    jsr  fdc_send
+    bcs  @fail
+    jsr  fdc_result
+    bcs  @fail
+    cmp  #$80
+    beq  @version
+    jsr  fdc_result
+    bcs  @fail
+    dex
+    bne  @drain
+@version:
+    lda  #$10                   ; VERSION: $90 = 82077AA
+    jsr  fdc_send
+    bcs  @fail
+    jsr  fdc_result
+    bcs  @fail
+    cmp  #$90
+    bne  @fail
+    ldx  #0
+@config:
+    lda  fdc_config_bytes,x
+    jsr  fdc_send
+    bcs  @fail
+    inx
+    cpx  #7
+    bne  @config
+    clc
+    rts
+@fail:
+    sec
+    rts
+
+motor_off:
+    lda  #DOR_IDLE
+    sta  FDC_DOR
+    stz  motor
+    rts
+
+; Motor running and head position known. C=1, A = BLK_ERR_TIMEOUT.
+prepare:
+    lda  motor
+    bne  :+
+    lda  #DOR_MOTOR
+    sta  FDC_DOR
+    lda  #8                     ; spin up, about 650 ms
+    jsr  delay
+    inc  motor
+:
+    lda  calibrated
+    bne  @done
+    lda  #$07                   ; RECALIBRATE
+    jsr  send
+    bcs  @exit
+    lda  #0
+    jsr  send
+    bcs  @exit
+    lda  #$0C
+    jsr  delay
+    jsr  sense_seek
+    jcs  timeout
+    cmp  #0
+    jne  timeout
+    stz  cylinder
+    inc  calibrated
+@done:
+    clc
+@exit:
+    rts
+
+; C=0: A = present cylinder after a completed seek.
+sense_seek:
+    lda  #$08
+    jsr  fdc_send
+    bcs  @done
+    jsr  fdc_result
+    bcs  @done
+    and  #$F8
+    cmp  #$20
+    bne  @fail
+    jmp  fdc_result
+@fail:
+    sec
+@done:
+    rts
+
+; lba -> command cylinder, head, sector.
+chs:
+    lda  lba
+    ldx  lba+1
+    ldy  #0                     ; cylinder
+@cylinder:
+    cpx  #0
+    bne  :+
+    cmp  #36
+    bcc  @head
+:
+    sec
+    sbc  #36
+    bcs  :+
+    dex
+:
+    iny
+    bra  @cylinder
+@head:
+    sty  command+2
+    ldx  #0
+    cmp  #18
+    bcc  :+
+    sbc  #18
+    inx
+:
+    inc  a
+    sta  command+4
+    sta  command+6              ; EOT = this sector
+    stx  command+3
+    txa
+    asl  a
+    asl  a
+    sta  command+1              ; head, drive 0
+    rts
+
+seek:
+    lda  command+2
+    cmp  cylinder
+    beq  @done
+    lda  #$0F
+    jsr  send
+    bcs  @exit
+    lda  command+1
+    jsr  send
+    bcs  @exit
+    lda  command+2
+    jsr  send
+    bcs  @exit
+    lda  #$06
+    jsr  delay
+    jsr  sense_seek
+    jcs  timeout
+    cmp  command+2
+    jne  timeout
+    sta  cylinder
+@done:
+    clc
+@exit:
+    rts
+
+.include "fdc_core.inc65"
+
+command:                        ; READ DATA, MFM
+    .byte $46, $00, $00, $00, $00, $02, $00, $1B, $FF
+request:    .res BLK_REQ_SIZE
+status      = FDC_ST0
+FDC_ST0:    .res 7              ; ST0 ST1 ST2 C H R N
+st3:        .res 1
+TIMEOUT_HI: .res 1
+wait_mid:   .res 1
+motor:      .res 1
+calibrated: .res 1
+cylinder:   .res 1
+lba:        .res 2
+buffer:     .res 2
+tries:      .res 1

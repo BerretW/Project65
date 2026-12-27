@@ -1,0 +1,99 @@
+; 82077AA polling primitives, shared by the FDC.P65 driver and the standalone
+; FDC.hex loader. The includer defines FDC_MSR, FDC_FIFO, TIMEOUT_HI (1 byte)
+; and FDC_ST0 (7 result bytes).
+
+; Send one command byte; carry set on timeout. X preserved.
+fdc_send:
+    pha
+    stz  TIMEOUT_HI
+    ldy  #$00
+wait_send:
+    lda  FDC_MSR
+    and  #$C0
+    cmp  #$80
+    beq  send_ready
+    dey
+    bne  wait_send
+    dec  TIMEOUT_HI
+    bne  wait_send
+    pla
+    sec
+    rts
+send_ready:
+    pla
+    sta  FDC_FIFO
+    clc
+    rts
+
+; Read result-phase byte, not execution data.
+fdc_result:
+    stz  TIMEOUT_HI
+    ldy  #$00
+wait_result:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$C0
+    beq  result_ready
+    dey
+    bne  wait_result
+    dec  TIMEOUT_HI
+    bne  wait_result
+    sec
+    rts
+result_ready:
+    lda  FDC_FIFO
+    clc
+    rts
+
+; Read execution-phase byte. Do not consume result if execution ended.
+fdc_data:
+    stz  TIMEOUT_HI
+    ldy  #$00
+wait_data:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$E0
+    beq  data_ready
+    cmp  #$C0
+    beq  data_timeout
+    dey
+    bne  wait_data
+    dec  TIMEOUT_HI
+    bne  wait_data
+data_timeout:
+    sec
+    rts
+data_ready:
+    lda  FDC_FIFO
+    clc
+    rts
+fdc_results:
+    ldx  #$00
+result_loop:
+    jsr  fdc_result
+    bcs  L_1C7C
+    sta  FDC_ST0,x
+    inx
+    cpx  #$07
+    bne  result_loop
+    clc
+L_1C7C:
+    rts
+
+; Approx. 82 ms per A unit at 4 MHz.
+delay:
+    ldx  #$00
+delay_middle:
+    ldy  #$00
+delay_inner:
+    dey
+    bne  delay_inner
+    dex
+    bne  delay_middle
+    dec  a
+    bne  delay
+    rts
+
+; CONFIGURE followed by SPECIFY: FIFO and non-DMA mode.
+fdc_config_bytes:
+    .byte $13,$00,$17,$00,$03,$DF,$03

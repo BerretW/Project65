@@ -1,5 +1,6 @@
-; FDC.P65: the floppy loader is linked for internal RAM, so copy it out of the
-; EXRAM window. FDC.P65 itself stays resident; its loads never overwrite it.
+; FDCLOAD.P65: the block-device build of the floppy loader is linked for
+; internal RAM, so copy it out of the EXRAM window. Requires FDC.P65 (floppy
+; block interface $10). Its loads never overwrite resident modules.
 .setcpu "65C02"
 
 SRC = $80           ; application zero page
@@ -10,6 +11,12 @@ LOADER_ENTRY = $1800
     .res 64
 
 .segment "CODE"
+    jmp  start
+
+    .byte 1, 0, 1       ; $8043 extension table: no exports, one requirement
+    .byte $10, 1        ; floppy block device, version 1
+
+start:
     lda  #<image
     sta  SRC
     lda  #>image
@@ -31,5 +38,5 @@ copy:
     jmp  LOADER_ENTRY   ; its RTS returns straight to XRUN
 
 image:
-    .incbin "p65_fdc_loader.bin"
+    .incbin "p65_fdcload.bin"
 image_end:

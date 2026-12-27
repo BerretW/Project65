@@ -6,7 +6,8 @@
 `XMAP` bank map (Phase 3D, [XMAP](EXRAM_KERNEL_API.md#bank-map-xmap)), the
 [RAMDisk in EXRAM](#ramdisk-in-exram) (Phase 4A), the reclaimed
 [internal RAM](#internal-ram) (Phase 4B) and
-[resident P65 modules](#p65-modules) (Phase 5A). BankBASIC is still design.**
+[resident P65 modules](#p65-modules) (Phase 5A) with drivers, libraries and
+services ([Phase 5B](P65_MODULE_GUIDE.md)). BankBASIC is still design.**
 The page fixes the ownership rules and the API that BankBASIC, the RAMDisk and P65
 programs share.
 
@@ -64,6 +65,9 @@ segment follows it. Every call returns C=0 on success.
 | `$FF9C` | `OS_MOD_BANK` | X=module, A=logical bank | A=physical bank, X=owner |
 | `$FF9F` | `OS_P65_LOAD` | A/X=[source table](P65_APPLICATION_ABI.md#loader-sources) | A=module ID, or C=1 and A=error |
 | `$FFA2` | `OS_MOD_CURRENT` | — | A=running module ID |
+| `$FFA5` | `OS_IFACE_FIND` | A=interface ID, Y=minimum version | X=module ID, A=version, or C=1 |
+| `$FFA8` | `OS_IFACE_CALL` | inline interface ID and minimum version | [provider's registers](P65_MODULE_GUIDE.md#calling-an-interface) |
+| `$FFAB` | `OS_MOD_UNLOAD` | X=module ID | C=1 and A=error |
 
 `OS_BANK_COPY` writes only to a bank owned by the caller and reads from any bank. Between
 banks it stages 128 bytes in its own internal RAM buffer
@@ -219,6 +223,13 @@ also drops `RENUM` (1275 bytes, together with 36 bytes of BSS), so its free ROM
 grows by 56 bytes and BSS shrinks by 53 bytes. The standard ROM is
 byte-identical to the previous release, and zero page is unchanged.
 
+Phase 5B (system modules: interfaces, dependencies, init/shutdown, ABI 3) costs
+1040 bytes of ROM and 24 bytes of BSS in profiles B and C; the module system
+itself ([`appartus_modsys.asm`](../../Firmware/src/os/appartus_modsys.asm)) is
+about 1 KiB. Profile D no longer fits `AUTO` (310 bytes, 13 bytes of BSS) with
+it, so its free ROM drops by 730 bytes. The standard ROM is unchanged, and so is
+zero page.
+
 Totals per profile (linker maps; free ROM counts every unused region of the
 16 KiB image):
 
@@ -226,9 +237,9 @@ Totals per profile (linker maps; free ROM counts every unused region of the
 |---|---:|---:|---:|
 | Minimal (`build_minimal.bat`) | 13810 | 8 (+41 DATA) | 46 |
 | Standard (A) | 5589 | 4017 | 74 |
-| Compact EXRAM (B) | 2353 | 4405 | 74 |
-| EXRAM + VFS (C) | 1758 | 4465 | 74 |
-| EXRAM, all options except `RENUM` (D) | 896 | 4492 | 74 |
+| Compact EXRAM (B) | 1313 | 4429 | 74 |
+| EXRAM + VFS (C) | 718 | 4489 | 74 |
+| EXRAM, all options except `AUTO`, `RENUM` (D) | 166 | 4503 | 74 |
 
 The limits of cooperative ownership are listed with the
 [manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).

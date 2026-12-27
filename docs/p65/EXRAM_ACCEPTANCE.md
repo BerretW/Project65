@@ -14,7 +14,7 @@ RAMDisk (`FORMAT`, or the RESET button).
 2. Run `build_p65_examples.bat`. It writes `COUNTER.P65`, `BANKDEMO.P65`,
    `HELLO.P65`, `EXRTEST.P65`, `HWTEST.P65` and `FULL512.P65` to
    `output/examples/p65`. Images from before kernel ABI 2 are refused with
-   `?OLD P65 (V1)`.
+   `?OLD P65 (V1)`. System modules (sections 10 and 11) need kernel ABI 3.
 3. Connect a 19200 8N1 terminal that can send files with XMODEM-CRC.
 4. For SD tests, copy the `.P65` files to the root of the card and create
    `HWTEST.TXT` there with exactly 11 bytes: `P65-SD-OK` and CR LF.
@@ -275,6 +275,131 @@ Without the card (power off first): `FORMAT`, `Y`, `FREE` shows `Free: $1EF0`,
 `GO 5E00` answers `?Args.`, and a BASIC program stops accepting lines with
 `?PROG FULL` near 12 KiB.
 
+## 10. System modules (Phase 5B)
+
+Needs a 512 KiB card and the profile D ROM. Build the examples with
+`build_p65_examples.bat` (`TESTLIB.P65`, `MODCLIENT.P65`, `TESTDRV.P65`). Press
+the RESET button first. "Load X" means `XLOAD SERIAL` and send `X.P65`. The size
+bytes in `XINFO` depend on the build.
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | load `MODCLIENT` | `?MISSING IFACE` |
+| 2 | load `TESTLIB`, `MODCLIENT`, `TESTDRV` | `1 LIB 01 TESTLIB`, `2 APP 01 MODCLIENT`, `3 DRV 01 TESTDRV`, each with `EXRAM OK` |
+| 3 | `XLIST` | the same three lines |
+
+4. `XINFO MODCLIENT`:
+
+   ```text
+   00/20
+   2 APP 01 MODCLIENT
+    01 9B 01 00 00 00 40 80 03 00 @ 01
+   REQ 40 01 @1
+   ```
+
+5. `XRUN MODCLIENT`:
+
+   ```text
+   TESTLIB MODULE 01 VERSION 01 BANK 00
+   02+03=05 CALL 01
+   10+20=30 CALL 02
+   TESTDRV SECTOR 03: 03 02 01 00
+   EXRAM OK
+   ```
+
+6. `XDEL TESTLIB`: `?IN USE`. `XDEL TESTDRV`: `EXRAM OK`.
+7. `XRUN MODCLIENT`:
+
+   ```text
+   TESTLIB MODULE 01 VERSION 01 BANK 00
+   02+03=05 CALL 03
+   10+20=30 CALL 04
+   TESTDRV NOT LOADED
+   EXRAM OK
+   ```
+
+8. `RESET`, `XLIST`: `1 LIB 01 TESTLIB` and `2 APP 01 MODCLIENT`. `XRUN
+   MODCLIENT` continues with `CALL 05` and `CALL 06` (init did not run again).
+9. `XDEL ALL`: `EXRAM OK`. `XMAP`: `FREE: 20 USED: 00`, every bank `:00`.
+
+## 11. Floppy driver (real 82077AA card)
+
+**Never run on physical hardware yet; the output below is from Studio's model.**
+Fit the [FDC card](../../hardware/Karty/FDC_82077AA.md) at `$C0E0` (with the
+fixes of its section 4), a 3.5" HD drive as unit 0 and a 4 MHz clock, together
+with the 512 KiB EXRAM card. Prepare a 1.44 MB FAT12 floppy (formatted on a PC,
+so sector 0 ends in `55 AA`) with `TESTLIB.P65` as the only `.P65` file in the
+root directory. Nothing writes to the disk.
+
+1. Without the FDC card (or with it removed, power off): load `FDC` answers
+   `?INIT FAILED` and `XLIST` shows `NO P65`.
+2. With the card and an empty drive, press the RESET button, load `FDC`:
+   `1 DRV 01 FDC`, `EXRAM OK`. `XINFO FDC`:
+
+   ```text
+   00/20
+   1 DRV 01 FDC
+    01 C3 04 00 00 00 40 80 03 01 @ 00
+   EXP 10 01
+   ```
+
+3. Load `FDCTEST` (`2 APP 01 FDCTEST`), `XRUN FDCTEST`, drive still empty:
+
+   ```text
+   FDCTEST READ ONLY
+   DRIVER MODULE 01 VERSION 01
+   STATUS 01 NO MEDIA
+   SECTOR 0200 COUNT 00000B40
+   RECALIBRATE OK
+   NO MEDIA READ 03
+   ERRORS 06 08 01
+   BANK RESTORED
+   OTHER MODULES UNCHANGED
+   FDCTEST PASSED
+   EXRAM OK
+   ```
+
+4. Insert the prepared disk (not write protected), `XRUN FDCTEST`:
+
+   ```text
+   FDCTEST READ ONLY
+   DRIVER MODULE 01 VERSION 01
+   STATUS 03 MEDIA
+   SECTOR 0200 COUNT 00000B40
+   RECALIBRATE OK
+   READ 0000 OK SIGNATURE 55AA
+   READ 0012 OK
+   READ 0B3F OK
+   REPEAT 0000 IDENTICAL
+   ERRORS 06 08 01
+   BANK RESTORED
+   OTHER MODULES UNCHANGED
+   FDCTEST PASSED
+   EXRAM OK
+   ```
+
+5. Write protect the disk, `XRUN FDCTEST`: the same, but
+   `STATUS 07 MEDIA WRITE PROTECTED`. Remove the protection.
+6. The motor and drive LED must be off after every run.
+7. `XDEL FDC`: `?IN USE`. `XDEL FDCTEST`, `XDEL FDC`: `EXRAM OK` each. `XMAP`:
+   every bank free.
+8. Load `FDC`, `FDCLOAD`, then `XRUN FDCLOAD`:
+
+   ```text
+   P65 FLOPPY LOADER
+    # NAME          SIZE (HEX)
+   1 TESTLIB .P65 0000006B
+   SELECT 1-9, 0=EXIT:
+   ```
+
+   Type `1`: `CRC OK - LOADED. MODULE 3` and `EXRAM OK`. The size depends on the
+   build.
+9. `XLIST`: `1 DRV 01 FDC`, `2 APP 01 FDCLOAD`, `3 LIB 01 TESTLIB`.
+   `XDEL ALL`: `EXRAM OK`.
+10. Repeat steps 4 and 8 several times, also with other disks. Record every
+    `READ ... ERROR nn` or `FDC ERROR: nn` line; the prototype showed CRC errors
+    with EXRAM fitted (section 8 of the FDC document).
+
 ## Known limitations
 
 - **Ownership is cooperative and code is not sandboxed.** Nothing in hardware
@@ -293,3 +418,6 @@ Without the card (power off first): `FORMAT`, `Y`, `FREE` shows `Free: $1EF0`,
 - The 128 KiB card mirrors banks 8–31 onto 0–7. The kernel calls refuse bank
   numbers 8 and higher, but direct register writes reach the mirrored memory.
 - Interrupt handlers must not leave another bank selected.
+- Modules run with full access to the machine. Their shutdown routine does not
+  run on the RESET button.
+- The module system and the FDC driver have only been verified in Studio.

@@ -1,11 +1,12 @@
-# P65 application ABI, version 2
+# P65 application ABI, version 3
 
-Kernel ABI 2 keeps up to eight programs resident. This page covers the
-[module lifecycle](#lifecycle), [entry and return](#entry-and-return),
-[calls between banks](#calls-between-banks), [memory rules](#memory-rules), the
-[loader source interface](#loader-sources) and the
-[plan for further module types](#future-module-types). The image layout is in
-[P65_FILE_FORMAT.md](P65_FILE_FORMAT.md).
+Kernel ABI 3 keeps up to eight modules resident: applications, drivers,
+libraries and services. This page covers the [module lifecycle](#lifecycle),
+[entry and return](#entry-and-return), [calls between banks](#calls-between-banks),
+[memory rules](#memory-rules), the [loader source interface](#loader-sources)
+and [module types](#module-types). Interfaces, dependencies, init/shutdown and
+the block device contract are in the [module guide](P65_MODULE_GUIDE.md); the
+image layout is in [P65_FILE_FORMAT.md](P65_FILE_FORMAT.md).
 
 ## Lifecycle
 
@@ -28,11 +29,11 @@ banks need not be contiguous.
 
 | Shell command | Effect |
 |---|---|
-| `XLOAD SERIAL`, `XLOAD /GAME.P65` | load into a free slot; prints `n APP bb NAME` and `EXRAM OK` |
-| `XLIST` | one line per module: ID, type, bank count (hex), name |
-| `XRUN [id\|name]` | run a module; without an argument the most recently loaded one |
-| `XDEL id\|name\|ALL` | remove one module, or all of them |
-| `XINFO [id\|name]` | selected/detected banks and the list, or one module in detail |
+| `XLOAD SERIAL`, `XLOAD /GAME.P65` | load into a free slot and run its init; prints `n TYPE bb NAME` and `EXRAM OK` |
+| `XLIST` | one line per module: ID, type (`APP`, `DRV`, `LIB`, `SVC`), bank count (hex), name |
+| `XRUN [id\|name]` | run an application; without an argument the most recently loaded one |
+| `XDEL id\|name\|ALL` | run shutdown and remove one module, or all of them |
+| `XINFO [id\|name]` | selected/detected banks and the list, or one module in detail with its `EXP` and `REQ` interfaces |
 | `XMAP` | owner of every physical bank |
 
 A name is matched without regard to case. If several modules have it, the
@@ -44,21 +45,31 @@ anything changes, when the header is invalid, the hardware is missing
 (`?EXRAM/P65 ERROR`), all slots are used (`?NO FREE SLOT`), there are not
 enough free banks (`?NOT ENOUGH BANKS`) or the image is version 1
 (`?OLD P65 (V1)`). A transfer that fails later (cancel, timeout, read error,
-early end, wrong CRC) releases only the banks claimed for it. In every case the
-selected bank is restored.
+early end, wrong CRC) releases only the banks claimed for it. The entry, init,
+shutdown and extension table addresses are checked once the image is stored;
+then the loader checks interfaces (`?IFACE IN USE`, `?MISSING IFACE`) and calls
+init (`?INIT FAILED`). Every failure removes only the new module. In every case
+the selected bank is restored.
 
 `XRUN` refuses a module whose banks or header changed since the load (missing
-bank, different magic or CRC field) and removes it. It does not recompute the
-CRC of the code, so a program that writes its own banks keeps its changes: they
-are its persistent data. A module whose hardware has since disappeared is
-refused but kept.
+bank, different magic or CRC field) and removes it, without calling shutdown.
+It does not recompute the CRC of the code, so a program that writes its own
+banks keeps its changes: they are its persistent data. A module whose hardware
+has since disappeared is refused but kept. Drivers, libraries and services are
+refused by `XRUN`.
+
+`XDEL` refuses a module that is running or on the call chain, or that another
+resident module requires (`?IN USE`), and a shutdown that returns C=1
+(`?REFUSED`). `XDEL ALL` removes users before providers, asks each shutdown
+once and keeps what refused (and everything it requires); it then prints
+`?REFUSED`.
 
 ### Reset
 
 | Event | Effect |
 |---|---|
-| Soft `RESET` (`$FF00`), `OS_SHELL` | ready and running modules stay; a running one becomes ready; an unfinished load is removed; scratch banks (`$02`) are freed; bank 0 is selected |
-| Hardware RESET button, power-on | the registry and the ownership table are cleared; no module survives |
+| Soft `RESET` (`$FF00`), `OS_SHELL` | ready and running modules stay; a running one becomes ready; an unfinished load (also one still in init) is removed; scratch banks (`$02`) are freed; bank 0 is selected. No shutdown is called |
+| Hardware RESET button, power-on | the registry and the ownership table are cleared; no module survives and no shutdown is called |
 
 The SRAM keeps its contents, but after a hardware reset the kernel treats all of
 it as free.
@@ -83,6 +94,9 @@ mask and decimal mode and frees the `$02` scratch banks. Leaving through
 
 Only one program runs at a time; there is no multitasking. A program may call
 resident modules (including itself) with `OS_MOD_CALL`.
+
+Init and shutdown routines are entered the same way (bank 0, `A` = module ID);
+see the [module guide](P65_MODULE_GUIDE.md#init-and-shutdown).
 
 ## Calls between banks
 
@@ -128,6 +142,16 @@ X = owner; or C=1, A = `MOD_ERR_*`. Y is preserved. Use it for
 meant for banks a program allocated itself. Never assume that logical bank *n*
 is physical bank *n*.
 
+### Interfaces and unloading
+
+| Entry | Contract |
+|---|---|
+| `OS_IFACE_FIND` (`$FFA5`) | A = interface ID, Y = minimum version → C=0, X = module ID, A = version; C=1, A = `MOD_ERR_IFACE` |
+| `OS_IFACE_CALL` (`$FFA8`) | `JSR` + `.byte id, minimum version`; like `OS_MOD_CALL` into the current provider |
+| `OS_MOD_UNLOAD` (`$FFAB`) | X = module ID; shutdown and remove → C=0, or C=1 and A = `MOD_ERR_*` |
+
+Details and examples are in the [module guide](P65_MODULE_GUIDE.md).
+
 ## Memory rules
 
 - Keep persistent data in the module's own banks. They are untouched by other
@@ -167,42 +191,29 @@ source: .byte flags             ; 0 or P65_SOURCE_PADDED
 bank. `P65_SOURCE_PADDED` ignores bytes beyond the declared size (XMODEM pads);
 otherwise the stream length must match it exactly. The call returns C=0 and the
 new module ID in A, or C=1 and `P65_ERR_IMAGE` (1), `P65_ERR_LEGACY` (2),
-`P65_ERR_SLOTS` (3) or `P65_ERR_BANKS` (4). The
+`P65_ERR_SLOTS` (3), `P65_ERR_BANKS` (4), `P65_ERR_CONFLICT` (5),
+`P65_ERR_DEPEND` (6), `P65_ERR_INIT` (7) or `P65_ERR_BUSY` (8). The
 [floppy loader](../../examples/p65/p65_fdc_loader.asm) is a working example. The
-loader is not reentrant.
+loader is not reentrant: init, shutdown and source routines cannot load or
+unload (`P65_ERR_BUSY`, `MOD_ERR_BUSY`).
 
-## Future module types
+## Module types
 
-Version 2 reserves the fields below; none of this is implemented, and the loader
-currently accepts only `APP`.
-
-| Type | ID | Intended use |
+| Type | ID | Use |
 |---|---:|---|
-| `APP` | 1 | foreground application (implemented) |
+| `APP` | 1 | foreground application, started by `XRUN` |
 | `DRIVER` | 2 | hardware driver exporting a device interface |
 | `LIBRARY` | 3 | shared routines |
-| `BASIC_EXT` | 4 | BASIC keywords and functions |
+| `BASIC_EXT` | 4 | reserved for BASIC keywords; the loader refuses it |
 | `SERVICE` | 5 | resident system service |
 
-The manager is meant to grow without changing the existing pieces:
+`DRIVER`, `LIBRARY` and `SERVICE` behave the same; the type only tells the
+user what a module is for. Any type may export and require interfaces and have
+init and shutdown.
 
-- **Handles:** the module ID is stable while loaded. A future generation byte
-  per slot can detect a reused ID; callers must not cache physical banks.
-- **Init and shutdown:** header `$3A` and `$3C` become entry points in logical
-  bank 0, called through the call gate after a successful load and before
-  removal. A failing init removes the module; a shutdown may refuse removal.
-- **Exported services:** the extension table at `$3E` will describe jump-table
-  entries with an interface ID and version. A driver registry (character or
-  block device: OPEN/READ/CLOSE, matching the loader source) and a BASIC keyword
-  registry will store module ID + logical bank + address and call them with
-  `OS_MOD_CALL`.
-- **Dependencies:** the same table will name required interfaces; a load is
-  refused when one is missing, and `XDEL` refuses a module that others use.
-- **Boot:** optional modules may be loaded from SD at startup through the same
-  loader. The system must stay usable with only the serial terminal, so no
-  module may be required to boot.
-- **Interrupts:** drivers needing interrupt service will need a dedicated,
-  reentrant entry; `OS_MOD_CALL` is not usable from an ISR.
+Not implemented: BASIC extensions, autoloading modules at boot and interrupt
+service entries (`OS_MOD_CALL` is not usable from an ISR). The system stays
+usable with only the serial terminal; no module is required to boot.
 
 The EXRAM hardware bit describes a requirement for writable expansion memory,
 not a mandatory encoding for the P65 format. Images without it can be prepared

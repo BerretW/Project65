@@ -103,6 +103,7 @@ public:
     void enableSpriteProtocol(bool enabled);
     void enableVolatilePgaSd(std::uint32_t sectorCount = 131072);
     void addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes);
+    Fdc82077& fdc() { return board_.fdc(); }
     void clearVideoLog();
     std::vector<VideoWrite> videoLog(std::size_t limit) const;
     std::vector<SpriteCommand> spriteLog(std::size_t limit) const;

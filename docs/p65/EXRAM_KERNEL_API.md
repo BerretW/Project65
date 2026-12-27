@@ -21,6 +21,8 @@ The optional EXRAM build of AppartusOS adds these calls (see
 | `OS_MOD_BANK` (`$FF9C`) | X=module (0=current), A=logical bank; A=physical bank, X=owner |
 | `OS_P65_LOAD` (`$FF9F`) | A/X=[source table](P65_APPLICATION_ABI.md#loader-sources); A=module ID |
 | `OS_MOD_CURRENT` (`$FFA2`) | A=running module ID, 0=none |
+| `OS_IFACE_FIND` (`$FFA5`), `OS_IFACE_CALL` (`$FFA8`) | find or call the provider of an [interface](P65_MODULE_GUIDE.md#calling-an-interface) |
+| `OS_MOD_UNLOAD` (`$FFAB`) | X=module; shutdown and remove it |
 
 The EXRAM firmware probes at startup, on `XINFO`, `XTEST`, and before loading
 or running a P65 image. `OS_EXRAM_INFO` also reprobes; select and access calls

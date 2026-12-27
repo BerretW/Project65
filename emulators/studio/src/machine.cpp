@@ -103,6 +103,7 @@ std::span<const std::uint8_t> Machine::romImage() const { return board_.romImage
 void Machine::reset() {
     board_.resetVideo();
     board_.resetExramBank();
+    board_.fdc().connect(board_.fdc().connected());
     board_.setCycleCount(cpu_->cycles);
     watchHit_.reset();
     watchpointsArmed_ = false;

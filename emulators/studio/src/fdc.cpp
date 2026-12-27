@@ -1,0 +1,140 @@
+#include "p65/fdc.hpp"
+
+namespace p65 {
+
+namespace {
+constexpr std::uint8_t dorEnable = 0x04, dorMotor0 = 0x10;
+
+std::size_t commandLength(std::uint8_t first) {
+    switch (first) {
+    case 0x08: case 0x10: return 1;
+    case 0x07: case 0x04: case 0x4a: return 2;
+    case 0x03: case 0x0f: return 3;
+    case 0x13: return 4;
+    case 0x46: return 9;
+    default: return 1;
+    }
+}
+}
+
+void Fdc82077::connect(bool connected) {
+    connected_ = connected;
+    dor_ = 0;
+    reset();
+}
+
+void Fdc82077::insert(std::vector<std::uint8_t> image) {
+    image_ = std::move(image);
+    connected_ = true;
+}
+
+void Fdc82077::reset() {
+    command_.clear();
+    data_.clear();
+    result_.clear();
+    hung_ = false;
+    seekDone_ = false;
+    pending_ = 0;
+}
+
+std::uint8_t Fdc82077::peek(std::uint16_t reg) const {
+    switch (reg & 7) {
+    case 2: return dor_;
+    case 4:
+        if (!(dor_ & dorEnable)) return 0x00;
+        if (hung_) return 0x10;
+        if (!data_.empty()) return 0xf0;
+        if (!result_.empty()) return 0xd0;
+        return command_.empty() ? 0x80 : 0x90;
+    case 5:
+        if (!data_.empty()) return data_.front();
+        return result_.empty() ? 0x00 : result_.front();
+    default: return 0x00;
+    }
+}
+
+std::uint8_t Fdc82077::read(std::uint16_t reg) {
+    const auto value = peek(reg);
+    if ((reg & 7) == 5 && !hung_) {
+        if (!data_.empty()) data_.pop_front();
+        else if (!result_.empty()) result_.pop_front();
+    }
+    return value;
+}
+
+void Fdc82077::write(std::uint16_t reg, std::uint8_t value) {
+    if ((reg & 7) == 2) {
+        const bool wasEnabled = dor_ & dorEnable;
+        dor_ = value;
+        if (!(value & dorEnable)) reset();
+        else if (!wasEnabled) {
+            reset();
+            pending_ = 4;               // drive polling raises one per drive
+        }
+        return;
+    }
+    if ((reg & 7) != 5 || (peek(4) & 0xc0) != 0x80) return;
+    command_.push_back(value);
+    if (command_.size() >= commandLength(command_.front())) {
+        execute();
+        command_.clear();
+    }
+}
+
+void Fdc82077::execute() {
+    const bool motor = dor_ & dorMotor0;
+    switch (command_[0]) {
+    case 0x08:                          // SENSE INTERRUPT STATUS
+        if (pending_) {
+            result_ = {static_cast<std::uint8_t>(0xc0 | (4 - pending_)), cylinder_};
+            --pending_;
+        } else if (seekDone_) {
+            result_ = {0x20, cylinder_};
+            seekDone_ = false;
+        } else result_ = {0x80};
+        break;
+    case 0x10: result_ = {0x90}; break;
+    case 0x07: cylinder_ = 0; seekDone_ = true; break;
+    case 0x0f: cylinder_ = command_[2]; seekDone_ = true; break;
+    case 0x04:                          // ST3
+        result_ = {static_cast<std::uint8_t>(0x28 | (writeProtected_ ? 0x40 : 0)
+                                             | (cylinder_ ? 0 : 0x10) | (command_[1] & 7))};
+        break;
+    case 0x4a:
+        if (image_.empty() || !motor) { hung_ = true; break; }
+        result_ = {static_cast<std::uint8_t>(command_[1] & 7), 0, 0, cylinder_,
+                   static_cast<std::uint8_t>((command_[1] >> 2) & 1), 1, 2};
+        break;
+    case 0x46: readData(); break;
+    case 0x03: case 0x13: break;
+    default: result_ = {0x80}; break;
+    }
+}
+
+void Fdc82077::readData() {
+    if (image_.empty() || !(dor_ & dorMotor0)) { hung_ = true; return; }
+    const std::uint8_t drive = command_[1], c = command_[2], h = command_[3],
+                       r = command_[4], n = command_[5], eot = command_[6];
+    const auto fail = [&](std::uint8_t st1, std::uint8_t st2) {
+        result_ = {static_cast<std::uint8_t>(0x40 | (drive & 7)), st1, st2, c, h, r, n};
+    };
+    if (c != cylinder_ || c >= 80 || h > 1 || h != ((drive >> 2) & 1) || n != 2
+        || !r || r > 18 || eot < r || eot > 18) {
+        fail(0x04, 0x00);               // no data
+        return;
+    }
+    for (std::uint8_t sector = r; sector <= eot; ++sector) {
+        const std::uint32_t lba = (c * 2u + h) * 18u + sector - 1;
+        const std::size_t offset = std::size_t(lba) * 512;
+        for (std::size_t i = 0; i < 512; ++i)
+            data_.push_back(offset + i < image_.size() ? image_[offset + i] : 0);
+        if (faults_ && lba == faultLba_) {
+            --faults_;
+            fail(0x20, 0x20);           // data CRC error
+            return;
+        }
+    }
+    fail(0x80, 0x00);                   // no TC: end of cylinder
+}
+
+}

@@ -27,9 +27,30 @@ prints one more, so it shows that resident data survives other programs. The
 complete physical-board procedure, with expected output, is in
 [EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md).
 
-All examples are [version 2 images](../../docs/p65/P65_FILE_FORMAT.md) and need
-kernel ABI 2. `BANKDEMO.P65` and `VGADEMO.P65` call their second logical bank
-with `OS_MOD_CALL`.
+All examples are [version 2 images](../../docs/p65/P65_FILE_FORMAT.md). Plain
+applications need kernel ABI 2; images with a type other than APP or with an
+extension table (the [system modules](#system-modules), `FDCTEST.P65` and
+`FDCLOAD.P65`) need ABI 3. `BANKDEMO.P65` and `VGADEMO.P65` call their second
+logical bank with `OS_MOD_CALL`.
+
+## System modules
+
+Drivers, libraries and services stay resident and offer numbered interfaces; see
+the [module guide](../../docs/p65/P65_MODULE_GUIDE.md) for how to write one.
+
+| Image | Source | Shows |
+|---|---|---|
+| `TESTLIB.P65` | [`testlib.asm`](testlib.asm) | library exporting `$40` |
+| `MODCLIENT.P65` | [`modclient.asm`](modclient.asm) | application requiring `$40`, optionally using `$1F` |
+| `TESTDRV.P65` | [`testdrv.asm`](testdrv.asm) | block device `$1F` without hardware |
+| `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | read-only floppy driver `$10` |
+| `FDCTEST.P65` | [`fdctest.asm`](fdctest.asm) | read-only driver test |
+| `FDCLOAD.P65` | [`p65_fdc_boot.asm`](p65_fdc_boot.asm), [`p65_fdc_loader.asm`](p65_fdc_loader.asm) | loads `.P65` files from a floppy through `FDC.P65` |
+
+Load providers before the modules that require them: `XLOAD SERIAL`
+`TESTLIB.P65`, then `MODCLIENT.P65` (otherwise `?MISSING IFACE`), then
+`XRUN MODCLIENT`. The expected output is in
+[EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md#10-system-modules-phase-5b).
 
 ## Prepare the board
 
@@ -45,22 +66,28 @@ files and `FDC.hex` to `output/examples/p65`.
 
 ## Floppy loader (82077AA)
 
-`build_examples.py` also builds the floppy loader
-[`p65_fdc_loader.asm`](p65_fdc_loader.asm) as `FDC.P65` and `FDC.hex`. It needs
-the EXRAM firmware with kernel ABI 2, an 82077AA controller at `$C0E0` and a
-1.44 MB FAT12 floppy with `.P65` files in the root directory; it lists the first
-nine. It never writes to the disk.
+`build_examples.py` builds the floppy loader
+[`p65_fdc_loader.asm`](p65_fdc_loader.asm) in two forms. Both need the EXRAM
+firmware, an 82077AA controller at `$C0E0` and a 1.44 MB FAT12 floppy with
+`.P65` files in the root directory; they list the first nine and never write to
+the disk.
 
-- `XLOAD SERIAL` (send `FDC.P65`), then `XRUN`; or `LOAD` (send `FDC.hex`), then
-  `GO 1800`.
+- `FDCLOAD.P65` reads through the [`FDC.P65` driver](../../docs/p65/P65_MODULE_GUIDE.md#floppy-driver-fdcp65):
+  `XLOAD SERIAL` (send `FDC.P65`), `XLOAD SERIAL` (send `FDCLOAD.P65`), then
+  `XRUN FDCLOAD`.
+- `FDC.hex` is the standalone version with its own controller code, for use
+  without `FDC.P65`: `LOAD` (send `FDC.hex`), then `GO 1800`. It runs with
+  interrupts disabled.
 - Select a file with `1`-`9` (`0` exits). After `CRC OK - LOADED. XRUN n`, start
-  it with `XRUN n`.
+  it with `XRUN n`. Libraries, drivers and services report `MODULE n`; they are
+  already initialised.
 - Loading goes through the kernel module manager: every file is added as a new
   module and nothing resident is replaced. Use `XDEL` to make room.
-- The loader runs with interrupts disabled and uses `$1800-$41FF`, so it
-  overwrites BASIC program storage.
+- Both copy themselves or load to `$1800` and use RAM up to `$41FF`, so they
+  overwrite BASIC program storage.
 
-The floppy path is not emulated by Studio and has not been run on hardware.
+Studio has an 82077AA model (`fdc on`, `fdc insert disk.img` in the CLI); the
+floppy path has not been run on hardware.
 
 [`fdc.bas`](../basic/fdc.bas) is a controller check from BASIC: reset, specify,
 recalibrate and read ID. It should print `ST0: 32`, `TRACK: 0` and seven result

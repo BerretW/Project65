@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from p65_format import IMAGE_SIZE_MAX, KERNEL_ABI_VERSION, build_image, parse_image
+from p65_format import IMAGE_SIZE_MAX, MODULE_TYPES, build_image, parse_image
 
 
 def _integer(value):
@@ -20,7 +20,15 @@ def main(argv=None):
     parser.add_argument("--entry-bank", type=_integer, required=True)
     parser.add_argument("--entry-address", type=_integer, required=True,
                         help="logical 6502 entry address, $8000-$BFFF")
-    parser.add_argument("--minimum-abi", type=_integer, default=KERNEL_ABI_VERSION)
+    parser.add_argument("--minimum-abi", type=_integer,
+                        help="default: 2 for a plain application, 3 for a module")
+    parser.add_argument("--type", choices=sorted(MODULE_TYPES), default="app")
+    parser.add_argument("--init-address", type=_integer, default=0,
+                        help="init routine in bank 0 (0 = none)")
+    parser.add_argument("--shutdown-address", type=_integer, default=0,
+                        help="shutdown routine in bank 0 (0 = none)")
+    parser.add_argument("--extension-table", type=_integer, default=0,
+                        help="interface table address in bank 0 (0 = none)")
     parser.add_argument("--required-hardware", type=_integer, default=0,
                         help="hardware requirement bit mask (bits 0-5)")
     parser.add_argument("--flags", type=_integer, default=0, help="reserved; must be zero in v2")
@@ -44,7 +52,9 @@ def main(argv=None):
         banks = [path.read_bytes() for path in args.banks]
         image = build_image(
             banks, args.name, args.entry_bank, args.entry_address,
-            args.minimum_abi, args.required_hardware, args.flags)
+            args.minimum_abi, args.required_hardware, args.flags,
+            MODULE_TYPES[args.type], args.init_address, args.shutdown_address,
+            args.extension_table)
         header = parse_image(image)
         args.output.write_bytes(image)
         if args.flash_output is not None:

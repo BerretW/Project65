@@ -5,6 +5,7 @@
 ; that owner, so no bank map is stored and banks need not be contiguous.
 ; Every byte of an image arrives through a source (open/read/close), so serial,
 ; SD and future drivers share the validation and allocation below.
+; Extension tables, interfaces and init/shutdown are in appartus_modsys.asm.
 ; See docs/p65/P65_APPLICATION_ABI.md.
 
 .setcpu "65C02"
@@ -14,10 +15,14 @@
 .import _ex_release, _ex_owners, _sd_open, _sd_io
 .import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
 .importzp os_ptr, rd_src, rd_dst
+.import activate, intact, map_module, restore_bank
 .export _mod_load, _mod_call, _mod_bank, _mod_get_current
-.export _mod_run, _mod_delete, _mod_unload_all, _mod_header, _p65_reset
+.export _mod_run, _mod_delete, _mod_header, _p65_reset
 .export _p65_sd, _p65_serial
-.export mod_state, mod_banks, mod_last, block
+.export mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
+.export mod_last, mod_active, mod_busy, mod_init, load_slot, signature, block
+.export gate_a, gate_x, gate_y, gate_p, gate_vec, gate_enter, gate_refuse
+.export call_entry, inline_args, end_foreground
 
 STATE_FREE    = 0
 STATE_LOADING = 1
@@ -69,11 +74,12 @@ received_any: .res 1
 tick:       .res 1
 sd_path:    .res 3              ; pointer, length
 
+mod_active: .res MOD_SLOTS      ; gate entries currently on the stack
+mod_busy:   .res 1              ; nonzero while loading or shutting down
+mod_init:   .res 1              ; ID whose init is running, else 0
+
 .segment "RODATA"
 signature:  .byte "P65C",2,64,0
-; Header bytes $38-$3F: type, interface version, init, shutdown, extensions.
-module_fields:
-    .byte P65_TYPE_APP, 1, 0,0, 0,0, 0,0
 serial_source:
     .byte P65_SOURCE_PADDED
     .word serial_open, serial_read, serial_close
@@ -86,8 +92,11 @@ sd_source:
 ; dropped and the foreground scratch banks are freed. A hardware reset has
 ; already cleared the registry and the ownership table.
 _p65_reset:
+    STZ mod_busy
+    STZ mod_init
     LDX #MOD_SLOTS-1
 @slot:
+    STZ mod_active,X
     LDA mod_state,X
     CMP #STATE_LOADING
     BNE @kept
@@ -103,13 +112,6 @@ _p65_reset:
     JSR end_foreground
     JMP _ex_probe
 
-; Remove every module, free all their banks and select bank 0.
-_mod_unload_all:
-    LDX #MOD_SLOTS-1
-@slot:
-    JSR _mod_delete
-    DEX
-    BPL @slot
 end_foreground:
     STZ mod_current
     STZ _ex_bank
@@ -171,6 +173,13 @@ requirements:
 ;   close C=0 commit, C=1 abort; C=1 on failure
 ; C=0: A = new module ID. C=1: A = P65_ERR_*. The selected bank is restored.
 _mod_load:
+    LDY mod_busy
+    BEQ @idle
+    LDA #P65_ERR_BUSY
+    SEC
+    RTS
+@idle:
+    INC mod_busy
     STA os_ptr
     STX os_ptr+1
     LDY #6
@@ -212,14 +221,9 @@ _mod_load:
     CLC
     JSR source_close
     BCS @report
-    LDX load_slot
-    LDA #STATE_READY
-    STA mod_state,X
-    INX
-    STX mod_last
-    STX load_result
-    CLC
-    BRA @done
+    JSR activate
+    STA load_result             ; module ID or P65_ERR_*
+    BCC @done
 @abort:
     SEC
     JSR source_close
@@ -233,6 +237,7 @@ _mod_load:
     PHP
     LDA load_bank
     JSR _ex_select
+    STZ mod_busy
     LDA load_result
     PLP
     RTS
@@ -272,13 +277,16 @@ begin:
     jmp refuse
 @module:
     LDY #56
-@module_byte:
-    LDA (rd_src),Y
-    CMP module_fields-56,Y
-    jne fail
+    LDA (rd_src),Y              ; type: APP, DRIVER, LIBRARY or SERVICE
+    DEC A
+    CMP #P65_TYPE_SERVICE
+    jcs fail
+    CMP #P65_TYPE_BASIC_EXT-1   ; reserved
+    jeq fail
     INY
-    CPY #64
-    BNE @module_byte
+    LDA (rd_src),Y              ; module interface version
+    CMP #1
+    jne fail
     LDY #8
     LDA (rd_src),Y
     INY
@@ -341,52 +349,7 @@ begin:
     LDY #7
     CMP (rd_src),Y
     jne fail
-    DEC A
-    TAX                         ; X = final bank
-    LDY #12
-    CMP (rd_src),Y
-    jcc fail
-    LDY #14
-    LDA (rd_src),Y
-    CMP #$80
-    jcc fail
-    CMP #$C0
-    jcs fail
-    LDY #12
-    LDA (rd_src),Y
-    BNE @bound
-    LDY #14
-    LDA (rd_src),Y
-    CMP #$80
-    BNE @bound
-    DEY
-    LDA (rd_src),Y
-    CMP #64                     ; not inside the header
-    jcc fail
-@bound:
-    LDY #12
-    TXA
-    CMP (rd_src),Y
-    BNE @hardware
-    SEC                         ; entry inside the final bank's data
-    LDY #8
-    LDA (rd_src),Y
-    SBC #1
-    INY
-    LDA (rd_src),Y
-    SBC #0
-    AND #$3F
-    ORA #$80
-    LDY #14
-    CMP (rd_src),Y
-    jcc fail
-    BNE @hardware
-    DEY                         ; left = low byte of size-1
-    LDA left
-    CMP (rd_src),Y
-    jcc fail
-@hardware:
-    LDY #20
+    LDY #20                     ; the entry is checked after loading
     LDA (rd_src),Y
     JSR requirements
     jcs fail
@@ -507,6 +470,7 @@ remaining:
 
 ; count bytes at rd_src, taking at most the declared remaining length.
 append:
+    JSR select_logical          ; the source may have selected another bank
     STZ index
 @next:
     JSR remaining
@@ -827,7 +791,12 @@ resolve:
     BCS @id
     LDA mod_state,X
     CMP #STATE_READY
-    BCC @id
+    BCS @live
+    INX
+    CPX mod_init                ; only its own init may enter a loading module
+    BNE @id
+    DEX
+@live:
     LDA tmp_bank
     CMP mod_banks,X
     BCS @bank
@@ -846,24 +815,34 @@ resolve:
     SEC
     RTS
 
+; Called after PHP and STA gate_a; A = number of parameter bytes behind the
+; caller's JSR. Saves X, Y and the pushed flags for the gate, returns past the
+; parameters and leaves them at os_ptr+1.
+inline_args:
+    STA tmp_bank
+    STX gate_x
+    STY gate_y
+    TSX
+    LDA $0103,X
+    STA gate_p
+    CLC
+    LDA $0104,X
+    STA os_ptr
+    ADC tmp_bank
+    STA $0104,X
+    LDA $0105,X
+    STA os_ptr+1
+    ADC #0
+    STA $0105,X
+    RTS
+
 ; JSR OS_MOD_CALL / .byte module (0 = current), logical bank / .addr target
 _mod_call:
     PHP
     STA gate_a
-    STX gate_x
-    STY gate_y
-    PLA
-    STA gate_p
-    TSX                         ; return past the four parameter bytes
-    LDA $0101,X
-    STA os_ptr
-    CLC
-    ADC #4
-    STA $0101,X
-    LDA $0102,X
-    STA os_ptr+1
-    ADC #0
-    STA $0102,X
+    LDA #4
+    JSR inline_args
+    PLA                         ; the flags are in gate_p
     LDY #4
     LDA (os_ptr),Y
     STA gate_vec+1
@@ -880,13 +859,28 @@ _mod_call:
 @named:
     TAX
     PLA
+    BRA gate_enter
+
+; X = slot, A = logical bank, gate_vec = target. Entry, init and shutdown:
+; A = module ID, X = Y = 0, C and D clear, I as the caller.
+call_entry:
+    PHA
+    PHP
+    PLA
+    AND #$04
+    STA gate_p
+    STZ gate_x
+    STZ gate_y
+    INX
+    STX gate_a
+    PLA
 
 ; X = module ID, A = logical bank, gate_vec = target, gate_a/x/y/p = registers.
 ; The target ends with RTS; its registers and flags are returned.
 gate_enter:
     PHX
     JSR resolve
-    BCS @refuse
+    BCS gate_refuse
     LDA gate_vec+1
     CMP #$80
     BCC @entry
@@ -901,6 +895,9 @@ gate_enter:
     TXA
     STA $C080,X
     STA _ex_bank
+    TYA
+    TAX
+    INC mod_active-1,X
     LDA gate_p
     PHA
     LDA gate_a
@@ -914,23 +911,25 @@ gate_enter:
     PHP
     PLA
     STA gate_p
+    LDX mod_current
+    DEC mod_active-1,X
     PLA
     STA mod_current
     PLA
     TAX
     STA $C080,X
     STA _ex_bank
-    BRA @return
+    BRA gate_return
 @jump:
     JMP (gate_vec)
 @entry:
     LDA #MOD_ERR_ENTRY
-@refuse:
+gate_refuse:
     PLX
     STA gate_a
     LDA #1                      ; C of the returned flags
     TSB gate_p
-@return:
+gate_return:
     LDX gate_x
     LDY gate_y
     LDA gate_p
@@ -969,65 +968,35 @@ _mod_get_current:
 ; X = slot: copy its 64-byte header to block. C=1 if its banks are gone.
 ; Preserves X.
 _mod_header:
-    PHX
-    TXA
-    ORA #MOD_OWNER
-    LDY mod_banks,X
-    DEY
-    JSR _ex_nth                 ; every bank still owned
+    JSR map_module
     BCS @done
-    LDY #0
-    JSR _ex_nth
-    TXA
-    STA $C080,X
     LDY #63
 @copy:
     LDA $8000,Y
     STA block,Y
     DEY
     BPL @copy
-    LDA _ex_bank
-    TAX
-    STA $C080,X
+    JSR restore_bank
     CLC
 @done:
-    PLX
     RTS
 
-; X = slot. Run a resident module in the foreground; C=1 when it was refused.
+; X = slot. Run a resident APP in the foreground; C=1 when it was refused.
 ; A module whose banks or header changed is removed.
 _mod_run:
     LDA mod_state,X
     CMP #STATE_READY
     BNE @bad
+    LDA mod_type,X
+    CMP #P65_TYPE_APP
+    BNE @bad
     PHX
     JSR _ex_probe
     PLX
     BCC @bad
-    JSR _mod_header
+    JSR intact
+    JSR restore_bank
     BCS @stale
-    LDY #6
-@magic:
-    LDA block,Y
-    CMP signature,Y
-    BNE @stale
-    DEY
-    BPL @magic
-    PHX
-    TXA
-    ASL A
-    ASL A
-    TAX
-    LDY #16
-@crc:
-    LDA block,Y
-    CMP mod_crc,X
-    BNE @changed
-    INX
-    INY
-    CPY #20
-    BNE @crc
-    PLX
     LDA mod_hw,X
     JSR requirements
     BCS @end
@@ -1037,18 +1006,10 @@ _mod_run:
     STA gate_vec
     LDA mod_ehi,X
     STA gate_vec+1
-    PHP
-    PLA
-    PHA                         ; the shell's flags, restored on return
-    AND #$FE                    ; entry with C=0
-    STA gate_p
-    STZ gate_x
-    STZ gate_y
+    PHP                         ; the shell's flags, restored on return
     PHX
     LDA mod_ebank,X
-    INX                         ; module ID, passed to the entry in A
-    STX gate_a
-    JSR gate_enter
+    JSR call_entry
     PLX
     LDA mod_state,X
     CMP #STATE_RUNNING
@@ -1059,8 +1020,6 @@ _mod_run:
     PLP
     CLC                         ; the program's own flags are not reported
     RTS
-@changed:
-    PLX
 @stale:
     JSR _mod_delete
 @bad:
