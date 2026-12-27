@@ -19,13 +19,18 @@ cmd_direct:
     command kw_new, _bas_cmd_new
     command kw_list, _bas_cmd_list
     command kw_load, _bas_cmd_load
+    .if !P65_BASIC_APP
     command kw_save, _bas_cmd_save
+    .endif
     command kw_sdload, _bas_cmd_sdload
     command kw_sdsave, _bas_cmd_sdsave
     command kw_clear, _bas_cmd_clear
     command kw_cont, _bas_cont
     command kw_bye, _bas_bye
 cmd_statements:
+.if P65_BASIC_APP
+    command kw_save, _bas_cmd_save
+.endif
     command kw_print, _bas_print
     command kw_if, _bas_if
     command kw_goto, _bas_goto

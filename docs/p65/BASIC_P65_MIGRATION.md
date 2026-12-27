@@ -63,7 +63,10 @@ Legacy BASIC `SAVE NAME` and `LOAD NAME` work for RAMDisk; `SDLOAD "/TEST.BAS"`
 and `SDSAVE "/TEST.BAS"` remain aliases for text source on SD. The RAMDisk
 still uses the existing binary BASIC program format and 1–8 character names
 (no extension); SD source uses text. SD overwrite confirmation is retained.
-FD0:/ and IDE0:/ are not implemented yet.
+FD0:/ text LOAD works with FDC.P65 and FAT12.P65 installed; SAVE returns
+read-only ($07). IDE0:/ requires a future filesystem provider.
+Qualified non-RAM paths use common VFS read/write. SAVE inside a running
+program is supported; an existing destination returns $06 without prompting.
 
 ## Memory and ABI
 
@@ -79,30 +82,27 @@ the latter remains byte-identical to the old build.
 | $1800–$27FF | interpreter BSS / host workspace |
 | $2800–$3FFF | BASIC program (6144 bytes including sentinel) |
 | $4100–$4EFF | arrays and strings |
-| $5000–$6800 | file staging, up to 6144 bytes plus overrun check |
+| $4000–$407F | VFS streaming buffer |
+| $5000–$67FF | staged binary program, including sentinel |
 | $8000–$BFFF | interpreter's resident bank, including P65 header |
 
 The application requires a real EXRAM card. Its fixed RAM workspace is
 cooperative and initialized on every entry; no persistent state is promised
-between runs. A read is staged and its file descriptor closed before the parser
-sees data, so failed VFS reads cannot replace the old program. RAM binary LOAD
-also validates the whole program's format before modifying it. Like legacy
-SDLOAD, a malformed text source can leave a partly imported program; a
-bank-aware transactional source store is future work. The current staging
-capacity deliberately limits source size rather than overwriting kernel data.
+between runs. Text LOAD parses bounded chunks into a staged binary program, then closes
+the file before committing it. A malformed, oversized or failed read leaves
+the previous program intact. RAM binary LOAD also validates the whole
+program before modifying it. Text files must have increasing nonzero
+16-bit decimal line numbers and nonempty statements.
 
 PEEK is still available. POKE rejects writes into the mapped EXRAM window and
 the bank-select register range ($C080–$C09F) to prevent the interpreter
 unmapping or overwriting its own code. Native code is not sandboxed.
 
-VFS version 1 provides read operations. For SD source writes the experimental
-kernel exposes a versioned native SD write stream at $FFB8–$FFC7 (see
-`kernel_api.inc`). This is a transitional public interface to existing
-kernel routines, not the future universal writable VFS. The same BASIC.P65
-runs on profile C with no new write ABI and reports a clear unsupported
-operation for SDSAVE. On native SD ROM the caller owns the session from
-CREATE through FINISH/CANCEL; only the fixed-RAM path is passed across ABI
-calls. Terminal-only operation needs no PicoVGA to start or use RAMDisk.
+The BASIC-free kernel exposes VFS version 1 with generic read/write for
+supported providers. BASIC.P65 no longer uses the private SD write path.
+Legacy profile C supports read but reports an unsupported write; no-ROM
+ABI changes are required for native BASIC. Terminal-only operation needs
+no PicoVGA to start or use RAMDisk.
 
 ## Local verification
 
@@ -141,7 +141,7 @@ CI has a separate experimental build and regression step.
 - Keep graphics in dynamically installable BASIC extensions instead of
   duplicating graphics statements in the core. AUTO/RENUM now belong to
   the interpreter.
-- Integrate generic write VFS and wider RAMDisk name format.
+- Integrate native RAM VFS write and wider RAMDisk name format.
 - Expand source capacity / banked program storage independently of the
   interpreter footprint, including BankBASIC if desired.
 - Run the new CI and repeat acceptance on actual hardware. Once green,
