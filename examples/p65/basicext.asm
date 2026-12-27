@@ -12,7 +12,7 @@
 BAS_LINE_MAX = 80
 AUTO_MAX     = BAS_LINE_MAX - 6 ; leave room for "NNNNN "
 TEXT_MAX     = 251              ; longest text BX_STORE takes
-HANDLER      = $8060
+HANDLER      = $8080
 
 ptr   = $80                     ; program line or input buffer
 src   = $82                     ; source character
@@ -27,17 +27,20 @@ len   = $8A                     ; length of the rewritten text
 .segment "CODE"
 start:
     .byte BASIC_EXT_ABI
-    .byte "AUTO", 0, "RENUM", 0, 0
+    .byte "AUTO", 0, "RENUM", 0
+    .byte "VCLS", 0, "VCOLOR", 0, "VLOCATE", 0, "VPUT", 0, 0
     .res HANDLER - $8040 - (* - start)
 
 handler:
     .assert handler = HANDLER, lderror, "BASICEXT entry moved"
     cmp #BASIC_EXT_PROMPT
-    beq auto_prompt
+    jeq auto_prompt
     cmp #BASIC_EXT_LINE
     jeq auto_line
-    cpy #1                      ; both commands work only in a direct line
-    bne syntax
+    cpx #2
+    jcs video
+    cpy #1                      ; AUTO and RENUM work only in a direct line
+    jne syntax
     txa
     jeq auto
     jmp renum
@@ -56,6 +59,143 @@ full:
     rts
 
 ; ---------------------------------------------------------------------------
+; Text graphics: optional PICOVGA.P65 provider, resolved on every call.
+; No declared dependency: AUTO/RENUM remain usable without video hardware.
+; Validate the whole statement before producing any hardware side effect.
+; ---------------------------------------------------------------------------
+video:
+    phx
+    tsx
+    inx
+    stx video_sp
+    plx
+    cpx #2
+    beq vcls
+    cpx #3
+    beq vcolor
+    cpx #4
+    beq vlocate
+    cpx #5
+    jeq vput
+    jmp syntax
+
+vcls:
+    jsr video_end
+    ldx #VGA_CLEAR
+    jmp video_invoke
+
+vcolor:
+    jsr video_expr
+    cmp #8
+    jcs range
+    sta video_fg
+    ldx #BX_PEEK
+    jsr OS_BASIC_EXT
+    cmp #','
+    beq @background
+    jsr video_end
+    lda video_fg
+    ldx #VGA_FOREGROUND
+    jmp video_invoke
+@background:
+    jsr video_comma
+    jsr video_expr
+    cmp #8
+    jcs range
+    asl a
+    asl a
+    asl a
+    asl a
+    ora video_fg
+    sta video_fg
+    jsr video_end
+    lda video_fg
+    ldx #VGA_COLOR
+    jmp video_invoke
+
+vlocate:
+    jsr video_coords
+    jsr video_end
+    jmp video_cursor
+
+vput:
+    jsr video_coords
+    jsr video_comma
+    jsr video_expr
+    sta video_char
+    jsr video_end
+    jsr video_cursor
+    lda video_char
+    ldx #VGA_PUTC
+    jmp video_invoke
+
+video_coords:
+    jsr video_expr
+    cmp #40
+    jcs range_abort
+    sta video_col
+    jsr video_comma
+    jsr video_expr
+    cmp #25
+    jcs range_abort
+    sta video_row
+    rts
+
+video_cursor:
+    lda video_col
+    ldy video_row
+    ldx #VGA_LOCATE
+    ; A failed cursor call must stop VPUT as well as VLOCATE.
+    jmp video_invoke
+
+video_expr:
+    ldx #BX_EXPR
+    jsr OS_BASIC_EXT
+    bcs syntax_abort
+    cpy #0
+    bne range_abort
+    rts
+video_comma:
+    ldx #BX_PEEK
+    jsr OS_BASIC_EXT
+    cmp #','
+    bne syntax_abort
+    ldx #BX_SKIP
+    jmp OS_BASIC_EXT
+video_end:
+    ldx #BX_PEEK
+    jsr OS_BASIC_EXT
+    cmp #0
+    beq @ok
+    cmp #':'
+    bne syntax_abort
+@ok:
+    rts
+
+; All helpers that may report errors run at varying call depths. Restore only
+; the module's stack level; the kernel gate and interpreter retain ownership.
+video_invoke:
+    jsr OS_IFACE_CALL
+    .byte IFACE_PICOVGA, 1
+    bcs syntax_abort
+    clc
+    rts
+syntax_abort:
+    ldx video_sp
+    txs
+    jmp syntax
+range_abort:
+    ldx video_sp
+    txs
+    jmp range
+
+video_sp:   .byte 0
+video_fg:   .byte 0
+video_col:  .byte 0
+video_row:  .byte 0
+video_char: .byte 0
+
+; ---------------------------------------------------------------------------
 ; AUTO
 ; ---------------------------------------------------------------------------
 auto:
@@ -66,7 +206,7 @@ auto:
     stz args+3
     ldx #2
     jsr parse_args
-    bcs syntax
+    jcs syntax
     lda args
     sta auto_next
     lda args+1
@@ -91,7 +231,7 @@ auto_prompt:
     tax
     lda auto_next+1
     adc auto_step+1
-    bcs range
+    jcs range
     sta auto_next+1
     stx auto_next
 @show:

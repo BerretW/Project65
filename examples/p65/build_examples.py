@@ -45,9 +45,11 @@ def build(output):
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basicext = assemble("basicext", True)
+        picovga = assemble("picovga", True)
         for name, banks, hardware, kind in (
             ("HELLO", [hello], 0, "app"),
             ("BASICEXT", [basicext], 0, "basic_ext"),
+            ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),
             ("FDCTEST", [fdctest], 1, "app"),
             ("FDCLOAD", [fdcload], 1, "app"),
@@ -63,13 +65,13 @@ def build(output):
              + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
             options = {}
-            if name in ("FDC", "TESTLIB", "TESTDRV"):     # init, shutdown, table
+            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT"):
                 options = {"extension_address": 0x8043}
             (output / (name + ".P65")).write_bytes(build_image(
-                banks, name, 0, 0x8060 if kind == "basic_ext" else 0x8040,
+                banks, name, 0, 0x8080 if kind == "basic_ext" else 0x8040,
                 required_hardware=hardware, module_type=MODULE_TYPES[kind], **options))
 
 

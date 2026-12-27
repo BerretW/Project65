@@ -286,6 +286,65 @@ def test_capacity(machine):
     basic(machine, "NEW\r")
 
 
+# A hardware-free video provider records each call in fixed RAM. This verifies
+# argument parsing, nested interface calls, no partial VPUT on parse failure,
+# driver removal and the otherwise independent AUTO/RENUM package.
+VIDEO_MOCK = """
+.segment "HEADER"
+    .res 64, 0
+.segment "CODE"
+    jmp done
+    jmp done
+    jmp done
+    .byte 1, 1, 0
+    .byte IFACE_PICOVGA, 1, 0
+    .addr video
+video:
+    sta RESULTS,x
+    tya
+    sta RESULTS+8,x
+    inc RESULTS+16,x
+done:
+    clc
+    rts
+"""
+
+
+def test_video(machine, apps):
+    has(basic(machine, "VCLS\r"), "?SYNTAX ERROR")
+    has(basic(machine, "PRINT 7\r"), "\r\n7\r\n")
+    basic(machine, "BYE\r")
+    xload(machine, apps.image("VGAMOCK", VIDEO_MOCK,
+                              module_type=MODULE_TYPES["driver"],
+                              init_address=0x8043, shutdown_address=0x8046,
+                              extension_address=0x8049))
+    machine.poke(RESULTS, *([0] * 24))
+    machine.command("XBANK 7")
+    enter(machine)
+    output = basic(machine, "VCLS:VCOLOR 2,3:VCOLOR 5:VLOCATE 4+1,6:VPUT 7,8,65\r")
+    assert "?" not in output, output
+    assert machine.peek(RESULTS+1, 4) == [0x32, 5, 7, 65]
+    assert machine.peek(RESULTS+11) == [8]
+    assert machine.peek(RESULTS+16, 5) == [1, 1, 1, 2, 1]
+    for statement, error in (("VCLS 1", "?SYNTAX ERROR"),
+                             ("VPUT 1,2,256", "?RANGE ERROR"),
+                             ("VPUT 1,2", "?SYNTAX ERROR"),
+                             ("VLOCATE 40,0", "?RANGE ERROR"),
+                             ("VCOLOR -1", "?RANGE ERROR"),
+                             ("VPUT 1,2,1/0", "?DIV/0")):
+        before = machine.peek(RESULTS+16, 5)
+        has(basic(machine, statement + "\r"), error)
+        assert machine.peek(RESULTS+16, 5) == before
+    has(basic(machine, "10 VPUT 1,2,66\r20 PRINT 9\rRUN\r"), "\r\n9\r\n")
+    assert machine.peek(RESULTS+4) == [66]
+    assert machine.studio.command("status")["exram_bank"] == 7
+    basic(machine, "BYE\r")
+    machine.command("XDEL VGAMOCK")
+    enter(machine)
+    has(basic(machine, "VCLS\r"), "?SYNTAX ERROR")
+    has(basic(machine, "RENUM\r"), "Ready.")
+
+
 def test_third_party(machine, apps, images):
     basic(machine, "BYE\r")
     before = machine.table(), machine.states()
@@ -385,6 +444,7 @@ def run(cli, rom, map_path, listing_path):
                 for test in (test_auto, test_renum, test_capacity):
                     test(machine)
                     print(f"  {test.__name__} ({banks} banks)", flush=True)
+                test_video(machine, apps)
                 test_third_party(machine, apps, images)
                 test_resets(machine)
             finally:

@@ -3,7 +3,7 @@
 EXRAM builds can add BASIC statements from resident P65 modules of type
 `BASIC_EXT` (4). The ROM holds only the lookup and a few interpreter services;
 the commands themselves live in module EXRAM. The official package is
-[`BASICEXT.P65`](../../examples/p65/basicext.asm) with `AUTO` and `RENUM`.
+[`BASICEXT.P65`](../../examples/p65/basicext.asm) with `AUTO`, `RENUM`, `VCLS`, `VCOLOR`, `VLOCATE` and `VPUT`.
 Constants are in [`kernel_api.inc`](../../Firmware/src/kernel_api.inc), the ROM
 host in [`appartus_basic_ext.inc`](../../Firmware/src/os/appartus_basic_ext.inc).
 
@@ -117,6 +117,27 @@ text only with `BX_STORE` (a same-number store replaces the line in place).
 
 Limitations: `IF condition 100` (without `THEN`) is not renumbered, references
 to missing lines stay as written, and `AUTO` lines are at most 74 characters.
+
+### Optional PicoVGA text graphics
+
+Load `PICOVGA.P65` in addition to `BASICEXT.P65` on a machine with a
+PicoVGA card. AUTO and RENUM work without the driver. Video commands are
+available in direct mode and stored programs; numeric arguments are expressions.
+
+| Command | Effect |
+|---|---|
+| `VCLS` | clear the PicoVGA screen |
+| `VCOLOR fg[,bg]` | foreground/background 0–7; omitted background is preserved |
+| `VLOCATE column,row` | cursor, 0–39 and 0–24 |
+| `VPUT column,row,char` | position cursor and write byte 0–255 |
+
+The provider exports interface `$20` v1, with X selecting the operation and
+A/Y carrying values (see `kernel_api.inc`). It is discovered on each call,
+so unloading it cannot leave a stale pointer in BASICEXT. Missing providers
+or hardware report `?SYNTAX ERROR` with the current BASIC extension ABI.
+Normal serial PRINT and AUTO/RENUM remain available. No extra ROM code is
+needed. The ROM keeps the existing console and SD bootstrap routines;
+`VPRINT` is not restored by this change.
 
 ## Writing your own extension
 
