@@ -547,6 +547,43 @@ SD and serial compatibility, short-read coalescing and refused cleanup.
 ROM budget: 3123 free bytes, BSS 1551, ZP 53 (221 B ROM and 18 B BSS
 added relative to the preceding modular kernel).
 
+### 4.3 Generic shell COPY (BASIC-free EXRAM ROM)
+
+    COPY FD0:/HELLO.P65 RAM:/HELLO
+    COPY SD:/TEST.BAS RAM:/TEST
+    COPY RAM:/TEST SD:/TEST.BAS
+    COPY "FD0:/VFSFIX.BIN" "RAM:/VFSFIX"
+
+COPY is a kernel shell client independent of BASIC. It opens the source
+READ and the destination WRITE|CREATE, then streams bounded 128-byte chunks
+between them until EOF. Short successful reads are accepted. It closes the
+source before committing the destination. It never requests TRUNCATE; an
+existing destination returns $06. Exactly two paths are required; optional
+paired quotes allow spaces where the provider supports them. The 63-character
+shell input limit applies to the whole command. Bare names select RAM, not SD.
+
+A failure returns ?VFS xx and attempts ABORT on both descriptors. If cleanup
+is refused the retained public FD(s) are printed as OPEN FD xx. No success
+is reported until both CLOSEs succeed. RAM rollback removes unpublished
+data and releases its new banks. SD and external provider abort semantics
+are backend-specific; a failed destination may leave a partial file on SD.
+The source is never truncated. Same-volume SD COPY is refused with BUSY
+($04), since the existing SD transport supports only one session.
+FAT12 is currently read-only: it can be a source, not a destination.
+Legacy RAMDisk names still have eight characters and no extension;
+use explicit destination names as shown. COPY copies bytes, not legacy
+load/run metadata; a RAM target is a DATA file.
+
+Hardware smoke: with FDC.P65 and FAT12.P65 resident, copy HELLO.P65 from a
+FAT12 diskette using COPY FD0:/HELLO.P65 RAM:/HELLO. Expect Copied., then
+DIR shows HELLO. XLOAD RAM:/HELLO and XRUN HELLO must print HELLO FROM P65.
+A repeat COPY returns ?VFS 06, leaving both source and destination unchanged.
+DEL HELLO removes the RAMDisk file; XDEL HELLO removes the P65 module
+independently. No PicoVGA needed.
+
+Budget: 2002 free ROM bytes, BSS 1720, ZP 53 (453 B ROM and 150 B BSS
+added relative to the RAM-write kernel). Legacy ROMs remain unchanged.
+
 ## 5. Clients and migration
 
 BASIC.P65 uses common VFS OPEN, READ, WRITE, CLOSE and ABORT for
@@ -573,7 +610,8 @@ Bare names and RAM:/ names still use the legacy binary BASIC format and
 applications (section 3.1b); wider filenames remain future work. Do not
 assume RAM binary BASIC files and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
-Generic COPY/DIR and other file utilities remain independent of BASIC.
+Generic COPY is implemented independently of BASIC; DIR and other file
+utilities remain future work.
 
 ## 6. Implementation and acceptance gates
 
@@ -586,7 +624,7 @@ Generic COPY/DIR and other file utilities remain independent of BASIC.
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,
    dependency rejection and bank restoration.
-5. E: generic COPY, DIR, DEL, RENAME, STAT and external utilities.
+5. E: generic COPY (implemented), DIR, DEL, RENAME, STAT and external utilities.
 
 CI reports actual free ROM in A (standard), B (compact EXRAM), C (EXRAM+VFS)
 and D (all options), including separately the main ROM gap and jump-table

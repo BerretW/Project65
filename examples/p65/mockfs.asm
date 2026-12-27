@@ -264,12 +264,38 @@ open:
     ldy #VFS_REQ_FLAGS
     lda (REQ),y
     cmp #VFS_OPEN_READ
+.ifdef MOCK_COPY_NEW
+    bne :+
+    lda present,x
+    beq not_found
+    lda #VFS_OPEN_READ
+    bra @open
+:
+.else
     beq @open
+.endif
     cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE)
+.ifdef MOCK_COPY_NEW
+    bne :+
+    lda present,x
+    bne exists
+    inc present,x
+    stz lengths,x
+    lda #(VFS_OPEN_WRITE|VFS_OPEN_CREATE)
+    bra @open
+:
+.else
     beq exists
+.endif
     cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE)
     bne unsupported
     stz lengths,x
+.ifdef MOCK_COPY_NEW
+    pha
+    lda #1
+    sta present,x
+    pla
+.endif
 @open:
     sta modes,x
     stz positions,x
@@ -319,6 +345,9 @@ done: .byte 0
 offset: .byte 0
 modes: .byte 0,0
 positions: .byte 0,0
+.ifdef MOCK_COPY_NEW
+present: .byte 1,0
+.endif
  .ifdef MOCK_XLOAD
 lengths: .byte image_end-data,8
 data:
