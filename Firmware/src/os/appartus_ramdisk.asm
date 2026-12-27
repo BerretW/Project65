@@ -1008,3 +1008,70 @@ rd_blank_header:
 .if P65_EXTERNAL_BASIC
 .include "appartus_rdwrite.inc"
 .endif
+
+.if P65_EXTERNAL_BASIC
+.export _rd_dir_next
+.segment "CODE"
+; A=directory cursor, rd_dst=cleared VFS record. X=next cursor or FF EOF.
+_rd_dir_next:
+    PHA
+    JSR _rd_check
+    PLA
+    BCS @bad
+    STA rd_idx
+@next:
+    LDA rd_idx
+    CMP #RD_MAX_FILES
+    BCS @end
+    JSR _rd_ptr_from_idx
+    LDY #RDE_FLAGS
+    LDA (rd_ptr),Y
+    AND #RDF_VALID
+    BNE @entry
+    INC rd_idx
+    BRA @next
+@entry:
+    JSR _rd_extent
+    BCS @bad
+    LDY #RDE_SIZE_LO
+    LDA (rd_ptr),Y
+    LDY #2
+    STA (rd_dst),Y
+    LDY #RDE_SIZE_HI
+    LDA (rd_ptr),Y
+    LDY #3
+    STA (rd_dst),Y
+    LDX #0
+@name:
+    TXA
+    TAY
+    LDA (rd_ptr),Y
+    BEQ @name_done
+    PHA
+    TYA
+    CLC
+    ADC #6
+    TAY
+    PLA
+    STA (rd_dst),Y
+    INX
+    CPX #RD_NAME_LEN
+    BNE @name
+@name_done:
+    TXA
+    BEQ @bad
+    LDY #1
+    STA (rd_dst),Y
+    LDX rd_idx
+    INX
+    CLC
+    RTS
+@end:
+    LDX #$FF
+    CLC
+    RTS
+@bad:
+    LDA #12
+    SEC
+    RTS
+.endif

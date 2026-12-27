@@ -234,5 +234,90 @@ copy_arg:
     SEC
     RTS
 
+; DIR path shares the foreground COPY request/buffer, no overlapping calls.
+shell_vfs_dir:
+    LDX #CP_REQ_SIZE-1
+:
+    STZ copy_req,X
+    DEX
+    BPL :-
+    STZ copy_src
+    STZ copy_dst
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA copy_req+CP_PATH
+    STY copy_req+CP_PATH+1
+    JSR _tok_next
+    jne _shell_bad_args
+    LDX #5
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_req+CP_FD
+    STA copy_src
+    LDA #<copy_buf
+    STA copy_req+CP_BUFFER
+    LDA #>copy_buf
+    STA copy_req+CP_BUFFER+1
+    LDA #102
+    STA copy_req+CP_COUNT
+@next:
+    LDX #6
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_req+CP_DONE
+    BEQ @end
+    CMP #102
+    BNE @bad
+    LDA copy_buf+1
+    BEQ @bad
+    CMP #96
+    BCS @bad
+    LDA copy_buf
+    AND #1
+    BEQ @file
+    LDA #'D'
+    BRA @type
+@file:
+    LDA #'F'
+@type:
+    JSR _con_putc_space
+    LDX #0
+@name:
+    LDA copy_buf+6,X
+    CMP #32
+    BCC @unknown
+    CMP #127
+    BCC @print
+@unknown:
+    LDA #'?'
+@print:
+    JSR _acia_putc
+    INX
+    CPX copy_buf+1
+    BNE @name
+    JSR _con_space
+    LDA #'$'
+    JSR _acia_putc
+    LDX #5
+@size:
+    LDA copy_buf,X
+    PHX
+    JSR _print_byte
+    PLX
+    DEX
+    CPX #1
+    BNE @size
+    JSR _acia_put_newline
+    BRA @next
+@end:
+    LDX #CP_CLOSE
+    JSR copy_call
+    jcs copy_fail
+    STZ copy_src
+    JMP _shell_loop
+@bad:
+    LDA #9
+    JMP copy_fail
+
 .segment "RODATA"
 copy_ok: .asciiz "Copied."

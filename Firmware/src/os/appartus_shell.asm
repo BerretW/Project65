@@ -806,6 +806,15 @@ shell_print:
     JMP _shell_loop
 
 _cmd_dir:
+.if P65_EXTERNAL_BASIC
+    LDX parse_idx
+    STX copy_start
+    JSR _tok_next
+    LDX copy_start
+    STX parse_idx
+    LDA cmd_token
+    jne shell_vfs_dir
+.endif
     JSR _rd_list
     JMP _shell_loop
 
@@ -1242,7 +1251,7 @@ str_help:
 .endif
     .byte "FREE "
 .if P65_EXTERNAL_BASIC
-    .byte "COPY <src> <dst>",13,10
+    .byte "COPY <src> <dst> DIR <path>",13,10
 .endif
 .if P65_SHELL_PACK
     .byte "PACK "

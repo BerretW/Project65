@@ -58,7 +58,7 @@
 .export     _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live
 .import     _sd_close, _sd_getc, sd_mounted, sd_owner
 .if P65_EXTERNAL_BASIC
-.import _sd_finish
+.import _sd_finish, _sd_dir_close
 .import _rdw_finish, _rdw_abort, ramw_active
 .import _provider_legacy_close, _provider_legacy_getc, _provider_reset_files
 .export _fd_abort
@@ -91,6 +91,8 @@ FDT_FILE      = 2
 .if P65_EXTERNAL_BASIC
 FDT_SD_WRITE  = 4           ; exclusive VFS SD write descriptor
 FDT_RAM_WRITE = 6
+FDT_RAM_DIR   = 7
+FDT_SD_DIR    = 8
 FDT_PROVIDER  = 5           ; FD_DEV = registry index, FD_POS_LO = backend handle
  .endif
 FDT_SD        = 3           ; the SD session, owned through OS_VFS
@@ -434,11 +436,19 @@ _fd_close:
     BNE :+
     JMP _provider_legacy_close
 :
+    CMP #FDT_SD_DIR
+    BNE :+
+    JSR _fd_live
+    BNE @lost_write
+    JSR _sd_dir_close
+    BRA @sd_result
+:
     CMP #FDT_SD_WRITE
     BNE fd_close_read
     JSR _fd_live
     BNE @lost_write
     JSR _sd_finish
+@sd_result:
     BCS @write_error
     BRA fd_close_free
 @lost_write:
@@ -468,6 +478,10 @@ _fd_abort:
     BNE fd_close_read
     LDA #FDT_SD
 fd_close_read:
+    CMP #FDT_SD_DIR
+    BNE :+
+    LDA #FDT_SD
+:
 .endif
     CMP #FDT_SD
     BNE fd_close_free

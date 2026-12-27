@@ -83,6 +83,8 @@ dispatch:
 perform:
     lda operation
     beq open
+    cmp #VFS_OP_OPENDIR
+    jeq opendir
     lda active
     jeq badfd
     lda (PTR)
@@ -93,9 +95,14 @@ perform:
     beq close
     cmp #VFS_OP_ABORT
     beq close
+    cmp #VFS_OP_READDIR
+    jeq readdir
     cmp #VFS_OP_READ
-    jeq read
-    jmp unsupported
+    bne unsupported
+    lda active
+    cmp #1
+    jne badfd
+    jmp read
 close:
     stz active
     bra ok
@@ -132,6 +139,12 @@ open:
     lda (PTR),y
     cmp #VFS_OPEN_READ
     bne readonly
+    bra open_path
+opendir:
+    ldy #VFS_REQ_FLAGS
+    lda (PTR),y
+    jne invalid
+open_path:
     lda active
     bne busy
     ; The kernel has checked the whole bounded NUL-terminated path.
@@ -152,8 +165,20 @@ open:
     cpx #$F3
     jcs invalid
 :
+    lda operation
+    cmp #VFS_OP_OPENDIR
+    bne @file
+    lda (PTR)
+    cmp #'/'
+    jne invalid
+    ldy #1
+    lda (PTR),y
+    jne not_found
+    bra @boot
+@file:
     jsr parse_name
     jcs invalid
+@boot:
     ; Standard BPB: reject all other geometries rather than guessing.
     stz lba
     stz lba+1
@@ -174,6 +199,17 @@ open:
     lda cache+$1FF
     cmp #$AA
     jne corrupt
+    lda operation
+    cmp #VFS_OP_OPENDIR
+    bne :+
+    stz dir_index
+    jsr request_ptr
+    lda #1
+    sta (PTR)
+    lda #2
+    sta active
+    jmp ok
+:
     lda #ROOT_LBA
     sta lba
 @root:
@@ -713,3 +749,208 @@ fat_low: .byte 0
 name: .res 11,0
 seen: .res 512,0
 cache: .res 512,0
+dir_index: .byte 0
+dir_name_len: .byte 0
+
+; Root directory only, SFN records. Skip deleted, volume labels and LFN
+; slots; list directory names with the directory attribute.
+readdir:
+    lda active
+    cmp #2
+    jne badfd
+    ldy #VFS_REQ_BUFFER
+    lda (PTR),y
+    sta dest
+    iny
+    lda (PTR),y
+    sta dest+1
+    iny
+    lda (PTR),y
+    sta count
+    iny
+    lda (PTR),y
+    sta count+1
+    lda count+1
+    bne :+
+    lda count
+    cmp #VFS_DIRENT_SIZE
+    jcc invalid
+:
+    lda dest+1
+    cmp #2
+    jcc invalid
+    cmp #$80
+    jcs invalid
+    clc
+    lda dest
+    adc count
+    tax
+    lda dest+1
+    adc count+1
+    jcs invalid
+    cmp #$80
+    bcc :+
+    jne invalid
+    cpx #0
+    jne invalid
+:
+    stz done
+    stz done+1
+@next:
+    lda dir_index
+    cmp #224
+    jcs @eof
+    lsr
+    lsr
+    lsr
+    lsr
+    clc
+    adc #ROOT_LBA
+    sta lba
+    stz lba+1
+    jsr sector
+    jcs @report
+@entry:
+    lda dir_index
+    and #15
+    asl
+    asl
+    asl
+    asl
+    asl
+    sta PTR
+    lda #0
+    rol
+    clc
+    adc #>cache
+    pha
+    lda PTR
+    clc
+    adc #<cache
+    sta PTR
+    pla
+    adc #0
+    sta PTR+1
+    lda (PTR)
+    jeq @eof
+    cmp #$E5
+    jeq @skip
+    ldy #11
+    lda (PTR),y
+    and #8
+    jne @skip
+    ; Clear the full dirent before output; preserve sector entry pointer.
+    lda dest
+    sta DST
+    lda dest+1
+    sta DST+1
+    lda #0
+    ldy #VFS_DIRENT_SIZE-1
+:
+    sta (DST),y
+    dey
+    bpl :-
+    ldy #11
+    lda (PTR),y
+    tax
+    and #1
+    asl
+    sta (DST)
+    txa
+    and #16
+    beq :+
+    lda (DST)
+    ora #VFS_ATTR_DIR
+    sta (DST)
+:
+    ldx #0
+@size:
+    txa
+    clc
+    adc #28
+    tay
+    lda (PTR),y
+    pha
+    txa
+    clc
+    adc #VFS_DIRENT_BYTES
+    tay
+    pla
+    sta (DST),y
+    inx
+    cpx #4
+    bne @size
+    ldx #0
+    stz dir_name_len
+@base:
+    txa
+    tay
+    lda (PTR),y
+    cmp #' '
+    beq @extension
+    cpx #8
+    beq @extension
+    jsr dir_char
+    inx
+    bra @base
+@extension:
+    ldx #8
+    txa
+    tay
+    lda (PTR),y
+    cmp #' '
+    beq @name_end
+    lda #'.'
+    jsr dir_char
+@ext:
+    txa
+    tay
+    lda (PTR),y
+    cmp #' '
+    beq @name_end
+    jsr dir_char
+    inx
+    cpx #11
+    bne @ext
+@name_end:
+    lda dir_name_len
+    jeq corrupt
+    ldy #VFS_DIRENT_LEN
+    sta (DST),y
+    inc dir_index
+    lda #VFS_DIRENT_SIZE
+    sta done
+    bra @success
+@skip:
+    inc dir_index
+    lda dir_index
+    and #15
+    jne @entry
+    jmp @next
+@eof:
+    lda #224
+    sta dir_index
+@success:
+    lda #0
+@report:
+    pha
+    jsr request_ptr
+    ldy #VFS_REQ_DONE
+    lda done
+    sta (PTR),y
+    iny
+    lda done+1
+    sta (PTR),y
+    pla
+    cmp #1
+    rts
+dir_char:
+    pha
+    lda dir_name_len
+    clc
+    adc #VFS_DIRENT_NAME
+    tay
+    pla
+    sta (DST),y
+    inc dir_name_len
+    rts

@@ -20,7 +20,8 @@
 .import _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live, _fgetc
 .import _sd_open, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
-.import _rdw_open, _rdw_write
+.import _rdw_open, _rdw_write, _rd_dir_next, _rd_check
+.import _sd_readdir
 .import _sd_create, _sd_replace, _sd_close, _sd_write_block, sd_written, _fd_abort
 .endif
 .endif
@@ -33,6 +34,8 @@ FDT_SD   = 3
 FDT_SD_WRITE = 4
 FDT_PROVIDER = 5
 FDT_RAM_WRITE = 6
+FDT_RAM_DIR = 7
+FDT_SD_DIR = 8
 VOL_RAM  = 0
 VOL_SD   = 1
 
@@ -96,6 +99,10 @@ _vfs:
     .if P65_EXTERNAL_BASIC
     CPX #VFS_OP_WRITE - VFS_OP_READ
     jeq vfs_write
+    CPX #VFS_OP_OPENDIR - VFS_OP_READ
+    jeq vfs_opendir
+    CPX #VFS_OP_READDIR - VFS_OP_READ
+    jeq vfs_read
     .endif
     CPX #VFS_OP_ABORT - VFS_OP_READ
     BEQ vfs_close               ; read-only: nothing to discard
@@ -184,12 +191,12 @@ vfs_close:
 vfs_open:
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
-    BEQ @read
+    BEQ vfs_open_path
 .if P65_EXTERNAL_BASIC
     CMP #(VFS_OPEN_WRITE | VFS_OPEN_CREATE)
-    BEQ @read
+    BEQ vfs_open_path
     CMP #(VFS_OPEN_WRITE | VFS_OPEN_CREATE | VFS_OPEN_TRUNCATE)
-    BEQ @read
+    BEQ vfs_open_path
 .endif
     AND #$F2                    ; WRITE without unknown bits?
     CMP #$02
@@ -201,7 +208,7 @@ vfs_open:
     LDA #VFS_ERR_UNSUPPORTED
 .endif
     BRA fail
-@read:
+vfs_open_path:
     LDA vfs_hdr+VFS_REQ_PATH
     STA os_ptr
     LDA vfs_hdr+VFS_REQ_PATH+1
@@ -225,6 +232,12 @@ vfs_open:
     BCS ebusy
     .endif
     TAX
+.if P65_EXTERNAL_BASIC
+    LDA vfs_op
+    CMP #VFS_OP_OPENDIR
+    jeq dir_open
+    TXA
+.endif
     BNE @sd
 .if P65_EXTERNAL_BASIC
     LDA vfs_hdr+VFS_REQ_FLAGS
@@ -334,6 +347,14 @@ vfs_transfer:
     CMP #FDT_PROVIDER
     jeq provider_transfer
     LDY vfs_op
+    CPY #VFS_OP_READDIR
+    BNE :+
+    CMP #FDT_RAM_DIR
+    BEQ @buffer
+    CMP #FDT_SD_DIR
+    BNE @badf
+    BRA @live
+:
     CPY #VFS_OP_WRITE
     BNE @reading
     CMP #FDT_RAM_WRITE
@@ -386,6 +407,11 @@ vfs_transfer:
 @valid:
 .if P65_EXTERNAL_BASIC
     LDA vfs_op
+    CMP #VFS_OP_READDIR
+    BNE :+
+    JSR dir_read
+    JMP @end
+:
     CMP #VFS_OP_WRITE
     BNE :+
     LDA (fio_ptr)
@@ -499,6 +525,7 @@ request:
     RTS
 
 .if P65_EXTERNAL_BASIC
+.include "appartus_vfs_dir.inc"
 .include "appartus_vfs_provider.inc65"
 .endif
 
@@ -560,7 +587,17 @@ _vfs_path:
     BCC @legacy
     JSR strip
     TAY
+.if P65_EXTERNAL_BASIC
+    BNE :+
+    LDA vfs_op
+    CMP #VFS_OP_OPENDIR
+    BNE @invalid
+    LDA #VOL_RAM
+    BRA @done
+:
+.else
     BEQ @invalid
+.endif
 @char:                          ; flat directory, names without extension
     DEY
     BMI @legacy_length

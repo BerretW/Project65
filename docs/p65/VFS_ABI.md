@@ -308,7 +308,7 @@ replacement across media/power loss is not promised; document media-specific
 failure behavior. Initially support only absolute SEEK; unsupported
 operations return a defined error, not a pretend success.
 
-READDIR/STAT record proposal: minimum buffer count 102; byte 0 attributes
+READDIR record (implemented); STAT will reuse it: minimum buffer count 102; byte 0 attributes
 (bit 0 directory, bit 1 read-only), byte 1 name length 0..95, bytes 2..5
 32-bit byte size, bytes 6..101 NUL-terminated basename in a 96-byte field.
 READDIR returns done=102 for a record, done=0 for end. STAT uses the same
@@ -584,6 +584,40 @@ independently. No PicoVGA needed.
 Budget: 2002 free ROM bytes, BSS 1720, ZP 53 (453 B ROM and 150 B BSS
 added relative to the RAM-write kernel). Legacy ROMs remain unchanged.
 
+### 4.4 Generic qualified DIR (BASIC-free EXRAM ROM)
+
+    DIR RAM:/
+    DIR SD:/
+    DIR FD0:/
+
+OPENDIR (5) takes an absolute path and zero flags, returns a directory FD
+from the same three user slots. READDIR (6) requires a fixed-RAM buffer
+of at least 102 bytes and returns exactly one record or done=0 at EOF.
+CLOSE/ABORT release the FD; READ/WRITE on a directory FD and READDIR on
+a file FD return BADF. OPENDIR/READDIR on external mounts use the same
+provider gate, descriptor pin and bank restoration as file I/O. Old drivers
+without directory operations need updating. No new ABI version or ROM
+jump-table slots.
+
+Native RAM supports flat root enumeration, using an independent cursor per
+descriptor. It is not a snapshot; concurrent SAVE/DEL may change entries
+between READDIR calls. The old bare DIR still displays legacy metadata.
+SD uses the existing PicoVGA directory packet (43/44/45) with full 32-bit
+file sizes, and remains exclusive to one session. FAT12.P65 now enumerates
+the root, skips deleted, volume-label and LFN records, and lists directories
+and ordinary 8.3 files, including empty files. Subdirectory traversal and
+VFAT 12.3 support remain future work. The shell reports F or D, filename
+and hexadecimal 32-bit size.
+
+Hardware smoke: install the updated FAT12.P65 with FDC.P65, insert a
+diskette and run DIR FD0:/ twice; verify filenames and sizes. DIR RAM:/
+lists the same files as bare DIR, without load/run fields. DIR SD:/ can
+be checked when PicoVGA is available. The media is not written.
+
+Budget: 1229 free ROM bytes, BSS 1720, ZP 53 (773 B ROM, no extra BSS
+relative to COPY). SDDIR shares the new SD directory decoder in this
+profile while preserving its historical display. Legacy ROMs unchanged.
+
 ## 5. Clients and migration
 
 BASIC.P65 uses common VFS OPEN, READ, WRITE, CLOSE and ABORT for
@@ -610,8 +644,8 @@ Bare names and RAM:/ names still use the legacy binary BASIC format and
 applications (section 3.1b); wider filenames remain future work. Do not
 assume RAM binary BASIC files and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
-Generic COPY is implemented independently of BASIC; DIR and other file
-utilities remain future work.
+Generic COPY and qualified DIR are implemented independently of BASIC;
+STAT, DELETE and RENAME remain future work.
 
 ## 6. Implementation and acceptance gates
 
@@ -624,7 +658,7 @@ utilities remain future work.
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,
    dependency rejection and bank restoration.
-5. E: generic COPY (implemented), DIR, DEL, RENAME, STAT and external utilities.
+5. E: generic COPY and qualified DIR (implemented), DEL, RENAME, STAT and external utilities.
 
 CI reports actual free ROM in A (standard), B (compact EXRAM), C (EXRAM+VFS)
 and D (all options), including separately the main ROM gap and jump-table
