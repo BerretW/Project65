@@ -138,8 +138,8 @@ def test_reference_modules(machine, examples):
     lines(machine.command("XINFO MODCLIENT", b""), "REQ 40 01 @1")
     machine.command("XDEL TESTLIB", b"?IN USE")
     before = machine.snapshot(1, 2, 3)
-    xload(machine, examples["TESTLIB"], b"?IFACE IN USE")
-    xload(machine, examples["TESTDRV"], b"?IFACE IN USE")
+    xload(machine, examples["TESTLIB"], b"?CONFLICT")
+    xload(machine, examples["TESTDRV"], b"?CONFLICT")
     assert machine.snapshot(1, 2, 3) == before
 
     machine.finish(machine.send("RESET\r", 1000000))

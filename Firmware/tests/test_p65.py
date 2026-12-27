@@ -178,7 +178,7 @@ def test(cli, rom, full):
             help_text = studio.send(command + "\r", 1000000)
             assert b"HELP VER DIR" in help_text and help_text.endswith(b"> "), help_text
             assert b"XLOAD file|SERIAL XLIST XRUN [id|name] XDEL id|name|ALL XINFO [id|name]\r\n" in help_text, help_text
-            assert b"XINFO id (hex):" in help_text and b"XHELP" not in help_text, help_text
+            assert b"XHELP" not in help_text, help_text
         retired_help = studio.send("XHELP\r", 1000000)
         assert b"?EXRAM/P65 ERROR" in retired_help, retired_help
         info = studio.send("XINFO\r")

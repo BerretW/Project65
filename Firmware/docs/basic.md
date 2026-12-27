@@ -169,15 +169,16 @@ CLEAR
 ### 3.6 AUTO
 
 Automaticky čísluje zadávané programové řádky. Výchozí počáteční číslo i krok
-jsou 10; `ESC` režim ukončí.
+jsou 10; prázdný řádek smaže řádek s daným číslem, `ESC` režim ukončí.
 
 ```basic
 AUTO
 AUTO 100,10
 ```
 
-Podpora `AUTO` je ve firmware volitelná při sestavení (`P65_ENABLE_AUTO=0`);
-výchozí AppartusOS ji ponechává zapnutou.
+`AUTO` není v ROM. Poskytuje ho rozšíření `BASICEXT.P65` (EXRAM firmware a
+karta, `XLOAD`); bez něj je to `?SYNTAX ERROR`. Viz
+[BASIC extensions](../../docs/p65/BASIC_EXTENSION_ABI.md).
 
 ### 3.7 RENUM
 
@@ -192,10 +193,7 @@ RENUM [nový_začátek[,krok[,původní_začátek]]]
 Pokud se přečíslování nevejde do programové paměti nebo parametry vytvoří
 neplatná čísla řádků, program se nezmění.
 
-`RENUM` je ve výchozí AppartusOS ROM vypnuté kvůli úspoře místa. Pro jeho
-zapnutí sestavte firmware s `P65_ENABLE_RENUM=1`; jinak příkaz není dostupný.
-Do EXRAM buildu se `RENUM` nevejde; `AUTO` se do něj vejde jen bez VFS nebo
-bez `PACK`, proto profil D neobsahuje ani jeden.
+`RENUM` je stejně jako `AUTO` součástí `BASICEXT.P65`.
 
 ### 3.8 STOP / CONT
 
@@ -418,8 +416,9 @@ PicoVGA lze z BASICu ovládat přímo přes registry, například:
 ```
 
 Tím se nastaví bílá barva, smaže obrazovka a vypíše `A`. BASIC `PRINT`
-zůstává na sériové konzoli; pro výstup na VGA použij `VPRINT` níže. VFS
-zařízení `PICO` a jeho assemblerové API nejsou z BASICu přímo dostupné.
+zůstává na sériové konzoli a BASIC nemá grafické příkazy, takže na VGA lze
+psát jen takto přes registry. VFS zařízení `PICO` a jeho assemblerové API
+nejsou z BASICu přímo dostupné.
 Časování delších zápisů na PicoVGA je nutné ověřit na skutečné desce; bit
 READY není handshake. Registry popisuje [dokumentace PicoVGA](../../hardware/picovga/PicoVGA-dokumentace.md#adresování).
 
@@ -433,7 +432,7 @@ program od prvního řádku a vynuluje proměnné.
 910 CLR:RUN
 ```
 
-### 4.15 PicoVGA textové příkazy
+### 4.15 PicoVGA
 
 Standardní PicoVGA na V11 má textový terminál 40×25 a 16 programovatelných
 spritů 16×16.
@@ -442,21 +441,10 @@ použít beze změny. Sprity se ovládají přes `POKE $C0F0` podle
 [dokumentace PicoVGA](../../hardware/picovga/PicoVGA-dokumentace.md). Experimentální firmware pro
 PGA2350 může podporovat 256 sprite ID; jejich skutečné vykreslení a časování
 je nutné ověřit na hardwaru.
-BASIC nabízí tyto textové příkazy:
 
-```basic
-10 VCLS
-20 VCOLOR 7,0
-30 VLOCATE 10,5
-40 VPRINT "AHOJ";65
-50 VPUT 20,10,64
-```
-
-- `VCLS` smaže obrazovku a vrátí kurzor na začátek
-- `VCOLOR popredi[,pozadi]` nastaví barvy 0–7; bez pozadí zachová současné
-- `VLOCATE x,y` nastaví souřadnice kurzoru (`x=0..39`, `y=0..24`)
-- `VPRINT` vypíše text/výrazy na PicoVGA; koncové `;` potlačí nový řádek
-- `VPUT x,y,kod` zapíše jeden znak do zadané buňky
+Dřívější příkazy `VCLS`, `VCOLOR`, `VLOCATE`, `VPRINT` a `VPUT` v ROM nejsou;
+jejich zdrojový kód je v [basic_graphics.inc](../reference/basic_graphics.inc)
+pro pozdější rozšiřující modul.
 
 `GET A$` načte znak z ACIA bez čekání; pokud znak není k dispozici, nastaví
 proměnnou na prázdný znak. Porovnání řetězců podporuje `=` a `<>`.
@@ -526,7 +514,7 @@ Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
 - `INT(výraz)` vrátí výraz beze změny; veškerá aritmetika je celočíselná
 - `RND(N)` pro kladné `N` vrací celé číslo `0..N-1`, jinak vyvolá `?RANGE ERROR`.
   Dřívější zápis `INT(RND(1)*N)` vrací vždy 0; nahraď ho za `RND(N)`
-- `CHR$(výraz)` vytvoří jeden znak pro `PRINT`, `VPRINT` a řetězcové porovnání
+- `CHR$(výraz)` vytvoří jeden znak pro `PRINT` a řetězcové porovnání
 - `LEN(řetězec)` vrátí délku v bajtech
 - `ASC(řetězec)` vrátí první bajt; prázdný řetězec vyvolá `?RANGE ERROR`
 - `MID$(řetězec,od[,počet])` vrátí část od pozice 1 až 255; vynechaný počet
@@ -534,7 +522,7 @@ Poznámka: `PEEK` vrací 8bitovou hodnotu a horní byte je nulový.
 
 ```basic
 10 A=1+RND(38)
-20 VPRINT CHR$(65)
+20 PRINT CHR$(65)
 ```
 
 `RND` používá opakovatelný pseudonáhodný generátor se seedem při vstupu do
@@ -574,7 +562,6 @@ Chyba vždy zastaví program. BASIC vypíše jednu z těchto hlášek:
 - `?RANGE ERROR` — hodnota, index nebo délka mimo povolený rozsah, nebo nedostatek
   místa pro pole a řetězce
 - `?NESTING` — víc než 8 vnořených `FOR`, `WHILE` nebo `GOSUB`
-- `?NO DEVICE` — příkaz potřebuje PicoVGA a žádná karta neodpovídá
 - `?LINE TOO LONG` — zadaný řádek je delší než 80 znaků
 - `?NEXT WO FOR` — `NEXT` bez odpovídajícího `FOR`
 - `?WEND WO WHILE` — `WEND` bez odpovídajícího `WHILE`
@@ -589,7 +576,8 @@ Chyba vždy zastaví program. BASIC vypíše jednu z těchto hlášek:
 - `?RAMDisk full`, `?INVALID RAMDISK`, `?CLOSE FILES FIRST` — chyby RAMDisku
 - `?SD ERROR` — chyba karty; s dodatkem `?NO DEVICE`, když chybí
 
-`RENUM` a `AUTO` hlásí neplatný výsledek jako `?RANGE ERROR`.
+`AUTO` a `RENUM` (`BASICEXT.P65`) hlásí přetečení čísel řádků jako
+`?RANGE ERROR`.
 
 - `?CAN'T CONTINUE` — není pozastavený program pro příkaz `CONT`
 
@@ -605,11 +593,9 @@ Chyba vždy zastaví program. BASIC vypíše jednu z těchto hlášek:
 70 END
 ```
 
-Hru využívající PicoVGA sprity pro V11 ukazuje
-[space_defender.bas](../../examples/basic/space_defender.bas).
-Ovládání přijímá přes ACIA: `WASD` pohyb, mezerník střelba.
-Uživatel potvrdil funkční běh hry na reálném BigBoardu 11-1-1 s PicoVGA na
-CS15; tato zkouška ověřuje konkrétní hru, nikoli libovolné časování všech zápisů.
+Starší hra [space_defender.bas](../reference/space_defender.bas) používá
+odstraněné příkazy `V*`, takže s aktuální ROM neběží; je uložená jako
+reference pro pozdější grafický modul.
 
 ## 9. Praktické poznámky
 

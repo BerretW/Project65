@@ -44,8 +44,10 @@ def build(output):
         counter = assemble("counter", True)
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
+        basicext = assemble("basicext", True)
         for name, banks, hardware, kind in (
             ("HELLO", [hello], 0, "app"),
+            ("BASICEXT", [basicext], 0, "basic_ext"),
             ("FDC", [fdc], 1, "driver"),
             ("FDCTEST", [fdctest], 1, "app"),
             ("FDCLOAD", [fdcload], 1, "app"),
@@ -67,8 +69,8 @@ def build(output):
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT"):
                 options = {"extension_address": 0x8043}
             (output / (name + ".P65")).write_bytes(build_image(
-                banks, name, 0, 0x8040, required_hardware=hardware,
-                module_type=MODULE_TYPES[kind], **options))
+                banks, name, 0, 0x8060 if kind == "basic_ext" else 0x8040,
+                required_hardware=hardware, module_type=MODULE_TYPES[kind], **options))
 
 
 if __name__ == "__main__":

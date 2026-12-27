@@ -120,6 +120,13 @@ int main(int argc, char** argv) {
         cancel->click();
         require(done && !success && result.contains("cancelled") && sent.endsWith("\x18\x18"),
                 "P65 cancellation sends two CAN bytes");
+        done = false; sent.clear(); frames = 0; holdP65 = false; device = Device::P65;
+        const auto extension = QByteArray::fromHex(
+            "503635430240000141000000004080027d59549a0000000048454c4c4f000000"
+            "000000000000000000000000000000000000000000000000040100000000000060");
+        require(uploader.startUpload(fixture(directory, "ext.p65", extension))
+                && waitFor([&] { return done; }) && success && result.contains("BASIC"),
+                "BASIC_EXT P65 upload");
         done = false; sent.clear(); holdP65 = false; device = Device::P65Refused;
         require(uploader.startUpload(p65Path), "start refused P65");
         require(waitFor([&] { return done; }) && !success && result.contains("?MISSING IFACE"),

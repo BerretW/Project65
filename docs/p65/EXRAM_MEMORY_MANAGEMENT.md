@@ -230,16 +230,22 @@ about 1 KiB. Profile D no longer fits `AUTO` (310 bytes, 13 bytes of BSS) with
 it, so its free ROM drops by 730 bytes. The standard ROM is unchanged, and so is
 zero page.
 
+Phase 5C (BASIC extensions) removes the built-in graphics statements (235 bytes)
+and adds the extension host, about 500 bytes. With 108 bytes of shorter shell
+help and messages, profiles B-D grow by 157 bytes, BSS by 5 bytes and zero page
+by one. `AUTO` and `RENUM` now live in `BASICEXT.P65`; removing the old `AUTO`
+also frees 310 bytes in the standard ROM, which gains 594 bytes in total.
+
 Totals per profile (linker maps; free ROM counts every unused region of the
 16 KiB image):
 
-| Profile | Free ROM | BSS | Zero page |
-|---|---:|---:|---:|
-| Minimal (`build_minimal.bat`) | 13810 | 8 (+41 DATA) | 46 |
-| Standard (A) | 5589 | 4017 | 74 |
-| Compact EXRAM (B) | 1313 | 4429 | 74 |
-| EXRAM + VFS (C) | 718 | 4489 | 74 |
-| EXRAM, all options except `AUTO`, `RENUM` (D) | 166 | 4503 | 74 |
+| Profile | Free ROM before 5C | Free ROM | BSS | Zero page |
+|---|---:|---:|---:|---:|
+| Minimal (`build_minimal.bat`) | 13851 | 13859 | 8 (+41 DATA) | 46 |
+| Standard (A) | 5589 | 6183 | 4004 | 74 |
+| Compact EXRAM (B) | 1313 | 1156 | 4434 | 75 |
+| EXRAM + VFS (C) | 718 | 561 | 4494 | 75 |
+| EXRAM, all options (D) | 166 | 9 | 4508 | 75 |
 
 The limits of cooperative ownership are listed with the
 [manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).

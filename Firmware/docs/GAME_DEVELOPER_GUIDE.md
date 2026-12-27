@@ -157,10 +157,8 @@ AppartusOS nabízí následující přímé volání:
 Tato volání neposkytují pacing ani potvrzení od karty. Protokol sprite posílejte
 po bajtech na stejnou adresu `$C0F0` a nedovolte, aby se do nedokončeného ESC
 paketu vložil jiný výstup. Rutiny `PICO_*` neprohlašují chybu, pokud karta
-chybí. V BASICu lze prototypovat hru pomocí `VCLS`, `VCOLOR`, `VLOCATE`,
-`VPRINT`, `VPUT` a `GET A$`; příklady a omezení jazyka jsou v
-[příručce BASICu](basic.md) a v
-[Space Defenderu](../../examples/basic/space_defender.bas).
+chybí. BASIC ve firmware nemá grafické příkazy; z BASICu lze sprity posílat
+přes `POKE $C0F0` a číst klávesy přes `GET A$` (viz [příručka BASICu](basic.md)).
 
 ### Sprite pakety standardního PicoVGA
 

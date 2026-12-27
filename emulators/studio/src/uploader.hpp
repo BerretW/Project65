@@ -73,6 +73,7 @@ private:
     bool basicUpload_ = false;
     unsigned p65Retries_ = 0;
     bool p65Eot_ = false;
+    QString p65Loaded_;
     int programAddress_ = -1;
     int programSize_ = 0;
     QString programName_;

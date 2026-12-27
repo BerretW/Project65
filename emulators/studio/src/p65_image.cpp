@@ -29,13 +29,13 @@ P65Image parseP65(std::span<const std::uint8_t> bytes) {
     const auto entry = bytes[12] * Board::exramBankSize + address - 0x8000;
     if (entry < 64 || entry >= size) fail("P65 entry is outside the payload.");
     if (le32(20) & ~std::uint32_t{0x3f}) fail("Undefined P65 hardware requirement.");
-    // Module type (1 APP, 2 DRIVER, 3 LIBRARY, 5 SERVICE), interface version 1,
-    // then init, shutdown and extension table addresses in bank 0 (0 = none).
+    // Module type (1 APP, 2 DRIVER, 3 LIBRARY, 4 BASIC_EXT, 5 SERVICE), interface
+    // version 1, then init, shutdown and extension table addresses in bank 0 (0 = none).
     const auto le16 = [&](std::size_t offset) {
         return static_cast<std::uint16_t>(bytes[offset] | (bytes[offset + 1] << 8));
     };
     const auto moduleType = bytes[56];
-    if ((moduleType < 1 || moduleType > 3) && moduleType != 5)
+    if (moduleType < 1 || moduleType > 5)
         fail("Unsupported P65 module type.");
     if (bytes[57] != 1) fail("Unsupported P65 module interface version.");
     const auto inside = [&](unsigned bank, std::uint16_t target) {

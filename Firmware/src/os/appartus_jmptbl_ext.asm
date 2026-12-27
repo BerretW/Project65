@@ -90,6 +90,7 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     JMP _iface_find                ; $FFA5
     JMP _iface_call                ; $FFA8
     JMP _mod_unload_id             ; $FFAB
+    JMP _bas_ext_api               ; $FFAE
 .endif
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND

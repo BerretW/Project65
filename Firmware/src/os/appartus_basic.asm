@@ -8,16 +8,16 @@
 ; that reach hardware registers directly. Parts of this module:
 ;   appartus_basic_expr.inc    expressions, strings, numbers
 ;   appartus_basic_tables.inc  command tables, keywords, messages
-;   appartus_basic_ext.inc     optional AUTO and RENUM
+;   appartus_basic_ext.inc     BASIC_EXT modules (EXRAM build)
 ;
 ; Program RAM:    $2000-$4EFF  (sorted lines)
 ; Program format: [lnum_lo][lnum_hi][text_NUL]...[0x00][0x00]  (sentinel)
 ; Arrays/strings: $5000-$5DFF  (arrays grow up, strings grow down)
 ;
 ; Direct commands: NEW LIST RUN LOAD SAVE SDLOAD SDSAVE CLEAR CONT BYE
-; Statements:      PRINT VPRINT INPUT GET WAIT LET DIM IF FOR NEXT WHILE WEND
-;                  GOTO GOSUB RETURN END STOP POKE READ DATA REM
-;                  VCLS VCOLOR VLOCATE VPUT CLR CLEAR RUN
+; Statements:      PRINT INPUT GET WAIT LET DIM IF FOR NEXT WHILE WEND
+;                  GOTO GOSUB RETURN END STOP POKE READ DATA REM CLR CLEAR RUN
+;                  and keywords of resident BASIC_EXT modules
 ; Expressions:     + - * / ^ AND OR  = <> < > <= >= PEEK INT RND LEN ASC TICKS()
 ;                  vars(A-Z,AA-ZZ,A$-Z$) literals
 ;
@@ -41,16 +41,26 @@
 .macpack    longbranch
 
 .include "appartus_features.inc"
+.if P65_ENABLE_EXRAM
+.include "../kernel_api.inc"
+.endif
 
 .importzp   os_arg0, os_arg1, os_ptr, rd_tmp, rd_src, rd_dst
 .importzp   rd_size_lo, rd_size_hi
-.importzp   MSG_SAVED, MSG_LONG, MSG_NODEV
+.importzp   MSG_SAVED, MSG_LONG
 .if P65_ENABLE_EXRAM
 .importzp   io_buf
+.import     mod_state, mod_type, mod_ebank, mod_elo, mod_ehi, mod_active
+.import     mod_busy, block, gate_a, gate_x, gate_y, gate_p, gate_vec
+.import     mod_current, load_slot, gate_enter, intact, map_module
+.import     restore_bank, end_foreground, _ex_bank, _ex_select
 .endif
 
 .export     _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save
 .export     _basic_sd_repl
+.if P65_ENABLE_EXRAM
+.export     _bas_ext_check, _bas_ext_api
+.endif
 
 BAS_START   = $2000     ; program RAM base
 BAS_MAXEND  = $4F00     ; program RAM limit
@@ -152,9 +162,6 @@ _basic_main:
     LDA #<str_banner
     LDX #>str_banner
     JSR _acia_print_nl
-    LDA #<str_hint
-    LDX #>str_hint
-    JSR _acia_print_nl
 _basic_sd_repl:
     TSX
     STX bas_sp
@@ -166,6 +173,7 @@ _bas_init:
     SEC
     SBC #>(BAS_ARRAY_END-BAS_MAXEND)
     STA bas_maxend
+    STZ bas_ext_id              ; a reset may have left a handler
 .endif
     LDA #$E1                    ; the random generator must not start at 0
     STA bas_rng
@@ -291,10 +299,6 @@ _basic_sd_save:
 ; ============================================================
 ; REPL and program loop
 ; ============================================================
-_bas_nodev:
-    LDX #MSG_NODEV
-    JSR _msg_print
-    BRA _bas_finished
 _bas_range:
     LDX #(str_range-bas_msgs)
     .byte $2C                   ; BIT abs: skip the next two bytes
@@ -320,19 +324,9 @@ _bas_ready:
     LDX bas_sp
     TXS
     STZ con_out
-.if P65_ENABLE_AUTO
-    LDA bas_auto_active
-    BEQ @normal_prompt
-    LDA bas_auto_next
-    STA bas_acc
-    LDA bas_auto_next+1
-    STA bas_acc+1
-    JSR _bas_print_uint
-    LDA #' '
-    JSR _acia_putc
-    LDA #BAS_LINE_MAX-6         ; leave room for the line number
-    BRA @read
-@normal_prompt:
+.if P65_ENABLE_EXRAM
+    JSR _bas_ext_prompt
+    BCC @read                   ; a line hook printed its prompt
 .endif
     LDX #(str_prompt-bas_msgs)
     JSR _bas_puts
@@ -340,23 +334,17 @@ _bas_ready:
 @read:
     JSR _bas_getline
     BCS _bas_long_line          ; never store or run a truncated line
-.if P65_ENABLE_AUTO
-    CMP #$1B
-    BNE @not_escape
-    STZ bas_auto_active
-@not_escape:
-    LDA bas_auto_active
-    BEQ @input_ready
-    JSR _bas_auto_prefix
-@input_ready:
+.if P65_ENABLE_EXRAM
+    JSR _bas_ext_line
 .endif
     LDA bas_ibuf
     BEQ _bas_ready
     JSR _bas_is_digit
     BCS @direct
     JSR _bas_store_line
-.if P65_ENABLE_AUTO
-    JSR _bas_auto_advance
+.if P65_ENABLE_EXRAM
+    BCS _bas_ready
+    INC bas_line_ok
 .endif
     BRA _bas_ready
 
@@ -440,8 +428,8 @@ _bas_clear_vars:
     STZ bas_gsp
     STZ bas_wsp
     STZ bas_cont_valid
-.if P65_ENABLE_AUTO
-    STZ bas_auto_active
+.if P65_ENABLE_EXRAM
+    STZ bas_hook
 .endif
     STZ bas_pos+POS_DATA+1      ; no current DATA item
     STZ bas_pos+POS_DATA+2      ; search from BAS_START
@@ -575,11 +563,12 @@ _bas_find_line:
 ; Store, replace or delete the numbered line in bas_ibuf.
 ; C=1 when it was refused; the reason has been printed.
 _bas_store_line:
-    STZ bas_cont_valid          ; saved positions would no longer be right
     LDA #<bas_ibuf
     STA bas_ip
     LDA #>bas_ibuf
     STA bas_ip+1
+_bas_store_at_ip:               ; the same for a line at bas_ip
+    STZ bas_cont_valid          ; saved positions would no longer be right
     JSR _bas_parse_num
     LDX #(str_syntax-bas_msgs)
     LDA bas_acc
@@ -784,6 +773,17 @@ _bas_kw:
     INY
     BRA @compare
 @word_end:
+    JSR _bas_word_end
+    PLX
+    RTS
+@no:
+    PLX
+    SEC
+    RTS
+
+; Y = length of a matched keyword at bas_ip. C=0: taken, with the spaces
+; behind it. C=1: it is only the start of a longer word.
+_bas_word_end:
     LDA (bas_ip),Y
     CMP #'0'
     BCC @yes
@@ -802,11 +802,9 @@ _bas_kw:
     INC bas_ip+1
 @spaces:
     JSR _bas_skip_spaces
-    PLX
     CLC
     RTS
 @no:
-    PLX
     SEC
     RTS
 
@@ -841,8 +839,18 @@ _bas_exec:
     CMP #'='
     BEQ @assignment
     JSR _bas_find_command
+.if P65_ENABLE_EXRAM
+    BCS @extension
+.else
     BCS @assignment
+.endif
     JMP (commands+1,X)
+.if P65_ENABLE_EXRAM
+@extension:
+    JSR _bas_ext_statement
+    BCS @assignment
+    RTS
+.endif
 @assignment:
     JMP _bas_let
 @empty:
@@ -895,9 +903,6 @@ _bas_cmd_list:
     JMP _bas_ready
 
 _bas_bye:
-.if P65_ENABLE_AUTO
-    STZ bas_auto_active
-.endif
     LDX bas_sp
     TXS
     CLC
@@ -1718,14 +1723,6 @@ _bas_dim:
 ; ============================================================
 ; Input and output
 ; ============================================================
-_bas_vprint:
-    JSR _bas_need_vga
-    LDA #$40
-    STA con_out
-    JSR _bas_print
-    STZ con_out
-    RTS
-
 ; PRINT items separated by ; (nothing) or , (two spaces); a separator at the
 ; end suppresses the line break. Returns C=0.
 _bas_print:
@@ -1893,76 +1890,6 @@ _bas_poke:
     STA (bas_tmp)               ; PROVEDEME ZAPIS (the tests look for this)
     CLC
     RTS
-
-; Stop with an error unless a PicoVGA card answers. Preserves X and Y.
-_bas_need_vga:
-    JSR _picovga_check
-    jcs _bas_nodev
-    RTS
-
-_bas_vcls:
-    JSR _bas_need_vga
-    JMP _picovga_clear          ; C=0
-
-; VCOLOR foreground[,background]
-_bas_vcolor:
-    JSR _bas_need_vga
-    JSR @color
-    PHA
-    JSR _bas_skip_spaces
-    CMP #','
-    BNE @foreground
-    JSR _bas_next_char
-    JSR @color
-    ASL
-    ASL
-    ASL
-    ASL
-    STA bas_tmp
-    PLA
-    ORA bas_tmp
-    JMP _picovga_color
-@foreground:
-    PLA
-    JMP _picovga_foreground
-@color:
-    JSR _bas_byte
-    CMP #8
-    BCS _bas_vga_range
-    RTS
-
-_bas_vlocate:
-    JSR _bas_column_row
-    JMP _picovga_cursor
-
-; VPUT column,row,character
-_bas_vput:
-    JSR _bas_column_row
-    PHX
-    PHY
-    JSR _bas_comma
-    JSR _bas_byte
-    PLY
-    PLX
-    JSR _picovga_cursor         ; preserves A
-    JMP _picovga_putc
-
-; Evaluate column,row → X,Y
-_bas_column_row:
-    JSR _bas_need_vga
-    JSR _bas_byte
-    CMP #40
-    BCS _bas_vga_range
-    PHA
-    JSR _bas_comma
-    JSR _bas_byte
-    CMP #25
-    BCS _bas_vga_range
-    TAY
-    PLX
-    RTS
-_bas_vga_range:
-    JMP _bas_range
 
 .include "appartus_basic_expr.inc"
 .include "appartus_basic_ext.inc"

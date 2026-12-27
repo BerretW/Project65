@@ -194,7 +194,7 @@ MOD_OWNER          = $08  ; module ID n owns its banks as $08+n-1
 P65_TYPE_APP       = 1
 P65_TYPE_DRIVER    = 2
 P65_TYPE_LIBRARY   = 3
-P65_TYPE_BASIC_EXT = 4    ; reserved, refused by the loader
+P65_TYPE_BASIC_EXT = 4    ; AppartusBASIC keywords, not run by XRUN
 P65_TYPE_SERVICE   = 5
 
 ; JSR OS_MOD_CALL / .byte module (0 = current), logical bank / .addr target
@@ -215,6 +215,32 @@ OS_IFACE_FIND      = $FFA5
 OS_IFACE_CALL      = $FFA8
 ; X=module ID: run its shutdown and remove it. C=0 done; C=1, A=MOD_ERR_*.
 OS_MOD_UNLOAD      = $FFAB
+
+; BASIC extensions, ABI 1. See docs/p65/BASIC_EXTENSION_ABI.md.
+; A BASIC_EXT module starts its code area at $8040 with the ABI version and
+; its keyword list ("NAME",0 ...,0); the header entry handles every event.
+BASIC_EXT_ABI      = 1
+BASIC_EXT_CMD      = 0    ; X = keyword index, Y = 1 direct line, 0 running
+BASIC_EXT_PROMPT   = 1    ; X = 1 if the last line was stored; return A = max
+BASIC_EXT_LINE     = 2    ; X/Y = input buffer; return Y = new length
+BASIC_EXT_ERR_SYNTAX = 0  ; handler return C=1, A = error
+BASIC_EXT_ERR_RANGE  = 1
+BASIC_EXT_ERR_FULL   = 2
+BASIC_EXT_ERR_UNDEF  = 3
+; Program text: lines [number lo][hi][text][0] from BASIC_PROGRAM, then a line
+; with number 0. Change it only after BX_EDIT; change text only with BX_STORE.
+BASIC_PROGRAM      = $2000
+; Interpreter services for a running handler: X = BX_*, A/Y = argument.
+; C=0 success; C=1 refused. Clobbers X; A/Y are results.
+OS_BASIC_EXT       = $FFAE
+BX_PEEK            = 0    ; A = next non-blank character of the statement
+BX_SKIP            = 1    ; step over it; A = the next non-blank
+BX_NUMBER          = 2    ; decimal, $hex or 0b number -> A/Y; C=1 none
+BX_EXPR            = 3    ; numeric expression -> A/Y
+BX_HOOK            = 4    ; A = 1: line hook on for this module, 0: off
+BX_EDIT            = 5    ; direct line only; A/Y = free program bytes
+BX_STORE           = 6    ; direct line only; store "number text" from A/Y
+BX_COUNT           = 7
 
 ; Block device interface, version 1 (IDs $10-$1F; $10 = floppy drive 0).
 ; X = function, A/Y = request address. C=0, A=0 done; C=1, A = BLK_ERR_*.

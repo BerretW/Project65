@@ -12,9 +12,10 @@ RAMDisk (`FORMAT`, or the RESET button).
    `output/firmware/APPARTUS_OS_EXRAM.bin`. Flash it as usual. Profile B (compact
    EXRAM) also runs everything except `HWTEST.P65`, which needs VFS (C or D).
 2. Run `build_p65_examples.bat`. It writes `COUNTER.P65`, `BANKDEMO.P65`,
-   `HELLO.P65`, `EXRTEST.P65`, `HWTEST.P65` and `FULL512.P65` to
-   `output/examples/p65`. Images from before kernel ABI 2 are refused with
-   `?OLD P65 (V1)`. System modules (sections 10 and 11) need kernel ABI 3.
+   `HELLO.P65`, `EXRTEST.P65`, `HWTEST.P65`, `FULL512.P65`, `BASICEXT.P65` and
+   the module examples to `output/examples/p65`. Images from before kernel ABI 2
+   are refused with `?OLD P65 (V1)`. System modules (sections 10 and 11) need
+   kernel ABI 3, and BASIC extensions (section 12) a Phase 5C ROM.
 3. Connect a 19200 8N1 terminal that can send files with XMODEM-CRC.
 4. For SD tests, copy the `.P65` files to the root of the card and create
    `HWTEST.TXT` there with exactly 11 bytes: `P65-SD-OK` and CR LF.
@@ -224,13 +225,8 @@ only `EXRTEST.P65` loaded.
 | `RESET`, `XLIST`, `XMAP` | `1 APP 01 EXRTEST`, unchanged |
 | `XDEL ALL`, `XMAP` | every bank free |
 
-With PicoVGA, also run at the BASIC prompt and check the screen:
-
-```basic
-VCLS:VCOLOR 7,0:VLOCATE 2,2:VPRINT "PICO VGA OK":VPUT 2,3,65
-```
-
-Without PicoVGA the same line reports `?NO DEVICE`.
+The ROM has no graphics statements: `VCLS` answers `?SYNTAX ERROR`, and BASIC
+`PRINT` goes to the serial terminal only. PicoVGA output is checked in section 6.
 
 ## 8. Banked RAMDisk (512 KiB card)
 
@@ -400,6 +396,28 @@ root directory. Nothing writes to the disk.
     `READ ... ERROR nn` or `FDC ERROR: nn` line; the prototype showed CRC errors
     with EXRAM fitted (section 8 of the FDC document).
 
+## 12. BASIC extensions (Phase 5C)
+
+Serial only; needs an EXRAM card and any EXRAM ROM (B, C or D). Press the RESET
+button first. The [BASIC extension ABI](BASIC_EXTENSION_ABI.md) describes the
+behaviour.
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | `BASIC`, `AUTO`, `BYE` | `?SYNTAX ERROR` |
+| 2 | `XLOAD SERIAL`, send `BASICEXT.P65` | `1 EXT 01 BASICEXT`, `EXRAM OK` |
+| 3 | `XLIST` | `1 EXT 01 BASICEXT` |
+| 4 | `XRUN BASICEXT` | `?EXRAM/P65 ERROR` |
+| 5 | `BASIC` | `P65 BASIC v1.5` |
+| 6 | `AUTO 100,10`, type `PRINT "A"`, then `GOTO 100`, press `ESC` | prompts `100`, `110`, `120`, then `BASIC>` |
+| 7 | `RENUM 10` | `Ready.` |
+| 8 | `LIST` | `10 PRINT "A"`, `20 GOTO 10` |
+| 9 | `BYE`, `RESET`, `XLIST` | `1 EXT 01 BASICEXT` is still there |
+| 10 | `XDEL BASICEXT`, `BASIC`, `AUTO` | `EXRAM OK`, then `?SYNTAX ERROR` |
+
+`XINFO BASICEXT` after step 3 shows `00/20` (or `00/08`), the module line and a
+line ending `00 60 80 03 00 @ 00`; the size bytes before it depend on the build.
+
 ## Known limitations
 
 - **Ownership is cooperative and code is not sandboxed.** Nothing in hardware
@@ -420,4 +438,5 @@ root directory. Nothing writes to the disk.
 - Interrupt handlers must not leave another bank selected.
 - Modules run with full access to the machine. Their shutdown routine does not
   run on the RESET button.
-- The module system and the FDC driver have only been verified in Studio.
+- The module system, BASIC extensions and the FDC driver have only been
+  verified in Studio.

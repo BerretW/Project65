@@ -27,7 +27,7 @@ An invalid table, or a routine outside the image, refuses the load.
 
 | Rule | Result of breaking it |
 |---|---|
-| One resident provider per interface ID | `?IFACE IN USE`, the new module is removed |
+| One resident provider per interface ID | `?CONFLICT`, the new module is removed |
 | Every requirement has a resident provider with at least that version | `?MISSING IFACE`: load providers first |
 
 Because providers must be loaded first, dependency cycles cannot occur. A
@@ -215,3 +215,6 @@ Reference modules built by
 
 Modules are native code with full access to the machine; load only code you
 trust.
+
+BASIC extensions (type `BASIC_EXT`) have their own
+[ABI](BASIC_EXTENSION_ABI.md).

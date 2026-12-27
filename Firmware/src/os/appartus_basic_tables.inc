@@ -19,12 +19,6 @@ cmd_direct:
     command kw_sdload, _bas_cmd_sdload
     command kw_sdsave, _bas_cmd_sdsave
     command kw_clear, _bas_cmd_clear
-.if P65_ENABLE_AUTO
-    command kw_auto, _bas_auto
-.endif
-.if P65_ENABLE_RENUM
-    command kw_renum, _bas_renum
-.endif
     command kw_cont, _bas_cont
     command kw_bye, _bas_bye
 cmd_statements:
@@ -46,11 +40,6 @@ cmd_statements:
     command kw_get, _bas_get
     command kw_wait, _bas_wait
     command kw_dim, _bas_dim
-    command kw_vprint, _bas_vprint
-    command kw_vcls, _bas_vcls
-    command kw_vcolor, _bas_vcolor
-    command kw_vlocate, _bas_vlocate
-    command kw_vput, _bas_vput
     command kw_stop, _bas_stop
     command kw_end, _bas_end
     command kw_run, _bas_run
@@ -80,12 +69,6 @@ kw_sdsave:  .byte "SD"
 kw_save:    .byte "SAVE",0
 kw_clear:   .byte "CLEAR",0
 kw_clr:     .byte "CLR",0
-.if P65_ENABLE_AUTO
-kw_auto:    .byte "AUTO",0
-.endif
-.if P65_ENABLE_RENUM
-kw_renum:   .byte "RENUM",0
-.endif
 kw_cont:    .byte "CONT",0
 kw_rem:     .byte "REM",0
 kw_input:   .byte "INPUT",0
@@ -110,13 +93,8 @@ kw_return:  .byte "RETURN",0
 kw_asc:     .byte "ASC",0
 kw_rnd:     .byte "RND",0
 kw_and:     .byte "AND",0
-kw_vprint:  .byte "V"
 kw_print:   .byte "PR"
 kw_int:     .byte "INT",0
-kw_vcls:    .byte "VCLS",0
-kw_vcolor:  .byte "VCOLOR",0
-kw_vlocate: .byte "VLOCATE",0
-kw_vput:    .byte "VPUT",0
 kw_read:    .byte "READ",0
 kw_data:    .byte "DATA",0
 kw_for:     .byte "F"
@@ -156,15 +134,6 @@ str_full:       .byte "?PROG FULL",0
 .assert *-bas_msgs <= 256, error, "Message offsets must fit in X"
 
 str_banner:     .byte "P65 BASIC v1.5",0
-str_hint:
-    .byte "NEW LIST RUN LOAD SAVE SDLOAD SDSAVE CLEAR "
-.if P65_ENABLE_AUTO
-    .byte "AUTO "
-.endif
-.if P65_ENABLE_RENUM
-    .byte "RENUM "
-.endif
-    .byte "CONT BYE",0
 str_sd_overwrite: .byte "File exists. Replace? (Y/N): ",0
 
 .segment "CODE"

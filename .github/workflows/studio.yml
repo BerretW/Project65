@@ -59,17 +59,15 @@ jobs:
       - name: Build minimal firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_minimal.bat
-      - name: Build standard firmware with RENUM
-        if: runner.os == 'Windows'
-        env:
-          P65_ENABLE_RENUM: '1'
-        run: cmd /d /c build_appartus.bat
-      - name: BASIC language and 256 sprite regressions
-        if: runner.os == 'Windows'
-        run: python Firmware/tests/test_sprites256.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
       - name: Build standard firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_appartus.bat
+      - name: P65 examples
+        if: runner.os == 'Windows'
+        run: python examples/p65/build_examples.py
+      - name: BASIC language and 256 sprite regressions
+        if: runner.os == 'Windows'
+        run: python Firmware/tests/test_sprites256.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
       - name: Standard firmware regressions
         if: runner.os == 'Windows'
         run: |
@@ -79,13 +77,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Firmware/tests/test_kernel.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
+          python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
       - name: Check IRQ tick at 4 MHz (standard)
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
-      - name: P65 examples
-        if: runner.os == 'Windows'
-        run: python examples/p65/build_examples.py
       # Both EXRAM profiles build to the same file names, so each one is tested
       # before the next build replaces it.
       - name: EXRAM regressions (default and full profiles)
@@ -116,7 +111,8 @@ jobs:
             Invoke-Test Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_resident.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
             Invoke-Test Firmware/tests/test_modules.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
-            Invoke-Test Firmware/tests/test_sprite_game.py --cli $cli --rom $rom --map $map --listing $lst/appartus_basic.lst
+            Invoke-Test Firmware/tests/test_basic_ext.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
+            Invoke-Test Firmware/tests/test_sprite_game.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_irq_tick.py --cli $cli --rom $rom --mhz 4
             if ($name -eq 'full') {
               Invoke-Test Firmware/tests/test_os_extensions.py --cli $cli --rom $rom --map $map --tick-listing $lst/appartus_tick.lst
