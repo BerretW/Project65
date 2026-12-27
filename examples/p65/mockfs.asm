@@ -12,7 +12,11 @@ MOCK_FAIL_INIT = 0
 .endif
 REQ = OS_ZP_OSPTR
 BUF = OS_ZP_RDSRC
+.ifdef MOCK_XLOAD
+CAPACITY = 128
+.else
 CAPACITY = 32
+.endif
 .segment "HEADER"
 .res 64
 .segment "CODE"
@@ -76,7 +80,11 @@ dispatch:
     jne badfd
     lda op
     cmp #VFS_OP_CLOSE
+.ifdef MOCK_REFUSE_CLOSE
+    jeq busy
+.else
     jeq close
+.endif
     cmp #VFS_OP_ABORT
 .ifdef MOCK_REFUSE_ABORT
     jeq busy
@@ -143,13 +151,29 @@ transfer:
     lda #$FF                    ; max actual transfer 32 bytes
     sta remain
 :
+ .ifdef MOCK_XLOAD
+    ; A legal short READ even before the header is complete.
+    lda op
+    cmp #VFS_OP_READ
+    bne :+
+    lda remain
+    cmp #18
+    bcc :+
+    lda #17
+    sta remain
+:
+ .endif
     stz done
     txa
+ .ifdef MOCK_XLOAD
+    .repeat 7
     asl
+    .endrepeat
+ .else
+    .repeat 5
     asl
-    asl
-    asl
-    asl
+    .endrepeat
+ .endif
     clc
     adc positions,x
     sta offset
@@ -295,9 +319,18 @@ done: .byte 0
 offset: .byte 0
 modes: .byte 0,0
 positions: .byte 0,0
+ .ifdef MOCK_XLOAD
+lengths: .byte image_end-data,8
+data:
+    .incbin "HELLO.P65"
+image_end:
+    .assert image_end-data <= CAPACITY, error, "mock image too large"
+    .res CAPACITY-(image_end-data),0
+ .else
 lengths: .byte 8,8
 data:
     .byte "VOLUME 0"
     .res CAPACITY-8,0
+ .endif
     .byte "VOLUME 1"
     .res CAPACITY-8,0

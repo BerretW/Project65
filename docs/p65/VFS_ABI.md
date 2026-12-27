@@ -175,8 +175,8 @@ unknown volume.
 **XLOAD.** `XLOAD SD:/TOOLS/HELLO.P65` uses the same classifier and the
 existing streaming P65 loader. `XLOAD TOOLS/HELLO.P65`,
 `XLOAD /TOOLS/HELLO.P65` and `XLOAD SERIAL` are unchanged. Loading a P65
-from `RAM:` is not implemented: it needs about 65 bytes of ROM and profile D
-does not have them.
+from `RAM:` is not implemented on legacy profiles. The BASIC-free EXRAM
+kernel supports all qualified VFS paths via the common loader (section 4.2).
 
 ### 3.1a Experimental native SD writes (external BASIC kernel)
 
@@ -390,9 +390,8 @@ external descriptor remains accessible for retry and continues to pin the
 module; a hardware reset clears all volatile state. Native RAM/SD behaviour
 is unchanged.
 
-The initial version does not route shell DIR, XLOAD from external volumes,
-or BASIC SAVE/LOAD to these providers yet. The kernel-level API is ready for
-such migration after hardware acceptance. MOCKFS.P65 is a volatile diagnostic. FAT12.P65 now provides read-only FD0:; see §4.1. IDE/IEC remain future providers.
+Shell DIR and BASIC SAVE/LOAD are not yet routed to external providers.
+Qualified XLOAD now uses the common VFS source (section 4.2). MOCKFS.P65 is a volatile diagnostic. FAT12.P65 now provides read-only FD0:; see §4.1. IDE/IEC remain future providers.
 
 ### Acceptance and budget
 
@@ -459,13 +458,60 @@ from serial or SD, then run `XRUN FATTEST`; repeat with the same floppy.
 Expected `FD0 SIZE 05DC CRC 79C6` and `FATTEST PASS`. FATTEST does not write
 the disk or RAMDisk; it uses ordinary foreground working RAM. Test with
 empty drive as well (error $03, not PASS), then reinsert and rerun. Unload
-FAT12 before FDC. Shell XLOAD FD0: and BASIC LOAD FD0: are not yet routed
-through external providers.
+FAT12 before FDC. Hardware acceptance passed: two repeated FATTEST runs
+returned exact size and CRC, and no-media/missing-file errors were confirmed.
+BASIC LOAD FD0: is not yet routed through external providers.
 
 The emulator regression builds a fragmented 1.44 MB image, tests an entry
 crossing a FAT sector boundary, actual nested FDC I/O, errors, driver
 dependency, descriptor pinning, bank and IRQ restoration, untouched
 application RAM and unchanged disk image.
+
+### 4.2 Generic qualified XLOAD (BASIC-free EXRAM ROM)
+
+All explicitly qualified paths now use OS_VFS OPEN/READ/CLOSE/ABORT and the
+existing P65 loader, with no filesystem-specific code in the shell.
+
+```text
+XLOAD SD:/HELLO.P65
+XLOAD FD0:/HELLO.P65
+XLOAD RAM:/HELLO
+XLOAD SERIAL
+XLOAD /HELLO.P65
+```
+
+The native RAMDisk still has flat eight-character names, so save a raw P65
+image under a name such as HELLO without a dot. Other registered providers
+are dispatched by volume name without a new kernel change. Unqualified paths
+and XLOAD SERIAL retain the original fast SD and XMODEM sources; SD:/ is
+native to VFS and does not require an EXRAM driver to access SD. Loading
+resident modules still requires EXRAM. Older ROM profiles are unchanged.
+
+The adapter uses the existing 128-byte fixed-RAM loader block and one VFS
+descriptor; it coalesces short reads and preserves the loader's destination
+pointer across backend calls. The same image length, CRC, dependencies,
+entry points and bank allocation checks apply as for serial. A successful
+CLOSE is needed before activation. On a read, validation or close failure,
+ABORT is attempted; if ABORT itself refuses, the public descriptor remains
+open and the shell prints `?VFS xx OPEN FD yy` for recovery via OS_VFS or
+reset. Hardware reset clears all volatile state. Other source errors print
+`?VFS xx`; an invalid P65 image retains the existing P65 error. No silent
+truncation, no provider-specific fallback and no file writes.
+
+Hardware smoke test: on a FAT12 floppy put HELLO.P65 and optionally
+BANKDEMO.P65 in the root. Load FDC.P65 and FAT12.P65 from serial or SD.
+Run XLOAD FD0:/HELLO.P65 then XRUN HELLO (HELLO FROM P65).
+Repeat after XDEL HELLO. Test missing file (05), missing media (03) and
+reinsertion. BANKDEMO checks bank-to-bank execution; run XRUN BANKDEMO and
+expect RETURNED TO BANK 0. No writes to the floppy. DIR or BASIC LOAD FD0:
+remain separate future work.
+
+Emulator regression covers fragmented data, correct execution, corrupt,
+truncated and overlong images, mid-read I/O error, busy source,
+bank restoration, no allocation leak, native RAM multi-bank loading,
+SD and serial compatibility, short-read coalescing and refused cleanup.
+ROM budget: 3123 free bytes, BSS 1551, ZP 53 (221 B ROM and 18 B BSS
+added relative to the preceding modular kernel).
 
 ## 5. Clients and migration
 
