@@ -257,8 +257,11 @@ bool Uploader::startUpload(const QString& path) {
     };
     if (path.endsWith(".p65", Qt::CaseInsensitive)) {
         try {
-            p65::parseP65({reinterpret_cast<const std::uint8_t*>(bytes.constData()),
-                          static_cast<std::size_t>(bytes.size())});
+            const auto image = p65::parseP65({reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                                              static_cast<std::size_t>(bytes.size())});
+            p65Loaded_ = image.moduleType == 4
+                ? "BASIC extension loaded. It activates when BASIC starts."
+                : "P65 validated and loaded. Use XRUN to start it.";
         } catch (const std::invalid_argument& error) {
             emit message(QString::fromUtf8(error.what()));
             return false;
@@ -435,7 +438,7 @@ void Uploader::processP65() {
     }
     if (stage_ == Stage::P65Reply) {
         if (p65Eot_ && pending_.contains("EXRAM OK")) {
-            finish(true, "P65 validated and loaded. Use XRUN to start it.");
+            finish(true, p65Loaded_);
             return;
         }
         const auto ack = pending_.indexOf('\x06');
@@ -460,7 +463,7 @@ void Uploader::processP65() {
         timer_->start(15000);
     }
     if (pending_.contains("EXRAM OK")) {
-        finish(true, "P65 validated and loaded. Use XRUN to start it.");
+        finish(true, p65Loaded_);
         return;
     }
     // A missing dependency, an interface conflict or a failing init is reported
