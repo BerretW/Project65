@@ -40,23 +40,20 @@ vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 
 ## Optional ROM features
 
-The default AppartusOS build disables BASIC `RENUM` to reserve ROM. Enable it
-for programs and tests that need it:
+`P65_ENABLE_VFS` and `P65_ENABLE_PACK` accept `0` or `1`. They default to `1`
+in the standard profile and `0` in the EXRAM profile. Disabling VFS preserves
+its fixed jump-table addresses; its calls return carry set rather than shifting
+later entries. Disabling `PACK` removes that shell command and its compaction
+code.
 
-```bat
-set P65_ENABLE_RENUM=1
-build_appartus.bat
-```
+BASIC `AUTO` and `RENUM` are not in any ROM. They are provided by the
+`BASICEXT.P65` [BASIC extension](../docs/p65/BASIC_EXTENSION_ABI.md), which
+needs an EXRAM card and EXRAM firmware. BASIC has no graphics statements; the
+former `V*` commands are kept as unlinked reference source in
+[basic_graphics.inc](reference/basic_graphics.inc) for a later module.
 
-`P65_ENABLE_AUTO`, `P65_ENABLE_VFS` and
-`P65_ENABLE_PACK` also accept `0` or `1`. They default to `1` in the standard
-profile and `0` in the EXRAM profile. Disabling VFS preserves its fixed
-jump-table addresses; its calls return carry set rather than shifting later
-entries. Disabling `PACK` removes that shell command and its compaction code.
-
-All options fit together in the standard profile. With EXRAM, the module
-manager leaves no room for `RENUM` at all, and `AUTO` fits only when VFS or
-`PACK` is off, so profile D builds without both.
+All options fit together in every profile; profile D is nearly full (9 bytes
+free).
 Free ROM of each build is measured with [rom_report.py](../tools/rom_report.py);
 current numbers are in the
 [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
@@ -65,9 +62,9 @@ The PicoVGA card is detected through its API ID register (`$C0FF` = `$A4`-`$A6`)
 For an old card without that register, assemble `picovga.asm` with
 `-D P65_PICOVGA_ASSUME=1`.
 
-`tests/test_feature_profiles.py` exercises default-off `RENUM`, disabled
-`AUTO` and `PACK`, and explicit VFS error stubs; supply a separately built ROM
-for each profile.
+`tests/test_feature_profiles.py` checks that `AUTO` and `RENUM` are absent,
+`PACK` is disabled and VFS returns its error stubs; supply a separately built
+ROM for each profile.
 
 JP10 statically selects the flash address bits A14-A16. With all three grounded,
 these images target bank 0. The 39SF010 has 128 KiB total, but only one 16 KiB
@@ -95,9 +92,9 @@ read-enable and data bus in the schematic; do not populate both devices together
 ## EXRAM and P65
 
 The default firmware is unchanged. The EXRAM profile retains BASIC,
-Intel HEX, RAMDisk and BASIC SD commands. Optional `AUTO`, `PACK`, VFS and
-`RENUM` are off unless requested; `build_appartus.bat D` enables all of them
-except `AUTO` and `RENUM`. From the repository root, run in PowerShell:
+Intel HEX, RAMDisk and BASIC SD commands. Optional `PACK` and VFS are off unless
+requested; `build_appartus.bat D` enables both. From the repository root, run in
+PowerShell:
 
 ```powershell
 $env:P65_ENABLE_EXRAM = '1'
@@ -327,16 +324,12 @@ establish real-hardware bus timing or reliability.
 ## AppartusOS BASIC
 
 P65 BASIC supports decimal, `$`-hex and `0b`-binary literals, one- and
-two-letter numeric variables, bitwise `AND` / `OR`, `CHR$`, `INT`, `RND`,
-non-blocking `GET A$`, and text output helpers
-`VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`. Standard PicoVGA supports 16
-16×16 sprites via its own protocol; C64 VIC-II sprites and SID sound are not
-compatible. The game port and full language
-subset are documented in the [BASIC manual](docs/basic.md) and demonstrated by
-[Space Defender](../examples/basic/space_defender.bas).
-Real-hardware validation (user-confirmed): BASIC programs upload quickly, and
-`space_defender.bas` runs on BigBoard 11-1-1 with PicoVGA on CS15. This confirms
-the tested game path, not arbitrary PicoVGA write timing or workloads.
+two-letter numeric variables, bitwise `AND` / `OR`, `CHR$`, `INT`, `RND` and
+non-blocking `GET A$`. It has no graphics statements; EXRAM builds can add
+statements with [BASIC extensions](../docs/p65/BASIC_EXTENSION_ABI.md). The
+language subset is documented in the [BASIC manual](docs/basic.md). The former
+[Space Defender](reference/space_defender.bas) example needs the removed `V*`
+commands and is kept as reference.
 
 `WAIT n` waits for `n` nominal 10 ms ticks (`0..32767`); `TICKS()` reads the
 16-bit tick counter. BASIC values are signed, so tick values `$8000-$FFFF`
@@ -347,21 +340,22 @@ After building AppartusOS, run these checks from the repository root with
 Python and the built Studio CLI:
 
 ```powershell
-python .\Firmware\tests\test_sprite_game.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\standard\appartus_basic.lst
+python .\Firmware\tests\test_sprite_game.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
 python .\Firmware\tests\test_sprites256.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --listing .\output\firmware\appartus\standard\appartus_basic.lst
 python .\Firmware\tests\test_os_extensions.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin --map .\output\firmware\appartus_os.map --tick-listing .\output\firmware\appartus\standard\appartus_tick.lst
 python .\Firmware\tests\test_ramdisk.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
 python .\Firmware\tests\test_kernel.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS.bin
 ```
 
-After an EXRAM build, the banked RAMDisk is checked with:
+After an EXRAM build, the banked RAMDisk and the BASIC extensions are checked
+with:
 
 ```powershell
 python .\Firmware\tests\test_ramdisk_banked.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS_EXRAM.bin --map .\output\firmware\appartus_os_exram.map --listing .\output\firmware\appartus\exram\appartus_ramdisk.lst
+python .\Firmware\tests\test_basic_ext.py --cli .\output\studio\p65studio-cli.exe --rom .\output\firmware\APPARTUS_OS_EXRAM.bin --map .\output\firmware\appartus_os_exram.map --listing .\output\firmware\appartus\exram\appartus_p65.lst
 ```
 
-Build with `P65_ENABLE_RENUM=1` before running `test_sprites256.py`; that test
-also exercises `RENUM`. The second test runs the unmodified `sprites256.bas`
+The second test (`test_sprites256.py`) runs the unmodified `sprites256.bas`
 example and checks every
 sprite packet, including IDs 0–255. Displaying all 256 sprites requires the
 experimental PicoVGA 256-sprite firmware; the standard firmware and Studio's

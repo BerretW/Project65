@@ -17,7 +17,7 @@
 .import mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
 .import mod_last, mod_active, mod_busy, mod_init, load_slot, signature
 .import gate_a, gate_x, gate_y, gate_p, gate_vec, gate_enter, gate_refuse
-.import call_entry, inline_args, end_foreground
+.import call_entry, inline_args, end_foreground, _bas_ext_check
 .importzp os_ptr
 .export map_module, intact, restore_bank, activate
 .export _mod_unload, _mod_unload_id, _mod_unload_all, _mod_info
@@ -438,6 +438,12 @@ activate:
     LDX load_slot
     JSR intact
     BCS @image
+    LDA mod_type,X
+    CMP #P65_TYPE_BASIC_EXT
+    BNE @run_init
+    JSR _bas_ext_check          ; keyword list and conflicts
+    BCS @fail
+@run_init:
     LDA $803A
     ORA $803B
     BEQ @ready

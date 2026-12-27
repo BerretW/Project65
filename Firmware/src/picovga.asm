@@ -15,7 +15,6 @@
 
 .export _picovga_init, _picovga_check
 .export _picovga_putc, _picovga_clear, _picovga_color, _picovga_cursor
-.export _picovga_foreground
 .export gr_put_byte
 
 PICOVGA_API = PICOVGA_BASE + 15
@@ -66,11 +65,6 @@ _picovga_clear:
     STA PICOVGA_CONTROL
     RTS
 
-; A=foreground 0-7; the background stays as it is.
-_picovga_foreground:
-    EOR PICOVGA_COLOR
-    AND #$8F
-    EOR PICOVGA_COLOR
 ; A=foreground + 16*background
 _picovga_color:
     JSR _picovga_check

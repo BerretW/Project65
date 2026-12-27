@@ -16,10 +16,8 @@ REM variables and CI builds retain the existing non-interactive behaviour.
 if not "%~1"=="" set "P65_BUILD_PROFILE=%~1"
 if defined P65_BUILD_PROFILE goto :profile_select
 if defined P65_ENABLE_EXRAM goto :profile_no_prompt
-if defined P65_ENABLE_AUTO goto :profile_no_prompt
 if defined P65_ENABLE_VFS goto :profile_no_prompt
 if defined P65_ENABLE_PACK goto :profile_no_prompt
-if defined P65_ENABLE_RENUM goto :profile_no_prompt
 if defined CI goto :profile_no_prompt
 if defined GITHUB_ACTIONS goto :profile_no_prompt
 
@@ -28,7 +26,7 @@ echo Profily AppartusOS:
 echo   A - Standardni AppartusOS
 echo   B - EXRAM / P65 (kompaktni)
 echo   C - EXRAM / P65 + VFS (HW test)
-echo   D - EXRAM / P65 (vsechny volitelne funkce krome AUTO a RENUM)
+echo   D - EXRAM / P65 (vsechny volitelne funkce)
 choice /c ABCD /n /m "Vyberte profil [A-D]: "
 if errorlevel 4 goto :profile_choice_d
 if errorlevel 3 goto :profile_choice_c
@@ -59,37 +57,29 @@ goto :profile_invalid
 :profile_standard
 set "P65_BUILD_PROFILE_NAME=Standard AppartusOS"
 set "P65_ENABLE_EXRAM=0"
-set "P65_ENABLE_AUTO=1"
 set "P65_ENABLE_VFS=1"
 set "P65_ENABLE_PACK=1"
-set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_exram
 set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (compact)"
 set "P65_ENABLE_EXRAM=1"
-set "P65_ENABLE_AUTO=0"
 set "P65_ENABLE_VFS=0"
 set "P65_ENABLE_PACK=0"
-set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_exram_vfs
 set "P65_BUILD_PROFILE_NAME=EXRAM / P65 + VFS"
 set "P65_ENABLE_EXRAM=1"
-set "P65_ENABLE_AUTO=0"
 set "P65_ENABLE_VFS=1"
 set "P65_ENABLE_PACK=0"
-set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_exram_full
-set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce krome AUTO a RENUM)"
+set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce)"
 set "P65_ENABLE_EXRAM=1"
-set "P65_ENABLE_AUTO=0"
 set "P65_ENABLE_VFS=1"
 set "P65_ENABLE_PACK=1"
-set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_no_prompt
@@ -107,11 +97,10 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     echo CHYBA: P65_CPU_MHZ musi byt 2, 4 nebo 8
     exit /b 1
 )
-REM ROM feature switches: EXRAM and RENUM are off in the default image. The
-REM EXRAM image leaves AUTO, VFS and PACK out unless they are requested. RENUM
-REM no longer fits with EXRAM, and AUTO only without VFS or PACK. ld65 stops the
-REM build if the ROM ever overflows.
-if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
+REM ROM feature switches: EXRAM is off in the default image. The EXRAM image
+REM leaves VFS and PACK out unless they are requested. AUTO and RENUM live in
+REM the BASICEXT.P65 extension, not in ROM; BASIC has no graphics statements.
+REM ld65 stops the build if the ROM ever overflows.
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
 if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (
     echo ERROR: P65_ENABLE_EXRAM must be 0 or 1
@@ -123,17 +112,8 @@ if "%P65_ENABLE_EXRAM%"=="1" (
     set "EXRAM_OBJECTS=appartus_exram.o appartus_p65.o appartus_modsys.o"
     set "OPTIONAL_DEFAULT=0"
 )
-if not defined P65_ENABLE_AUTO set "P65_ENABLE_AUTO=%OPTIONAL_DEFAULT%"
 if not defined P65_ENABLE_VFS set "P65_ENABLE_VFS=%OPTIONAL_DEFAULT%"
 if not defined P65_ENABLE_PACK set "P65_ENABLE_PACK=%OPTIONAL_DEFAULT%"
-if not "%P65_ENABLE_RENUM%"=="0" if not "%P65_ENABLE_RENUM%"=="1" (
-    echo CHYBA: P65_ENABLE_RENUM musi byt 0 nebo 1
-    exit /b 1
-)
-if not "%P65_ENABLE_AUTO%"=="0" if not "%P65_ENABLE_AUTO%"=="1" (
-    echo CHYBA: P65_ENABLE_AUTO musi byt 0 nebo 1
-    exit /b 1
-)
 if not "%P65_ENABLE_VFS%"=="0" if not "%P65_ENABLE_VFS%"=="1" (
     echo CHYBA: P65_ENABLE_VFS musi byt 0 nebo 1
     exit /b 1
@@ -243,7 +223,7 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & goto :build_failed )
 ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% os\appartus_jmptbl_ext.asm -o "%WORK%\appartus_jmptbl_ext.o" -l "%WORK%\appartus_jmptbl_ext.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_RENUM=%P65_ENABLE_RENUM% -D P65_ENABLE_AUTO=%P65_ENABLE_AUTO% os\appartus_basic.asm -o "%WORK%\appartus_basic.o" -l "%WORK%\appartus_basic.lst"
+ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% os\appartus_basic.asm -o "%WORK%\appartus_basic.o" -l "%WORK%\appartus_basic.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_basic.asm & goto :build_failed )
 
 if "%P65_ENABLE_EXRAM%"=="1" (

@@ -512,7 +512,7 @@ def test_invalid_images(machine, apps):
         (patched(good, 15, 4), b"?EXRAM"),              # newer kernel ABI
         (patched(good, 20, 0x04), b"?EXRAM"),           # no audio hardware
         (patched(good, 24, 0x1B), b"?EXRAM"),
-        (patched(good, 56, 4), b"?EXRAM"),              # BASIC_EXT: reserved
+        (patched(good, 56, 6), b"?EXRAM"),              # unknown module type
         (patched(good, 57, 2), b"?EXRAM"),
     ]
     for data, message in cases:

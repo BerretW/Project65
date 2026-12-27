@@ -1148,14 +1148,14 @@ str_p65_slots:    .byte "?NO FREE SLOT",0
 str_p65_banks:    .byte "?NOT ENOUGH BANKS",0
 str_p65_missing:  .byte "?NO SUCH P65",0
 str_p65_ambiguous: .byte "?AMBIGUOUS NAME",0
-str_p65_conflict: .byte "?IFACE IN USE",0
+str_p65_conflict: .byte "?CONFLICT",0     ; interface or BASIC keyword
 str_p65_depend:   .byte "?MISSING IFACE",0
 str_p65_init:     .byte "?INIT FAILED",0
 str_p65_inuse:    .byte "?IN USE",0
 str_p65_refused:  .byte "?REFUSED",0
 xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
                   .word str_p65_conflict, str_p65_depend, str_p65_init
-xs_types:   .byte "APP DRV LIB     SVC "
+xs_types:   .byte "APP DRV LIB EXT SVC "
 xs_all:     .byte "ALL",0
 xm_text:
 xm_exram:   .byte "EXRAM: ",0
@@ -1179,16 +1179,13 @@ str_help:
 .endif
     .byte "DUMP FORMAT LOAD",13,10
 .if P65_ENABLE_EXRAM
-    .byte "SAVE DEL RUN GO <addr> BASIC RESET",13,10
+    .byte "SAVE <n> <a> <sz> [DATA] DEL RUN GO <addr> BASIC RESET",13,10
 .else
-    .byte "SAVE DEL RUN GO <1800-5DFF> BASIC RESET",13,10
+    .byte "SAVE <n> <a> <sz> [DATA] DEL RUN GO <1800-5DFF> BASIC RESET",13,10
 .endif
-    .byte "SDLOAD /path  SDSAVE /path (BASIC source)",13,10
-    .byte "SAVE <n> <a> <sz> [DATA]",13,10
 .if P65_ENABLE_EXRAM
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name] XDEL id|name|ALL XINFO [id|name]",13,10
     .byte "XBANK 0-31 XTEST XMAP",13,10
-    .byte "XINFO id (hex): banks size[4] entry[3] ABI HW @ banks",13,10
 .endif
     .byte 0
 str_fmt_confirm:

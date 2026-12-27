@@ -100,10 +100,6 @@ def test_integer_power(cli, rom):
         studio.command("run 2000000")
         output = studio.read_serial()
         assert "?RANGE ERROR" in output and "\r\n3\r\n" in output, output
-        studio.send('VPRINT 2^-1\rPRINT 4\r')
-        studio.command("run 2000000")
-        output = studio.read_serial()
-        assert "?RANGE ERROR" in output and "\r\n4\r\n" in output, output
     finally:
         studio.close()
 
@@ -314,18 +310,6 @@ def test_direct_dispatch(cli, rom):
     studio = Studio(cli, rom)
     try:
         studio.enter_basic()
-        image = Path(rom).read_bytes()
-        # RENUM and AUTO do not fit every EXRAM profile.
-        if b"RENUM" in image:
-            studio.send("10 PRINT 123\r20 END\rRENUM 100,10\rLIST\r")
-            studio.command("run 4000000")
-            output = studio.read_serial()
-            assert "\r\n100 PRINT 123\r\n110 END\r\n" in output, output
-        if b"AUTO" in image:
-            studio.send("NEW\rAUTO 100,10\rPRINT 1\r\x1bLIST\r")
-            studio.command("run 4000000")
-            output = studio.read_serial()
-            assert "\r\n100 PRINT 1\r\n" in output, output
         studio.send("BYE\r")
         studio.command("run 1000000")
         assert "> " in studio.read_serial()

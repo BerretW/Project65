@@ -66,13 +66,10 @@ def test_serial_only(cli, rom):
         for command in ("SDDIR", "SDRUN /A.BAS", "SDLOAD /A.BAS"):
             shell(studio, command, "?SD ERROR ?NO DEVICE")
         assert "BASIC>" in talk(studio, "BASIC\r")
-        for statement in ("VCLS", "VCOLOR 1", "VCOLOR 1,2", "VLOCATE 1,1",
-                          "VPUT 1,1,65", 'VPRINT "X"'):
-            assert "?NO DEVICE" in talk(studio, statement + "\r"), statement
+        for statement in ("VCLS", "VCOLOR 1", "VLOCATE 1,1", "VPUT 1,1,65", 'VPRINT "X"'):
+            assert "?SYNTAX ERROR" in talk(studio, statement + "\r"), statement
         for command in ("SDLOAD /A.BAS", "SDSAVE /A.BAS"):
             assert "?SD ERROR ?NO DEVICE" in talk(studio, command + "\r"), command
-        output = talk(studio, '10 PRINT "HI":VCLS\r20 PRINT "NO"\rRUN\r')
-        assert "\r\nHI\r\n?NO DEVICE\r\nReady." in output, output
         output = talk(studio, "NEW\r10 FOR I=1 TO 3:PRINT I;:NEXT\rRUN\r")
         assert "\r\n123\r\nReady." in output or "\r\n123Ready." in output, output
         assert "Saved." in talk(studio, "SAVE X\r")

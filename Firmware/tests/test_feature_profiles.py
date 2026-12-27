@@ -112,13 +112,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--default-rom", type=Path, required=True)
-    parser.add_argument("--auto-off-rom", type=Path, required=True)
     parser.add_argument("--pack-off-rom", type=Path, required=True)
     parser.add_argument("--vfs-off-rom", type=Path, required=True)
     args = parser.parse_args()
 
-    check_basic_command_disabled(args.cli, args.default_rom, "RENUM")
-    check_basic_command_disabled(args.cli, args.auto_off_rom, "AUTO")
+    # AUTO and RENUM are a BASIC extension (examples/p65/BASICEXT.P65).
+    for command in ("RENUM", "AUTO"):
+        check_basic_command_disabled(args.cli, args.default_rom, command)
     check_pack_disabled(args.cli, args.pack_off_rom)
     check_vfs_stubs(args.cli, args.vfs_off_rom)
     print("AppartusOS feature profile checks passed")

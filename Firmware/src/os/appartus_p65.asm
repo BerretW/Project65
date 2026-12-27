@@ -22,7 +22,7 @@
 .export mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
 .export mod_last, mod_active, mod_busy, mod_init, load_slot, signature, block
 .export gate_a, gate_x, gate_y, gate_p, gate_vec, gate_enter, gate_refuse
-.export call_entry, inline_args, end_foreground
+.export call_entry, inline_args, end_foreground, mod_current
 
 STATE_FREE    = 0
 STATE_LOADING = 1
@@ -277,12 +277,10 @@ begin:
     jmp refuse
 @module:
     LDY #56
-    LDA (rd_src),Y              ; type: APP, DRIVER, LIBRARY or SERVICE
+    LDA (rd_src),Y              ; any module type
     DEC A
     CMP #P65_TYPE_SERVICE
     jcs fail
-    CMP #P65_TYPE_BASIC_EXT-1   ; reserved
-    jeq fail
     INY
     LDA (rd_src),Y              ; module interface version
     CMP #1

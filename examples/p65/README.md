@@ -29,9 +29,13 @@ complete physical-board procedure, with expected output, is in
 
 All examples are [version 2 images](../../docs/p65/P65_FILE_FORMAT.md). Plain
 applications need kernel ABI 2; images with a type other than APP or with an
-extension table (the [system modules](#system-modules), `FDCTEST.P65` and
-`FDCLOAD.P65`) need ABI 3. `BANKDEMO.P65` and `VGADEMO.P65` call their second
-logical bank with `OS_MOD_CALL`.
+extension table (the [system modules](#system-modules), `BASICEXT.P65`,
+`FDCTEST.P65` and `FDCLOAD.P65`) need ABI 3. `BANKDEMO.P65` and `VGADEMO.P65`
+call their second logical bank with `OS_MOD_CALL`.
+
+[`basicext.asm`](basicext.asm) builds `BASICEXT.P65`, the official
+[BASIC extension](../../docs/p65/BASIC_EXTENSION_ABI.md) with `AUTO` and
+`RENUM`: `XLOAD` it, then use the commands in `BASIC`.
 
 ## System modules
 
@@ -138,10 +142,10 @@ extra newline. If there is no SD-capable PicoVGA, the program reports a skip.
 At the BASIC prompt, with PicoVGA fitted, run:
 
 ```basic
-VCLS:VCOLOR 7,0:VLOCATE 2,2:VPRINT "PICO VGA OK":VPUT 2,3,65
+POKE $C0F6,7:POKE $C0F7,128:POKE $C0F0,80
 ```
 
-On a terminal-only board, the same command should report `?NO DEVICE`.
+It sets white text, clears the screen and prints `P`.
 For SD driver checks, use `SDDIR` and `SDLOAD /HWTEST.TXT`; without the
 SD-capable PicoVGA both should report `?SD ERROR ?NO DEVICE`.
 
