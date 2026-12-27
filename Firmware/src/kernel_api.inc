@@ -200,7 +200,9 @@ RD_MAINT_ERR_NONE    = 0  ; no service, or no EXRAM RAMDisk
 RD_MAINT_ERR_CORRUPT = 1
 RD_MAINT_ERR_BUSY    = 2  ; a RAMDisk file is open
 
-; VFS 2.0 native read access (docs/p65/VFS_ABI.md). Present when the byte at
+; VFS native read access and optional SD WRITE (docs/p65/VFS_ABI.md).
+; SD WRITE (CREATE or CREATE|TRUNCATE) is supported by the external BASIC
+; kernel only. Other ROMs return VFS_ERR_UNSUPPORTED. Present when the byte at
 ; OS_VFS is $4C (JMP) and the byte at OS_VFS_ABI_BYTE is VFS_ABI_VERSION; a
 ; ROM built without VFS has 0 there and returns VFS_ERR_UNSUPPORTED.
 ; X=VFS_OP_*, A/Y=low/high address of a VFS_REQ_SIZE request. The request and
@@ -217,16 +219,20 @@ VFS_ABI_VERSION   = 1
 VFS_OP_OPEN       = 0
 VFS_OP_CLOSE      = 1
 VFS_OP_READ       = 2
+VFS_OP_WRITE      = 3
 VFS_OP_ABORT      = 12
 
 VFS_OPEN_READ     = $01
+VFS_OPEN_WRITE    = $02
+VFS_OPEN_CREATE   = $04
+VFS_OPEN_TRUNCATE = $08
 
 VFS_REQ_FD        = 0     ; OPEN returns it; input to READ, CLOSE and ABORT
 VFS_REQ_FLAGS     = 1     ; OPEN only: VFS_OPEN_READ
 VFS_REQ_PATH      = 2     ; word, OPEN: NUL-terminated path
-VFS_REQ_BUFFER    = 4     ; word, READ: destination in fixed RAM
-VFS_REQ_COUNT     = 6     ; word, READ: bytes wanted
-VFS_REQ_DONE      = 8     ; word, output: bytes read (0 at end of file)
+VFS_REQ_BUFFER    = 4     ; word, READ/WRITE: buffer in fixed RAM
+VFS_REQ_COUNT     = 6     ; word, READ/WRITE: bytes wanted
+VFS_REQ_DONE      = 8     ; word, output: confirmed bytes transferred
 VFS_REQ_RESERVED  = 15    ; must be 0
 VFS_REQ_SIZE      = 16
 VFS_PATH_MAX      = 95    ; bytes without the NUL, device prefix included
@@ -236,6 +242,7 @@ VFS_ERR_VOLUME      = 2   ; unknown volume, or no SD card interface
 VFS_ERR_MEDIA       = 3
 VFS_ERR_BUSY        = 4   ; SD session in use, or no free descriptor
 VFS_ERR_NOT_FOUND   = 5
+VFS_ERR_EXISTS      = 6
 VFS_ERR_IO          = 9
 VFS_ERR_UNSUPPORTED = 10
 VFS_ERR_BADF        = 11

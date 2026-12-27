@@ -51,6 +51,7 @@ def build(output):
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basic = assemble("basic", True, "p65_basic.cfg")
+        vfswrite = assemble("vfswrite", True)
         basicext = assemble("basicext", True)
         picovga = assemble("picovga", True)
         rdpack = assemble("rdpack", True)
@@ -70,6 +71,7 @@ def build(output):
             ("TESTDRV", [testdrv], 0, "driver"),
             ("HWTEST", [hwtest], 1, "app"),
             ("VFSTEST", [vfstest], 0, "app"),
+            ("VFSWRITE", [vfswrite], 0, "app"),
             ("EXRTEST", [exramtest], 1, "app"),
             ("COUNTER", [counter], 0, "app"),
             ("RDPACK", [rdpack], 1, "app"),

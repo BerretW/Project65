@@ -57,6 +57,10 @@
 .export     _fio_rd_open
 .export     _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live
 .import     _sd_close, _sd_getc, sd_mounted, sd_owner
+.if P65_EXTERNAL_BASIC
+.import _sd_finish
+.export _fd_abort
+.endif
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -82,6 +86,9 @@ FD_BASE_HI    = 9           ; storage base address hi
 FDT_FREE      = 0
 FDT_DEV       = 1
 FDT_FILE      = 2
+.if P65_EXTERNAL_BASIC
+FDT_SD_WRITE  = 4           ; exclusive VFS SD write descriptor
+ .endif
 FDT_SD        = 3           ; the SD session, owned through OS_VFS
 
 ; FD flag bits
@@ -380,16 +387,44 @@ fd_bad:
 ; Release the descriptor of type A in X, closing the SD session it owns.
 ; C=1: the card could not be released and the descriptor is kept.
 _fd_close:
-    CMP #FDT_SD
-    BNE @free
-    CPX sd_owner
-    BNE @free
-    JSR _sd_close       ; keeps fio_ptr
-    LDA sd_mounted
-    BEQ @free
+.if P65_EXTERNAL_BASIC
+    CMP #FDT_SD_WRITE
+    BNE fd_close_read
+    JSR _fd_live
+    BNE @lost_write
+    JSR _sd_finish
+    BCS @write_error
+    BRA fd_close_free
+@lost_write:
+    LDA #FDT_FREE
+    STA (fio_ptr)
     SEC
     RTS
-@free:
+@write_error:
+    ; Preserve a still-mounted descriptor so ABORT can release it.
+    LDA sd_mounted
+    BNE @keep
+    LDA #FDT_FREE
+    STA (fio_ptr)
+@keep:
+    SEC
+    RTS
+_fd_abort:
+    CMP #FDT_SD_WRITE
+    BNE fd_close_read
+    LDA #FDT_SD
+fd_close_read:
+.endif
+    CMP #FDT_SD
+    BNE fd_close_free
+    CPX sd_owner
+    BNE fd_close_free
+    JSR _sd_close       ; keeps fio_ptr
+    LDA sd_mounted
+    BEQ fd_close_free
+    SEC
+    RTS
+fd_close_free:
     LDA #FDT_FREE
     STA (fio_ptr)
     CLC
