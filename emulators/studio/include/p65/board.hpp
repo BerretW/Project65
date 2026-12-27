@@ -2,6 +2,7 @@
 
 #include "p65/fdc.hpp"
 #include "p65/gal.hpp"
+#include "p65/pga_bus_cache.hpp"
 #include "p65/pga_sd_service.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
@@ -130,6 +131,10 @@ struct BoardPicoVga {
     void enablePgaSd(std::uint32_t sectorCount);
     void attachPgaSd(std::unique_ptr<PgaSdService> service);
     PgaSdService* sdService() { return sd_.get(); }
+    void setSdFence(bool supported) { cache_.fence = supported; }
+    enum class SdFault { Reset, Short };
+    // Disturb the next SD packet with this opcode.
+    void injectSdFault(SdFault fault, std::uint8_t opcode);
     void tick();
     bool cursorVisible() const;
     void setSpriteProtocol(bool enabled);
@@ -161,6 +166,10 @@ private:
     std::vector<std::uint8_t> packet_;
     std::unique_ptr<PgaSdService> sd_;
     PgaSdPacketDecoder sdDecoder_;
+    PgaBusCache cache_; // only used with an SD card
+    std::optional<std::pair<SdFault, std::uint8_t>> fault_;
+    void apply(std::uint8_t reg, std::uint8_t value);
+    std::uint8_t liveResponse() const;
     bool sdEscape_ = false;
     std::uint8_t responseBank_ = 0;
     std::vector<std::uint8_t> pgaTileMaps_ = std::vector<std::uint8_t>(2 * pgaTileMapBytes);

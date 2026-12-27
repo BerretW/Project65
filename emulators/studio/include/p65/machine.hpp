@@ -102,6 +102,8 @@ public:
     void enableVideoLog(bool enabled);
     void enableSpriteProtocol(bool enabled);
     void enableVolatilePgaSd(std::uint32_t sectorCount = 131072);
+    void setSdFence(bool supported);
+    void injectSdFault(bool cardReset, std::uint8_t opcode);
     void addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes);
     Fdc82077& fdc() { return board_.fdc(); }
     void clearVideoLog();

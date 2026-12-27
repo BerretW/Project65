@@ -43,7 +43,9 @@ vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 `P65_ENABLE_VFS` and `P65_ENABLE_PACK` accept `0` or `1`. They default to `1`
 in the standard profile and `0` in the EXRAM profile. Disabling VFS preserves
 its fixed jump-table addresses; its calls return carry set rather than shifting
-later entries. `P65_ENABLE_PACK` adds the `PACK` shell command in the standard
+later entries. VFS covers the `OS_FOPEN` descriptor calls and the
+[`OS_VFS`](../docs/p65/VFS_ABI.md) read API for `SD:/` and `RAM:/` paths.
+`XLOAD SD:/…` works with or without it. `P65_ENABLE_PACK` adds the `PACK` shell command in the standard
 profile. In the EXRAM profile there is no command; instead the ROM exports the
 [`OS_RD_MAINT`](../docs/p65/EXRAM_KERNEL_API.md#ramdisk-maintenance) service
 used by [`RDPACK.P65`](../examples/p65/README.md#rdpackp65-compact-the-ramdisk).
@@ -54,11 +56,13 @@ needs an EXRAM card and EXRAM firmware. `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT`
 and `VPRINT` are also provided by that package and require the resident
 `PICOVGA.P65` text-graphics provider.
 
-All options fit together in every profile.
+All options fit together in the standard profile. In the EXRAM profile `PACK`
+and VFS no longer fit together, so profile D is the same as C.
 Free ROM is measured with [rom_report.py](../tools/rom_report.py). CI reports
 single-build budgets for A/B/C/D (main and jump-table tail gaps separately).
 Historical numbers are in the [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
-See the [VFS 2.0 design](../docs/p65/VFS_ABI.md) for the next storage phase.
+See the [VFS 2.0 ABI and rollout](../docs/p65/VFS_ABI.md) for what is
+implemented and the next storage phases.
 
 The PicoVGA card is detected through its API ID register (`$C0FF` = `$A4`-`$A6`).
 For an old card without that register, assemble `picovga.asm` with
@@ -95,7 +99,7 @@ read-enable and data bus in the schematic; do not populate both devices together
 
 The default firmware is unchanged. The EXRAM profile retains BASIC,
 Intel HEX, RAMDisk and BASIC SD commands. Optional `PACK` and VFS are off unless
-requested; `build_appartus.bat D` enables both. From the repository root, run in
+requested; `build_appartus.bat D` enables VFS. From the repository root, run in
 PowerShell:
 
 ```powershell
@@ -115,7 +119,7 @@ with interfaces and dependencies:
 
 | Command | Effect |
 |---|---|
-| `XLOAD filename.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot and run init |
+| `XLOAD filename.P65`, `XLOAD SD:/dir/file.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot and run init |
 | `XLIST` | ID, type, bank count and name of every module |
 | `XRUN [id\|name]` | run an application (default: the last loaded); it stays resident |
 | `XDEL id\|name\|ALL` | shut down and remove one or all modules; `?IN USE` while another module needs it |
@@ -138,9 +142,9 @@ them. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 [application ABI](../docs/p65/P65_APPLICATION_ABI.md) and
 [serial guide](../docs/p65/P65_SERIAL_UPLOAD.md).
 
-At 4 MHz, all AppartusOS images are 16 KiB. The standard build leaves 5459
+At 4 MHz, all AppartusOS images are 16 KiB. The standard build leaves 5485
 bytes between the end of RODATA and the jump table at `$FF00`. The compact
-EXRAM build leaves 1237 bytes there and profile D 90. The EXRAM jump table
+EXRAM build leaves 981 bytes there and profiles C and D only 4. The EXRAM jump table
 ends at `$FFAD`. EXRAM profile BSS ends at `$154C` (compact) or `$1596`
 (profile D), below application working RAM at `$1800`. No new zero-page
 locations are reserved; the loader borrows shell pointers while it owns the
@@ -256,7 +260,7 @@ For a serial test on the board, see the
 - `PACK` compacts live RAMDisk files and reclaims the remaining gaps. Close all open RAMDisk file descriptors first.
   The command validates directory extents before moving data and rejects
   corrupt or overlapping entries without modifying the disk. EXRAM builds have
-  no `PACK` command; profile D ROMs use
+  no `PACK` command; ROMs built with `P65_ENABLE_VFS=0` and `P65_ENABLE_PACK=1` use
   [`RDPACK.P65`](../examples/p65/README.md#rdpackp65-compact-the-ramdisk),
   also on a board without a card, where it answers `?NO PACK SERVICE` and
   packing is not available.
@@ -279,7 +283,12 @@ capacity.
 
 ## PicoVGA SD card
 
-The following shell commands use the PGA2350 API A5/A6 SD interface. `DIR`,
+The following shell commands use the PGA2350 API A6 SD interface with its
+[ordering fence](../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65).
+**SD access needs PicoVGA firmware with the fence.** A5 and older A6 firmware
+still works as a display, but every SD operation reports `?SD ERROR`; there is no
+unfenced fallback. Each SD byte costs several fenced register exchanges, so
+transfers are noticeably slower than before. `DIR`,
 `SAVE`, `RUN` and other existing commands still address the RAMDisk.
 
 - `SDDIR` lists the SD root; `SDDIR /GAMES` lists that directory. Entries are
@@ -320,7 +329,10 @@ the fixed jump table. `OS_SD_OPEN` opens an absolute file or directory path;
 `OS_SD_IO` reads up to 128 file bytes into an OS-owned buffer or closes the
 session. `OS_SD_COMMAND` exposes the underlying packet protocol, including
 directory iteration and metadata. The include documents arguments, error
-returns, result acknowledgement and buffer lifetime. These routines are
+returns, result acknowledgement and buffer lifetime. `OS_SD_OPEN` and `OS_SD_IO`
+fence their own accesses; the packet and response registers are otherwise
+unfenced, so a caller of `OS_SD_COMMAND` must run the fence before it reads them.
+These routines are
 exclusive and non-reentrant; do not mix another SD owner or unacknowledged
 commands into a session. The OS zero-page ABI `$40–$53` is fixed by the linker.
 

@@ -403,7 +403,8 @@ bool PgaSdPacketDecoder::receive(std::uint8_t byte, PgaSdService& service) {
             return false;
         break;
     }
-    service.submit(opcode_, std::span(payload_).first(received_));
+    if (!intercept || intercept(opcode_, std::span(payload_).first(received_)))
+        service.submit(opcode_, std::span(payload_).first(received_));
     reset();
     return true;
 }

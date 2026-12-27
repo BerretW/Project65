@@ -247,7 +247,7 @@ or expect every bank free: use `FORMAT` first.
 | 6 | `XTEST` | `?EXRAM IN USE`, no question |
 | 7 | serial load `FULL512.P65` | `?NOT ENOUGH BANKS` |
 | 8 | serial load `EXRTEST.P65`, `XDEL ALL`, `DIR` | `EXRAM OK`, the same six files |
-| 9 | profile D only: `DEL B`, `XLOAD SERIAL` (send `RDPACK.P65`), `XRUN RDPACK`, `FREE`, `XDEL RDPACK`, `FREE` | `Deleted.`, `RAMDisk packed.`, `Free: $06C000` (one bank is held by `RDPACK`), after `XDEL` `Free: $070000` |
+| 9 | RDPACK ROM of section 13 only: `DEL B`, `XLOAD SERIAL` (send `RDPACK.P65`), `XRUN RDPACK`, `FREE`, `XDEL RDPACK`, `FREE` | `Deleted.`, `RAMDisk packed.`, `Free: $06C000` (one bank is held by `RDPACK`), after `XDEL` `Free: $070000` |
 | 10 | `FORMAT`, `Y`, `FREE`, `XMAP` | `Free: $080000`, every bank `:00` |
 | 11 | `SAVE F 1800 100 DATA`, press the RESET button, `DIR`, `XMAP` | disk empty, every bank free |
 
@@ -422,7 +422,10 @@ line ending `00 60 80 03 00 @ 00`; the size bytes before it depend on the build.
 
 ## 13. RDPACK (Phase 5E-B0)
 
-Needs a 512 KiB card, the profile D ROM and `RDPACK.P65` and `RDPACK.hex` from
+Needs a 512 KiB card, an EXRAM ROM built with `P65_ENABLE_VFS=0` and
+`P65_ENABLE_PACK=1` (no profile has PACK; see
+[RDPACK.P65](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk)), and
+`RDPACK.P65` and `RDPACK.hex` from
 `build_p65_examples.bat`. **Erases the RAMDisk.** "Paste" means: send the three
 lines after `LOAD` and wait for `iHEX OK.`.
 
@@ -480,6 +483,30 @@ On a standard ROM (profile A), for the built-in `PACK`:
 | 3 | `DEL GAP`, `DEL GAP2`, `FREE` | `Free: $0AF0` |
 | 4 | `PACK`, `FREE`, `DIR` | `RAMDisk packed.`, `Free: $13F0`, `KEEP`, `SIG`, `LAST` |
 | 5 | `LOAD`, paste the clearing records; `RUN SIG`, `DUMP 2100 210F`, `DUMP 2200 220F` | `Done.`, the signature bytes again |
+
+## 14. SD ordering fence
+
+Needs RP2350 PicoVGA firmware with the
+[fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65)
+(picovga branch `fix/sd-response-synchronization`), a FAT card, the profile C or
+D ROM and a 4 MHz clock. Copy `VFSTEST.P65` and `VFSFIX.BIN` from
+`build_p65_examples.bat` to the card root. **Writes to the card.** Any hang,
+wrong byte or unexplained SD error fails the test.
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | reset, `SDDIR` ten times | the same complete names and sizes each time, without `?SD ERROR` |
+| 2 | `XLOAD SD:/VFSTEST.P65`, `XRUN`, then `XRUN` again | both runs: 100 dotted passes, `SIZE 05DC CRC 79C6` for RAM and SD, `VFSTEST PASS` |
+| 3 | `XDEL ALL`, `XLOAD SD:/VFSTEST.P65`, ten times | `EXRAM OK` every time |
+| 4 | `SAVE W 1800 300 DATA`, `SDSAVE /W.BIN 1800 300`, `SDLOAD /W.BIN 2800`, `DUMP` both ranges; repeat with other lengths, e.g. 81 and 101 | identical bytes; `SDDIR` shows the exact size |
+| 5 | press RESET during `SDDIR` and during `XRUN`, then `SDDIR` | the card works again |
+| 6 | the PicoVGA diagnostics of the RP2350 firmware (bank 8) | stall count 0 |
+| 7 | older PicoVGA firmware without the fence: `SDDIR` | `?SD ERROR` after a short pause; console and graphics still work |
+| 8 | without PicoVGA: `SDDIR` | `?SD ERROR ?NO DEVICE` |
+
+Also repeat the steps 4 and 8 of section 1 and the `VFSTEST` steps of the
+[examples README](../../examples/p65/README.md#vfstestp65-native-vfs-reading).
+Transfers are slower than before the fence.
 
 ## Known limitations
 

@@ -143,7 +143,7 @@ only with the card: without it `LOAD` answers `?BAD FILE`.
   the last file lowers the free pointer and releases the banks behind it.
 - A gap in the middle stays allocated until it is compacted: the `PACK` command
   in the standard image, [`RDPACK.P65`](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk)
-  on EXRAM ROMs built with `P65_ENABLE_PACK` (profile D), which have no `PACK`
+  on EXRAM ROMs built with `P65_ENABLE_PACK` (VFS off), which have no `PACK`
   command. Without either, delete the files behind the gap or `FORMAT`.
 - `SAVE` checks the name, source range, directory slot, bank map and the number of
   free banks before it writes or allocates anything. A refused `SAVE` therefore
@@ -263,6 +263,19 @@ in every build. The standard ROM is byte-identical. Measured with
 | Compact EXRAM (B) | 1155 | 1170 | 4434 | 75 |
 | EXRAM + VFS (C) | 560 | 593 | 4494 | 75 |
 | EXRAM, all options (D) | 11 | 519 | 4508 → 4494 | 75 |
+
+The PicoVGA [ordering fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65)
+and the related SD fixes cost about 90 bytes after a few shell and console calls
+were merged. VFS (profile C) left only 90 bytes, so profile D no longer includes
+`P65_ENABLE_PACK` and cannot run `RDPACK`. Build an EXRAM ROM with
+`P65_ENABLE_VFS=0` and `P65_ENABLE_PACK=1` to pack.
+
+| Profile | Free ROM before | Free ROM | BSS before | BSS | Zero page |
+|---|---:|---:|---:|---:|---:|
+| Standard (A) | 5704 | 5611 | 4019 | 4018 | 74 |
+| Compact EXRAM (B) | 1065 | 990 | 4436 | 4435 | 75 |
+| EXRAM + VFS (C) | 90 | 13 | 4509 | 4508 | 75 |
+| EXRAM, all options (D, before with `RDPACK`) | 16 | 13 | 4509 | 4508 | 75 |
 
 The limits of cooperative ownership are listed with the
 [manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).

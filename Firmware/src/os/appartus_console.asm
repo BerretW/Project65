@@ -11,7 +11,8 @@
 .import _acia_getc, _acia_putc, _acia_put_newline
 .import _picovga_putc, _sd_putc
 
-.export _con_getline, _con_upper, _con_putc, _con_newline, con_out
+.export _con_getline, _con_upper, _con_putc, _con_newline, con_out, _con_space
+.export _con_putc_space, _con_at
 .export _msg_puts, _msg_print
 .exportzp MSG_ARGS, MSG_SAVED, MSG_FULL, MSG_CORRUPT, MSG_BUSY, MSG_NOTFOUND
 .exportzp MSG_DELETED, MSG_RUNERR, MSG_DONE, MSG_CANCEL, MSG_LONG
@@ -27,6 +28,19 @@ con_out: .res 1
 con_max: .res 1                 ; private to _con_getline
 
 .segment "CODE"
+
+; Print " @" on the serial console.
+_con_at:
+    JSR _con_space
+    LDA #'@'
+    JMP _acia_putc
+
+; Print A and a space, or only a space, on the serial console.
+_con_putc_space:
+    JSR _acia_putc
+_con_space:
+    LDA #' '
+    JMP _acia_putc
 
 ; Read and echo one line.
 ; In:  os_ptr = buffer of at least A+1 bytes, A = maximum length (1-255)
@@ -67,9 +81,7 @@ _con_getline:
     BEQ @key
     DEY
     LDA #$08
-    JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_putc_space
     LDA #$08
     JSR _acia_putc
     BRA @key

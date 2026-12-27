@@ -1,8 +1,9 @@
-# AppartusOS VFS 2.0 — proposed ABI and rollout
+# AppartusOS VFS 2.0 — ABI and rollout
 
-Status: Phase 5E-A design, tracked by [issue #14](https://github.com/BerretW/Project65/issues/14).
-This is a contract for implementation, not a claim that VFS 2.0 operations exist
-in the current ROM. Existing ABI 3 calls remain as documented in
+Tracked by [issue #14](https://github.com/BerretW/Project65/issues/14).
+Phase 5E-B1 implements native read access (section 3.1). Everything else
+here is still a design contract, not a claim about the current ROM. Existing
+ABI 3 calls remain as documented in
 [kernel_api.inc](../../Firmware/src/kernel_api.inc).
 
 ## 1. Scope and layering
@@ -54,6 +55,25 @@ an incompatible header rather than treating it as the new layout. No
 subdirectories are promised on RAM until they are implemented. Keep the
 no-EXRAM RAMDisk useful and preserve its metadata/data boundary.
 
+### 2.1 RAMDisk 8.3 migration plan (next phase, not implemented)
+
+- **Layout.** Keep the 16-byte header and the sixteen 16-byte directory
+  entries, and add a table of sixteen 3-byte extensions (48 bytes), indexed
+  like the directory and null padded. The data area shrinks by 48 bytes. In
+  EXRAM builds the metadata starts 48 bytes lower, so `mem_top` and every
+  limit derived from it move with it.
+- **Version.** New header signatures replace `APOS` and `APOX`, so an old ROM
+  and a new ROM refuse each other's disk.
+- **Policy.** No in-place conversion, because a full disk has no room for the
+  table. A new ROM reports an old disk as such and never formats it on its
+  own: save the files to SD or a PC with the old ROM, then `FORMAT`.
+- **Names.** At most 8 base and 3 extension characters, one dot; `NAME` and
+  `NAME.` are the same file. Everything else is rejected, never truncated.
+- **Affected code.** Find, save, delete, list, run, pack, `OS_RD_MAINT` and
+  `RDPACK.P65`, VFS path checks, shell and BASIC parsing, tests.
+- **Prerequisite.** Profile D has 13 free ROM bytes, so ROM has to be
+  freed before this can be built.
+
 For the first external providers use a compact fixed namespace proposal:
 FD0..FD7 map to filesystem interface IDs $30..$37; IDE0..IDE7 map to
 $38..$3F. This is separate from block interface IDs $10..$1F, text $20,
@@ -62,12 +82,84 @@ visible. These IDs are proposed reservations, not implemented exports.
 A later named-volume registry may be added if needed; avoid a string-heavy
 registry in the 16 KiB ROM.
 
-## 3. Application ABI (proposed)
+## 3. Application ABI
 
-One versioned dispatch entry, tentatively OS_VFS. Allocate its fixed
-jump-table address only after the linked ROM budget is checked; do not
-publish an address or bump ABI capability until implementation is present.
-The version of this request format is 1.
+One versioned dispatch entry, OS_VFS = $FFB4 (`JMP`), followed by the version
+byte at $FFB7. The version of this request format is 1. A caller checks that
+$FFB4 holds $4C and $FFB7 holds 1. A ROM built without VFS has 0 at $FFB7 and
+refuses every operation with error 10. The entry does not change
+P65_KERNEL_ABI. Operations other than those in section 3.1 return error 10.
+
+### 3.1 Implemented in version 1 (Phase 5E-B1)
+
+OPEN (flags=1 only), READ, CLOSE and ABORT for `SD:` and `RAM:`. Constants
+are the `VFS_*` names in [kernel_api.inc](../../Firmware/src/kernel_api.inc).
+
+```
+        LDA #<path          ; request is VFS_REQ_SIZE zeroed bytes
+        STA REQ+VFS_REQ_PATH
+        LDA #>path
+        STA REQ+VFS_REQ_PATH+1
+        LDA #VFS_OPEN_READ
+        STA REQ+VFS_REQ_FLAGS
+        LDX #VFS_OP_OPEN
+        LDA #<REQ
+        LDY #>REQ
+        JSR OS_VFS          ; C=0: REQ+VFS_REQ_FD is the descriptor
+```
+
+- **Memory.** The request and the path must start in $0200–$7EFF, so that
+  their maximum length stays in fixed RAM. A READ buffer
+  [buffer, buffer+count) must lie in $0200–$7FFF; it is checked even when
+  count is 0. Kernel variables are not protected from a bad pointer.
+- **Fields.** OPEN writes `fd` only on success. Only READ writes `done`, on
+  every return after the request itself was accepted, including errors.
+- **Sizes.** READ accepts any count that fits the buffer range. There is no
+  128-byte limit for SD: the kernel transfers byte by byte through its
+  existing SD buffer. End of file is C=0, done=0; short reads occur only at
+  the end of the file.
+- **Descriptors.** The three user descriptors 3–5 are shared with OS_FOPEN.
+  The SD card has one session: a second SD OPEN, or an SD OPEN while another
+  SD operation holds the card, returns 4. RAMDisk files can be open at the
+  same time. A RAMDisk file that is open cannot be replaced, deleted or
+  packed.
+- **Cleanup.** A failed OPEN leaves no descriptor. If an SD read fails, the
+  session is released, READ returns 9 with the valid prefix in `done`, and
+  the descriptor stays until CLOSE or ABORT (further reads return 11). If
+  CLOSE cannot release the card it returns 9 and keeps the descriptor for a
+  retry. RESET, FORMAT and OS_FIO_INIT release all descriptors and the card.
+- **Legacy calls.** OS_FCLOSE closes a VFS descriptor and OS_FGETC reads it.
+
+| A | OPEN failure in version 1 |
+|---:|---|
+| 1 | bad request, pointer, flags or path (too long, empty, not a RAM name); FatFs invalid name |
+| 2 | unknown volume (`FD0:`, `IDE0:` are reserved), or no SD card interface |
+| 3 | SD media not ready |
+| 4 | SD session in use, or no free descriptor |
+| 5 | file or directory not found |
+| 9 | any other SD failure, including a card that rejects the request and PicoVGA firmware without the [ordering fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65) |
+| 10 | write flags or unimplemented operation |
+| 12 | damaged RAMDisk metadata, or no FAT filesystem on the card |
+
+READ returns 1 (buffer), 9 (SD failure) or 11 (not an open file); CLOSE and
+ABORT return 11 or 9. To keep the ROM in budget, XLOAD and OPEN no longer
+print the PicoVGA packet diagnostic for SD errors.
+
+**Paths.** `SD:/…` is passed to the card as `/…`, where the PicoVGA firmware
+validates the components; unlike section 2, the kernel does not check them
+itself. `RAM:/NAME` and a bare `NAME` take 1–8 characters, case sensitive (the
+shell upper-cases its input). Longer names, and `/` or `.` after `RAM:/`, are
+rejected rather than truncated or read as an extension. A bare name keeps any
+other character the RAMDisk already allows; a bare name containing `:` is an
+unknown volume.
+
+**XLOAD.** `XLOAD SD:/TOOLS/HELLO.P65` uses the same classifier and the
+existing streaming P65 loader. `XLOAD TOOLS/HELLO.P65`,
+`XLOAD /TOOLS/HELLO.P65` and `XLOAD SERIAL` are unchanged. Loading a P65
+from `RAM:` is not implemented: it needs about 65 bytes of ROM and profile D
+does not have them.
+
+### 3.2 Request format
 
 Calling convention: X = operation, A/Y = low/high address of a 16-byte
 request in fixed RAM. C=0, A=0 on success; C=1, A=VFS_ERR_* on failure.
@@ -204,6 +296,7 @@ duplicate BASIC implementation in ROM.
 1. A: publish this draft and add reproducible ROM budgets for all four profiles.
 2. B: native generic read/write/close/directory services for SD and RAM.
    Keep the existing SD bootstrap intact until VFS XLOAD has equivalent tests.
+   B1 (read access, section 3.1) is done.
 3. C: migrate BASIC SAVE/LOAD, retire SD-specific BASIC routines, version
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,

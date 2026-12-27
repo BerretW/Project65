@@ -327,8 +327,7 @@ _rd_reclaim:
     PHA
     STZ xfer_page
     STZ xfer_page+1
-    STZ rd_idx
-    JSR _rd_ptr_from_idx
+    JSR _rd_first
 @entry:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y

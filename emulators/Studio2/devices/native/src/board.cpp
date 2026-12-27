@@ -321,6 +321,7 @@ void BoardPicoVga::reset() {
     address = 0; x = y = 0; color = 2; control = 5; colorMemory = false;
     opcode_.reset(); spriteEvent_.reset(); packet_.clear(); started_ = std::chrono::steady_clock::now();
     sdEscape_ = false; responseBank_ = 0; transformStatus_ = collisionResult_ = 0; sdDecoder_.reset();
+    cache_.reset();
     if (sd_) sd_->reset();
 }
 void BoardPicoVga::enablePgaSd(std::uint32_t sectorCount) {
@@ -331,8 +332,26 @@ void BoardPicoVga::attachPgaSd(std::unique_ptr<PgaSdService> service) {
     sd_ = std::move(service);
     sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
     opcode_.reset(); packet_.clear();
+    cache_.reset();
 }
-void BoardPicoVga::tick() { if (sd_) sd_->poll(); }
+void BoardPicoVga::tick() {
+    if (!sd_) return;
+    sd_->poll();
+    cache_.step([this](std::uint8_t reg, std::uint8_t value) { apply(reg, value); },
+        [this] { return liveResponse(); });
+}
+void BoardPicoVga::apply(std::uint8_t reg, std::uint8_t value) {
+    if (reg == 0) put(value);
+    else if (reg == 14 && value <= 11) responseBank_ = value;
+}
+std::uint8_t BoardPicoVga::liveResponse() const {
+    if (responseBank_ == 0) return 255;
+    if (responseBank_ >= 4 && responseBank_ <= 6) return sd_->response(responseBank_);
+    if (responseBank_ == 9) return 83;
+    if (responseBank_ == 10) return transformStatus_;
+    if (responseBank_ == 11) return collisionResult_;
+    return 0xff;
+}
 bool BoardPicoVga::cursorVisible() const {
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - started_).count();
@@ -365,14 +384,8 @@ void BoardPicoVga::advance() { if (++address >= cells) address = 0; }
 std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
     if (sd_ && (reg & 15) >= 8) {
         switch (reg & 15) {
-        case 14:
-            if (responseBank_ == 0) return 255;
-            if (responseBank_ >= 4 && responseBank_ <= 6) return sd_->response(responseBank_);
-            if (responseBank_ == 9) return 83;
-            if (responseBank_ == 10) return transformStatus_;
-            if (responseBank_ == 11) return collisionResult_;
-            return 0xff;
-        case 15: return 0xa5;
+        case 14: return cache_.response();
+        case 15: return cache_.id();
         default: return 0xff;
         }
     }
@@ -390,12 +403,19 @@ std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
 std::uint8_t BoardPicoVga::read(std::uint16_t reg) {
     auto value = peek(reg);
     if ((!sd_ || (reg & 15) < 8) && (reg & 7) == 3) advance();
+    if (sd_ && (reg & 15) >= 14) tick();
     return value;
 }
 void BoardPicoVga::write(std::uint16_t reg, std::uint8_t value) {
-    if (sd_ && (reg & 15) >= 8) {
-        if ((reg & 15) == 14 && value <= 11) responseBank_ = value;
-        return;
+    if (sd_) {
+        const auto index = static_cast<std::uint8_t>(reg & 15);
+        if (index == 0 || index >= 14) {
+            cache_.write(index, value);
+            return;
+        }
+        if (index >= 8) return;
+        cache_.flush([this](std::uint8_t r, std::uint8_t v) { apply(r, v); },
+            [this] { return liveResponse(); });
     }
     switch (reg & 7) {
     case 0: put(value); break;

@@ -1,0 +1,384 @@
+; appartus_vfs.asm - OS_VFS native read access (docs/p65/VFS_ABI.md)
+;
+; OPEN/READ/CLOSE/ABORT for the SD card and the RAMDisk. Descriptors are the
+; ones of appartus_fileio.asm, the backends are the existing SD and RAMDisk
+; routines. The path classifier is shared with XLOAD.
+
+.setcpu "65C02"
+.smart on
+.macpack longbranch
+.include "appartus_features.inc"
+.include "../kernel_api.inc"
+
+.export _vfs
+.if P65_ENABLE_VFS .or P65_ENABLE_EXRAM
+.export _vfs_path
+.endif
+
+.if P65_ENABLE_VFS
+.importzp os_ptr, rd_dst, rd_size_lo, rd_size_hi, fd_tmp, fio_ptr
+.import _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live, _fgetc
+.import _sd_open, sd_owner, sd_fat
+.endif
+.if (.not P65_ENABLE_VFS) .and P65_ENABLE_EXRAM
+.importzp os_ptr
+.endif
+
+FDT_FILE = 2                    ; as in appartus_fileio.asm
+FDT_SD   = 3
+VOL_RAM  = 0
+VOL_SD   = 1
+
+.if P65_ENABLE_VFS .or P65_ENABLE_EXRAM
+.segment "BSS"
+vfs_colon: .res 1
+vfs_len:   .res 1               ; path length, then backend name length
+.endif
+
+.if P65_ENABLE_VFS
+vfs_op:    .res 1
+vfs_req:   .res 2               ; caller's request
+vfs_hdr:   .res 8               ; copy of fd, flags, path, buffer, count
+
+.segment "CODE"
+
+; X = operation, A/Y = request.
+_vfs:
+    STA os_ptr
+    STY os_ptr+1
+    STA vfs_req
+    STY vfs_req+1
+    STX vfs_op
+    JSR page_ok
+    BCS einval
+    LDY #VFS_REQ_RESERVED
+    LDA (os_ptr),Y
+    BNE einval
+    LDY #7
+@copy:
+    LDA (os_ptr),Y
+    STA vfs_hdr,Y
+    DEY
+    BPL @copy
+    LDX vfs_op
+    BEQ vfs_open
+    DEX                         ; VFS_OP_CLOSE
+    BEQ vfs_close
+    DEX                         ; VFS_OP_READ
+    jeq vfs_read
+    CPX #VFS_OP_ABORT - VFS_OP_READ
+    BEQ vfs_close               ; read-only: nothing to discard
+    LDA #VFS_ERR_UNSUPPORTED
+    BRA fail
+
+einval:
+    LDA #VFS_ERR_INVALID
+    BRA fail
+ebadf:
+    LDA #VFS_ERR_BADF
+    BRA fail
+ebusy:
+    LDA #VFS_ERR_BUSY
+fail:
+    SEC
+    RTS
+
+; A = _sd_open error. Code 5 is refined by the diagnostic byte of the card.
+sd_error:
+    CMP #5
+    BNE @code
+    LDA sd_fat
+    BRA @look
+@code:
+    ORA #$40
+@look:
+    LDX #sd_errors_end - sd_errors - 2
+@next:
+    CMP sd_errors,X
+    BEQ @found
+    DEX
+    DEX
+    BPL @next
+    LDA #VFS_ERR_IO
+    BRA fail
+@found:
+    LDA sd_errors+1,X
+    BRA fail
+
+vfs_close:
+    LDX vfs_hdr
+    JSR _fd_user
+    BCS ebadf
+    CMP #FDT_FILE
+    BCC ebadf                   ; free or a device
+    JSR _fd_close
+    BCS @io
+    LDA #0
+    RTS                         ; C=0
+@io:
+    LDA #VFS_ERR_IO
+    RTS                         ; C=1: the descriptor is kept
+
+vfs_open:
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    CMP #VFS_OPEN_READ
+    BEQ @read
+    AND #$F2                    ; WRITE without unknown bits?
+    CMP #$02
+    BNE einval
+    LDA #VFS_ERR_UNSUPPORTED
+    BRA fail
+@read:
+    LDA vfs_hdr+VFS_REQ_PATH
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_PATH+1
+    STA os_ptr+1
+    JSR _vfs_path
+    BCS fail
+    PHA                         ; volume
+    JSR _fd_alloc               ; fd_tmp = free descriptor; keeps os_ptr
+    PLA                         ; keeps C
+    BCS ebusy
+    TAX
+    BNE @sd
+    JSR _fd_file
+    BCS fail
+    BRA @opened
+@sd:
+    LDA #$FF
+    STA sd_fat
+    LDX vfs_len
+    LDA #34
+    JSR _sd_open
+    BCS sd_error
+    LDX fd_tmp
+    STX sd_owner
+    JSR _fd_setptr
+    LDA #FDT_SD
+    STA (fio_ptr)
+@opened:
+    JSR request
+    LDA fd_tmp
+    STA (os_ptr)
+    LDA #0
+    CLC
+    RTS
+
+.segment "RODATA"
+; FatFs result of the failed operation, or $40 + _sd_open error.
+sd_errors:
+    .byte 3, VFS_ERR_MEDIA          ; FR_NOT_READY
+    .byte 4, VFS_ERR_NOT_FOUND      ; FR_NO_FILE
+    .byte 5, VFS_ERR_NOT_FOUND      ; FR_NO_PATH
+    .byte 6, VFS_ERR_INVALID        ; FR_INVALID_NAME
+    .byte 13, VFS_ERR_CORRUPT       ; FR_NO_FILESYSTEM
+    .byte $41, VFS_ERR_VOLUME       ; no SD card interface
+    .byte $43, VFS_ERR_BUSY
+sd_errors_end:
+
+.segment "CODE"
+
+vfs_read:
+    LDA vfs_hdr+VFS_REQ_COUNT   ; done = count - rd_size on every exit
+    STA rd_size_lo
+    LDA vfs_hdr+VFS_REQ_COUNT+1
+    STA rd_size_hi
+    LDX vfs_hdr
+    JSR _fd_user
+    BCS @badf
+    CMP #FDT_FILE
+    BEQ @buffer
+    CMP #FDT_SD
+    BNE @badf
+    JSR _fd_live                ; the session may have been lost
+    BEQ @buffer
+@badf:
+    LDA #VFS_ERR_BADF
+    BRA @end
+@buffer:                        ; [buffer, buffer+count) in fixed RAM?
+    CLC
+    LDA vfs_hdr+VFS_REQ_BUFFER
+    STA rd_dst
+    ADC rd_size_lo
+    TAY
+    LDA vfs_hdr+VFS_REQ_BUFFER+1
+    STA rd_dst+1
+    ADC rd_size_hi
+    BCS @range
+    CPY #1                      ; C=1 if the end is past $8000
+    SBC #$80
+    BCS @range
+    LDA #1
+    CMP rd_dst+1
+    BCC @byte
+@range:
+    LDA #VFS_ERR_INVALID
+    BRA @end
+@byte:
+    LDA rd_size_lo
+    ORA rd_size_hi
+    BEQ @end                    ; A=0
+    LDX vfs_hdr
+    JSR _fgetc
+    BCS @stop
+    STA (rd_dst)
+    INC rd_dst
+    BNE :+
+    INC rd_dst+1
+:
+    LDA rd_size_lo
+    BNE :+
+    DEC rd_size_hi
+:
+    DEC rd_size_lo
+    BRA @byte
+@stop:
+    TAX                         ; 0 at the end of the file
+    BEQ @end
+    LDA #VFS_ERR_IO             ; the SD session has been released
+@end:
+    TAX
+    JSR request
+    SEC
+    LDA vfs_hdr+VFS_REQ_COUNT
+    SBC rd_size_lo
+    LDY #VFS_REQ_DONE
+    STA (os_ptr),Y
+    LDA vfs_hdr+VFS_REQ_COUNT+1
+    SBC rd_size_hi
+    INY
+    STA (os_ptr),Y
+    TXA
+    CMP #1                      ; C=1 for an error
+    RTS
+
+request:
+    LDA vfs_req
+    STA os_ptr
+    LDA vfs_req+1
+    STA os_ptr+1
+    RTS
+
+.else
+
+.segment "CODE"
+_vfs:
+    LDA #VFS_ERR_UNSUPPORTED
+    SEC
+    RTS
+
+.endif
+
+.if P65_ENABLE_VFS .or P65_ENABLE_EXRAM
+.segment "CODE"
+
+; C=1 unless os_ptr is in $0200-$7EFF, so that a request or a path of up to
+; VFS_PATH_MAX+1 bytes starting there stays in fixed RAM.
+page_ok:
+    LDA os_ptr+1
+    SEC
+    SBC #2
+    CMP #$7D
+    RTS
+
+; os_ptr = NUL-terminated path. C=0: A = VOL_*, os_ptr and X/vfs_len = backend
+; path: "/..." for the SD card, a bare name for the RAMDisk. C=1: A = VFS_ERR_*.
+_vfs_path:
+    JSR page_ok                 ; never read the I/O page or the ROM
+    BCS @invalid
+    STZ vfs_colon
+    LDY #0
+@scan:
+    LDA (os_ptr),Y
+    BEQ @end
+    CMP #':'
+    BNE :+
+    STA vfs_colon
+:
+    INY
+    CPY #VFS_PATH_MAX+1
+    BNE @scan
+@invalid:
+    LDA #VFS_ERR_INVALID
+    SEC
+    RTS
+@end:
+    STY vfs_len
+    LDX #0
+    JSR prefix                  ; "SD:/"
+    BCC @ram
+    DEY                         ; keep the slash
+    JSR strip
+    LDA #VOL_SD
+    BRA @done
+@ram:
+    LDX #4
+    JSR prefix                  ; "RAM:/"
+    BCC @legacy
+    JSR strip
+    TAY
+    BEQ @invalid
+@char:                          ; flat directory, names without extension
+    DEY
+    BMI @legacy_length
+    LDA (os_ptr),Y
+    CMP #'/'
+    BEQ @invalid
+    CMP #'.'
+    BEQ @invalid
+    BRA @char
+@legacy:
+    LDA vfs_colon
+    BEQ @legacy_length
+    LDA #VFS_ERR_VOLUME         ; FD0:, IDE0: and others are reserved
+    SEC
+    RTS
+@legacy_length:
+    LDA vfs_len
+    BEQ @invalid
+    CMP #9                      ; never truncate to the eight stored bytes
+    BCS @invalid
+    LDA #VOL_RAM
+@done:
+    LDX vfs_len
+    CLC
+    RTS
+
+; C=1 if the path starts with the prefix at prefixes+X (ignoring case);
+; Y = its length.
+prefix:
+    LDY #0
+@next:
+    LDA prefixes,X
+    EOR (os_ptr),Y
+    AND #$DF
+    BNE @no
+    LDA prefixes,X
+    INX
+    INY
+    CMP #'/'
+    BNE @next
+    RTS                         ; C=1
+@no:
+    CLC
+    RTS
+
+; Drop Y bytes from the start of the path. A = remaining length.
+strip:
+    TYA
+    CLC
+    ADC os_ptr
+    STA os_ptr
+    BCC :+
+    INC os_ptr+1
+:
+    TYA
+    EOR #$FF
+    SEC
+    ADC vfs_len
+    STA vfs_len
+    RTS
+
+.segment "RODATA"
+prefixes: .byte "SD:/RAM:/"
+.endif

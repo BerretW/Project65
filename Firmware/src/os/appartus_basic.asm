@@ -855,6 +855,8 @@ _bas_exec:
     RTS
 
 ; Save bas_ip and bas_lp at offset A of bas_pos. Returns X=4; clobbers A and Y.
+_bas_save_temp:
+    LDA #POS_TEMP
 _bas_save_pos:
     TAY
     LDX #0
@@ -868,6 +870,8 @@ _bas_save_pos:
     RTS
 
 ; Restore them from offset A. Returns C=0; clobbers A, X and Y.
+_bas_load_temp:
+    LDA #POS_TEMP
 _bas_load_pos:
     TAY
     LDX #0
@@ -1430,8 +1434,7 @@ _bas_while:
 _bas_wend:
     LDA bas_wsp
     BEQ _bas_wend_error
-    LDA #POS_TEMP
-    JSR _bas_save_pos
+    JSR _bas_save_temp
     LDA bas_wsp
     ASL
     ASL
@@ -1441,8 +1444,7 @@ _bas_wend:
     CLC
     BNE @done
     DEC bas_wsp
-    LDA #POS_TEMP
-    JMP _bas_load_pos
+    JMP _bas_load_temp
 @done:
     RTS
 _bas_wend_error:
@@ -1485,8 +1487,7 @@ _bas_read:
     PHA
     LDA bas_ptr+1
     PHA
-    LDA #POS_TEMP
-    JSR _bas_save_pos
+    JSR _bas_save_temp
     LDA #POS_DATA
     JSR _bas_load_pos
     LDA bas_ip+1
@@ -1515,8 +1516,7 @@ _bas_read:
 @save:
     LDA #POS_DATA
     JSR _bas_save_pos
-    LDA #POS_TEMP
-    JSR _bas_load_pos
+    JSR _bas_load_temp
     BRA _bas_pull_store
 
 ; ============================================================
@@ -1790,8 +1790,7 @@ _bas_input:
     JSR _bas_string_var
     BCC @string
     JSR _bas_variable
-    LDA #POS_TEMP
-    JSR _bas_save_pos
+    JSR _bas_save_temp
 @number_retry:
     LDA #BAS_LINE_MAX
     JSR @read_line
@@ -1815,8 +1814,7 @@ _bas_input:
     BNE @positive
     JSR _bas_neg_acc
 @positive:
-    LDA #POS_TEMP
-    JSR _bas_load_pos
+    JSR _bas_load_temp
     JSR _bas_store
     BRA @finished
 @number_bad:
@@ -1850,9 +1848,7 @@ _bas_input:
 @read_line:                     ; A = maximum length
     PHA
     LDA #'?'
-    JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_putc_space
     PLA
     JMP _bas_getline
 

@@ -90,6 +90,10 @@ jobs:
           python Firmware/tests/test_kernel.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_vfs.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --no-exram
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_sd_fence.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --no-exram
       - name: Check IRQ tick at 4 MHz (standard)
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
@@ -99,9 +103,14 @@ jobs:
           cmd /d /c build_appartus.bat C
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/rom_report.py output/firmware/appartus_os_exram.map --image output/firmware/APPARTUS_OS_EXRAM.bin --profile C
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_vfs.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --examples output/examples/p65
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Firmware/tests/test_sd_fence.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
       # Both EXRAM regression profiles build to the same file names, so each one is tested
-      # before the next build replaces it.
-      - name: EXRAM regressions (default and full profiles)
+      # before the next build replaces it. RDPACK no longer fits next to VFS with the
+      # fenced SD transport, so it has its own EXRAM build without VFS.
+      - name: EXRAM regressions (default, full and RDPACK profiles)
         if: runner.os == 'Windows'
         run: |
           function Invoke-Test { python @args; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
@@ -110,20 +119,23 @@ jobs:
           $map = 'output/firmware/appartus_os_exram.map'
           $lst = 'output/firmware/appartus/exram'
           $env:P65_ENABLE_EXRAM = '1'
-          foreach ($name in 'default', 'full') {
+          foreach ($name in 'default', 'full', 'rdpack') {
             Write-Output "::group::Build and test the $name EXRAM profile"
-            if ($name -eq 'full') {
-              $env:P65_ENABLE_VFS = '1'
-              $env:P65_ENABLE_PACK = '1'
-            }
+            if ($name -eq 'full') { $env:P65_ENABLE_VFS = '1' }
+            if ($name -eq 'rdpack') { $env:P65_ENABLE_VFS = '0'; $env:P65_ENABLE_PACK = '1' }
             cmd /d /c build_appartus.bat
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $profile = if ($name -eq 'full') { 'D' } else { 'B' }
-            Invoke-Test tools/rom_report.py $map --image $rom --profile $profile
+            if ($name -ne 'rdpack') {
+              $profile = if ($name -eq 'full') { 'D' } else { 'B' }
+              Invoke-Test tools/rom_report.py $map --image $rom --profile $profile
+            }
             Invoke-Test Firmware/tests/test_ramdisk.py --cli $cli --rom $rom
+            Invoke-Test Firmware/tests/test_sd_fence.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_ramdisk_banked.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
-            # Profile D packs with RDPACK.P65; profile B has to refuse it.
+            # RDPACK.P65 packs on the rdpack build; the others have to refuse it.
             Invoke-Test Firmware/tests/test_rdpack.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
+            if ($name -eq 'rdpack') { Write-Output "::endgroup::"; continue }
+            Invoke-Test Firmware/tests/test_vfs.py --cli $cli --rom $rom --examples output/examples/p65
             Invoke-Test Firmware/tests/test_kernel.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_exram_bank.py --cli $cli --rom $rom --map $map
             Invoke-Test Firmware/tests/test_exram_copy.py --cli $cli --rom $rom --map $map

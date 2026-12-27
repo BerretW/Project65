@@ -1,6 +1,7 @@
 """Assemble the P65 examples using ca65 and ld65 on PATH."""
 
 import argparse
+import binascii
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,11 @@ def build(output):
 
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
+        # Deterministic fixture read back by VFSTEST (generated there as well).
+        fixture = bytes(((i * 13 + 5) ^ (i >> 8)) & 255 for i in range(1500))
+        (output / "VFSFIX.BIN").write_bytes(fixture)
+        vfstest = assemble("vfstest", True, flags=["-D", f"FIX_SIZE={len(fixture)}",
+                                                   "-D", f"FIX_CRC={binascii.crc_hqx(fixture, 0)}"])
         loader = assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg")
         (output / "FDC.hex").write_text("\n".join(bin_to_ihex(loader, 0x1800)) + "\n",
                                         encoding="ascii")
@@ -61,6 +67,7 @@ def build(output):
             ("MODCLIENT", [modclient], 0, "app"),
             ("TESTDRV", [testdrv], 0, "driver"),
             ("HWTEST", [hwtest], 1, "app"),
+            ("VFSTEST", [vfstest], 0, "app"),
             ("EXRTEST", [exramtest], 1, "app"),
             ("COUNTER", [counter], 0, "app"),
             ("RDPACK", [rdpack], 1, "app"),

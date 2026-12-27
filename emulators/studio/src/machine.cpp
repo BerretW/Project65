@@ -235,6 +235,11 @@ void Machine::enableVolatilePgaSd(std::uint32_t sectorCount) {
     }
     board_.picoVga().attachPgaSd(std::move(service));
 }
+void Machine::setSdFence(bool supported) { board_.picoVga().setSdFence(supported); }
+void Machine::injectSdFault(bool cardReset, std::uint8_t opcode) {
+    board_.picoVga().injectSdFault(cardReset ? BoardPicoVga::SdFault::Reset
+                                             : BoardPicoVga::SdFault::Short, opcode);
+}
 void Machine::addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes) {
     auto* service = board_.picoVga().sdService();
     if (!service || service->response(4) != 0)

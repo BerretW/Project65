@@ -55,6 +55,8 @@
 .export     _fio_files_open
 .endif
 .export     _fio_rd_open
+.export     _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live
+.import     _sd_close, _sd_getc, sd_mounted, sd_owner
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -70,16 +72,17 @@ FD_DEV        = 1           ; device id or rd_idx for files
 FD_FLAGS      = 2           ; open flags (FD_R, FD_W, FD_EOF_F)
 FD_POS_LO     = 3           ; current read position lo (file fds)
 FD_POS_HI     = 4           ; current read position hi
-FD_BASE_LO    = 5           ; storage base address lo  (file fds)
-FD_BASE_HI    = 6           ; storage base address hi
-FD_SIZE_LO    = 7           ; file size lo             (file fds)
-FD_SIZE_HI    = 8           ; file size hi
-                            ; byte 9 = padding
+FD_SIZE_LO    = 5           ; file size lo             (file fds)
+FD_SIZE_HI    = 6           ; file size hi
+                            ; byte 7 = padding
+FD_BASE_LO    = 8           ; storage base address lo  (file fds)
+FD_BASE_HI    = 9           ; storage base address hi
 
 ; FD type values
 FDT_FREE      = 0
 FDT_DEV       = 1
 FDT_FILE      = 2
+FDT_SD        = 3           ; the SD session, owned through OS_VFS
 
 ; FD flag bits
 FD_R          = $01         ; open for reading
@@ -121,6 +124,7 @@ dev_names:
     .byte 0             ; sentinel: empty string = end of table
 
 ; Dispatch tables: 2-byte (word) address per device, indexed by dev_id*2.
+dev_tbl:
 dev_getc_tbl:
     .word _dev_con_getc
     .word _dev_null_getc
@@ -144,32 +148,25 @@ dev_putc_tbl:
 ; Modifies: A, X
 ; ---------------------------------------------------------------------------
 _fio_init:
+    LDA sd_owner            ; soft RESET or FORMAT: close a VFS SD session
+    BEQ :+
+    JSR _sd_close
+:
     LDA #0
     LDX #FD_TABLE_SZ - 1
 @clr:
     STA fd_table,X
     DEX
     BPL @clr
-    ; FD 0 = STDIN : CON, read
+    ; FD 0/1/2 = CON (DEV_CON = 0 is already there)
     LDA #FDT_DEV
     STA fd_table + 0 * FD_ENTRY_SZ + FD_TYPE
-    LDA #DEV_CON
-    STA fd_table + 0 * FD_ENTRY_SZ + FD_DEV
+    STA fd_table + 1 * FD_ENTRY_SZ + FD_TYPE
+    STA fd_table + 2 * FD_ENTRY_SZ + FD_TYPE
     LDA #FD_R
     STA fd_table + 0 * FD_ENTRY_SZ + FD_FLAGS
-    ; FD 1 = STDOUT : CON, write
-    LDA #FDT_DEV
-    STA fd_table + 1 * FD_ENTRY_SZ + FD_TYPE
-    LDA #DEV_CON
-    STA fd_table + 1 * FD_ENTRY_SZ + FD_DEV
     LDA #FD_W
     STA fd_table + 1 * FD_ENTRY_SZ + FD_FLAGS
-    ; FD 2 = STDERR : CON, write
-    LDA #FDT_DEV
-    STA fd_table + 2 * FD_ENTRY_SZ + FD_TYPE
-    LDA #DEV_CON
-    STA fd_table + 2 * FD_ENTRY_SZ + FD_DEV
-    LDA #FD_W
     STA fd_table + 2 * FD_ENTRY_SZ + FD_FLAGS
     RTS
 
@@ -220,21 +217,17 @@ _fio_rd_open:
 ; Preserves X.  Modifies A, fio_ptr.
 ; ---------------------------------------------------------------------------
 _fd_setptr:
-    PHX                 ; preserve fd value
     TXA
     ASL A               ; A = fd*2
     STA fio_ptr         ; temp: store fd*2 in fio_ptr lo (scratch)
     ASL A               ; A = fd*4
     ASL A               ; A = fd*8
-    CLC
-    ADC fio_ptr         ; A = fd*8 + fd*2 = fd*10
-    CLC
+    ADC fio_ptr         ; A = fd*8 + fd*2 = fd*10 (C=0: fd < 6)
     ADC #<fd_table
     STA fio_ptr
     LDA #>fd_table
     ADC #0
     STA fio_ptr+1
-    PLX                 ; restore fd
     RTS
 
 ; ---------------------------------------------------------------------------
@@ -247,22 +240,8 @@ _fopen:
     STA os_ptr
     STX os_ptr+1
 
-    ; Find a free user FD slot (scan 5 down to 3; leave 0-2 for stdio)
-    LDX #FD_MAX - 1
-@find_slot:
-    CPX #2              ; X <= 2 means no user slots available
-    BEQ @table_full
-    JSR _fd_setptr      ; fio_ptr → fd_table[X]; preserves X
-    LDA (fio_ptr)       ; FD_TYPE offset 0
-    BEQ @slot_found     ; FDT_FREE = 0
-    DEX
-    BRA @find_slot
-@table_full:
-    LDA #$FF
-    SEC
-    RTS
-@slot_found:
-    STX fd_tmp          ; X still holds the chosen fd (fd_setptr preserves X)
+    JSR _fd_alloc
+    BCS @not_found
 
     ; --- Scan device name table ---
     LDA #<dev_names
@@ -299,11 +278,41 @@ _fopen:
 
 @try_ramdisk:
     ; os_ptr still holds the requested filename
-    JSR _rd_find        ; C=0 found: rd_idx = slot, rd_ptr → dir entry
+    JSR _fd_file
     BCS @not_found
+    RTS
+@not_found:
+    LDA #$FF
+    SEC
+    RTS
+
+; C=0: fd_tmp = free user descriptor. C=1: none. Keeps os_ptr.
+_fd_alloc:
+    LDX #FD_MAX - 1     ; scan 5 down to 3; 0-2 are stdio
+@find_slot:
+    JSR _fd_setptr
+    LDA (fio_ptr)
+    BEQ @slot_found     ; FDT_FREE = 0
+    DEX
+    CPX #2
+    BNE @find_slot
+    SEC
+    RTS
+@slot_found:
+    STX fd_tmp
+    CLC
+    RTS
+
+; Open the RAMDisk file named at os_ptr in descriptor fd_tmp. C=0: A = fd.
+; C=1: A = VFS_ERR_NOT_FOUND or VFS_ERR_CORRUPT.
+_fd_file:
+    JSR _rd_find        ; C=0 found: rd_idx = slot, rd_ptr → dir entry
+    LDA #5
+    BCS @done
 .if P65_ENABLE_EXRAM
     JSR _rd_verify      ; refuse damaged banked metadata
-    BCS @not_found
+    LDA #12
+    BCS @done
 .endif
     ; Fill FD entry as ramdisk file (read-only)
     LDX fd_tmp
@@ -316,114 +325,135 @@ _fopen:
     LDA #FD_R
     LDY #FD_FLAGS
     STA (fio_ptr),Y
-    ; Position = 0
+    ; Position = 0 (the bytes after FD_FLAGS)
+    INY
     LDA #0
-    LDY #FD_POS_LO
     STA (fio_ptr),Y
-    LDY #FD_POS_HI
+    INY
     STA (fio_ptr),Y
-    ; Base address = stor_addr from dir entry (rd_ptr set by _rd_find)
-    LDY #RDE_STOR_LO
-    LDA (rd_ptr),Y
-    LDY #FD_BASE_LO
-    STA (fio_ptr),Y
+    ; Size and storage address: dir entry bytes 10-14 -> fd bytes 5-9
+    LDA fio_ptr
+    CLC
+    ADC #<(RDE_STOR_HI - RDE_SIZE_LO + FD_SIZE_LO - fd_table)
+    TAX                 ; offset of fd byte 9 in fd_table
     LDY #RDE_STOR_HI
+@field:
     LDA (rd_ptr),Y
-    LDY #FD_BASE_HI
-    STA (fio_ptr),Y
-    ; Size from dir entry
-    LDY #RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    LDY #FD_SIZE_LO
-    STA (fio_ptr),Y
-    LDY #RDE_SIZE_HI
-    LDA (rd_ptr),Y
-    LDY #FD_SIZE_HI
-    STA (fio_ptr),Y
+    STA fd_table,X
+    DEX
+    DEY
+    CPY #RDE_SIZE_LO - 1
+    BNE @field
     LDA fd_tmp
     CLC
-    RTS
-@not_found:
-    LDA #$FF
-    SEC
+@done:
     RTS
 
 ; ---------------------------------------------------------------------------
 ; _fclose — Close a file descriptor
 ; In:  X = fd.  FDs 0-2 (stdio) are protected and silently skipped.
-; Modifies: A, X, fio_ptr
+; Modifies: A, X, Y, fio_ptr (and os_ptr for an SD descriptor)
 ; ---------------------------------------------------------------------------
 _fclose:
+    JSR _fd_user
+    BCC _fd_close
+    RTS
+
+; C=0: X is a user descriptor (3-5), fio_ptr points at it and A = its type.
+; Keeps X.
+_fd_user:
     CPX #3
-    BCC @protected      ; FD 0-2: do not close
+    BCC fd_bad
+; The same for any descriptor, stdio included.
+fd_type:
     CPX #FD_MAX
-    BCS @protected
+    BCS @no
     JSR _fd_setptr
+    LDA (fio_ptr)
+    CLC
+@no:
+    RTS
+fd_bad:
+    SEC
+    RTS
+
+; Release the descriptor of type A in X, closing the SD session it owns.
+; C=1: the card could not be released and the descriptor is kept.
+_fd_close:
+    CMP #FDT_SD
+    BNE @free
+    CPX sd_owner
+    BNE @free
+    JSR _sd_close       ; keeps fio_ptr
+    LDA sd_mounted
+    BEQ @free
+    SEC
+    RTS
+@free:
     LDA #FDT_FREE
-    STA (fio_ptr)       ; clear type byte → marks slot as free
-@protected:
+    STA (fio_ptr)
+    CLC
+    RTS
+
+; Z=1 if descriptor X still owns the mounted SD session.
+_fd_live:
+    LDA sd_mounted
+    BEQ @lost
+    CPX sd_owner
+    RTS
+@lost:
+    INC A               ; Z=0
     RTS
 
 ; ---------------------------------------------------------------------------
 ; _fgetc — Read one byte from fd
 ; In:  X = fd
-; Out: A = byte, C=0 OK;   C=1 EOF or error
-; Modifies: A, X, Y, fio_ptr, io_buf
+; Out: A = byte, C=0 OK;   C=1 EOF (A=0) or error
+; Modifies: A, X, Y, fio_ptr, io_buf (and os_ptr for an SD descriptor)
 ; ---------------------------------------------------------------------------
 _fgetc:
-    CPX #FD_MAX
+    JSR fd_type
     BCS @err
-    JSR _fd_setptr
-    LDA (fio_ptr)       ; FD_TYPE
     CMP #FDT_DEV
     BEQ @device
     CMP #FDT_FILE
     BEQ @file
+    CMP #FDT_SD
+    BNE @err
+    JSR _fd_live
+    BNE @err
+    JMP _sd_getc
 @err:
     SEC
     RTS
 
 @device:
-    LDY #FD_DEV
-    LDA (fio_ptr),Y     ; dev_id
-    ASL A               ; * 2 → word index
-    TAY
-    LDA dev_getc_tbl,Y
-    STA io_buf
-    LDA dev_getc_tbl+1,Y
-    STA io_buf+1
+    LDX #dev_getc_tbl - dev_tbl
+    JSR dev_vector
     JMP (io_buf)        ; tail-call device handler; handler RTS → _fgetc caller
 
 @file:
-    ; 16-bit EOF check: EOF when pos >= size
-    LDY #FD_POS_HI
-    LDA (fio_ptr),Y
-    LDY #FD_SIZE_HI
-    CMP (fio_ptr),Y     ; compare pos_hi with size_hi
-    BCC @read_file      ; pos_hi < size_hi → not EOF
-    BNE @eof            ; pos_hi > size_hi → EOF
-    ; pos_hi == size_hi: compare lo bytes
+    ; 16-bit EOF check: C=1 when pos >= size
     LDY #FD_POS_LO
     LDA (fio_ptr),Y
     LDY #FD_SIZE_LO
-    CMP (fio_ptr),Y     ; compare pos_lo with size_lo
-    BCC @read_file      ; pos_lo < size_lo → not EOF
-@eof:
-    SEC
-    RTS
-
-@read_file:
+    CMP (fio_ptr),Y
+    LDY #FD_POS_HI
+    LDA (fio_ptr),Y
+    LDY #FD_SIZE_HI
+    SBC (fio_ptr),Y
+    BCS @eof
 .if P65_ENABLE_EXRAM
     LDY #FD_BASE_LO         ; address, or first page in EXRAM
     LDA (fio_ptr),Y
     STA io_buf
-    LDY #FD_BASE_HI
+    INY
     LDA (fio_ptr),Y
     STA io_buf+1
     LDY #FD_POS_LO
     LDA (fio_ptr),Y
     TAX
-    LDY #FD_POS_HI
+    INY
     LDA (fio_ptr),Y
     TAY
     JSR _rd_peek
@@ -432,7 +462,7 @@ _fgetc:
     LDY #FD_BASE_LO
     LDA (fio_ptr),Y
     STA io_buf
-    LDY #FD_BASE_HI
+    INY
     LDA (fio_ptr),Y
     STA io_buf+1
     LDY #FD_POS_LO
@@ -440,7 +470,7 @@ _fgetc:
     CLC
     ADC io_buf
     STA io_buf
-    LDY #FD_POS_HI
+    INY
     LDA (fio_ptr),Y
     ADC io_buf+1
     STA io_buf+1
@@ -455,13 +485,17 @@ _fgetc:
     INC A
     STA (fio_ptr),Y
     BNE @pos_ok
-    LDY #FD_POS_HI
+    INY
     LDA (fio_ptr),Y
     INC A
     STA (fio_ptr),Y
 @pos_ok:
     PLA
     CLC
+    RTS
+@eof:
+    LDA #0
+    SEC
     RTS
 
 ; ---------------------------------------------------------------------------
@@ -472,10 +506,8 @@ _fgetc:
 ; ---------------------------------------------------------------------------
 _fputc:
     PHA                 ; save byte across _fd_setptr
-    CPX #FD_MAX
+    JSR fd_type
     BCS @err
-    JSR _fd_setptr
-    LDA (fio_ptr)       ; FD_TYPE
     CMP #FDT_DEV
     BEQ @device
     ; FDT_FILE or FDT_FREE → error (files are read-only after save)
@@ -485,16 +517,24 @@ _fputc:
     RTS
 
 @device:
-    LDY #FD_DEV
-    LDA (fio_ptr),Y     ; dev_id
-    ASL A
-    TAY
-    LDA dev_putc_tbl,Y
-    STA io_buf
-    LDA dev_putc_tbl+1,Y
-    STA io_buf+1
+    LDX #dev_putc_tbl - dev_tbl
+    JSR dev_vector
     PLA                 ; restore byte into A
     JMP (io_buf)        ; tail-call device handler
+
+; io_buf = handler of the device in fio_ptr's entry; X = table offset.
+dev_vector:
+    STX io_buf
+    LDY #FD_DEV
+    LDA (fio_ptr),Y     ; dev_id
+    ASL A               ; * 2 → word index
+    ADC io_buf
+    TAY
+    LDA dev_tbl,Y
+    STA io_buf
+    LDA dev_tbl+1,Y
+    STA io_buf+1
+    RTS
 
 ; ---------------------------------------------------------------------------
 ; Device handlers — each returns with A set and C flag indicating status

@@ -67,7 +67,9 @@ def main(cli, profile):
         sd_program = bytes.fromhex(
             "adffc08d0002"
             "a91b8df0c0a90a8df0c0a9208df0c0a9008df0c0"
-            "a9048dfec0adfec08d0102db"
+            "a9048dfec0"
+            "a9f08dffc0cdffc0d0fb"  # ordering fence before the cached read
+            "adfec08d0102db"
         )
         sd_rom[0x100:0x100 + len(sd_program)] = sd_program
         sd_rom[0x3FFC:0x3FFE] = bytes.fromhex("00c1")
@@ -85,7 +87,7 @@ def main(cli, profile):
         assert sd_process.returncode == 0, sd_process.stderr
         responses = [json.loads(line) for line in sd_process.stdout.splitlines()]
         assert responses[1]["reason"] == "halted", responses
-        assert responses[2]["values"] == [165, 10], responses
+        assert responses[2]["values"] == [166, 10], responses
 
         invalid = subprocess.run(
             [cli, "--machine-interactive", profile, str(rom_path), "--pico-slot", "2"],
