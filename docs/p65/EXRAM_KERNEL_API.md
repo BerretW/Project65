@@ -23,6 +23,7 @@ The optional EXRAM build of AppartusOS adds these calls (see
 | `OS_MOD_CURRENT` (`$FFA2`) | A=running module ID, 0=none |
 | `OS_IFACE_FIND` (`$FFA5`), `OS_IFACE_CALL` (`$FFA8`) | find or call the provider of an [interface](P65_MODULE_GUIDE.md#calling-an-interface) |
 | `OS_MOD_UNLOAD` (`$FFAB`) | X=module; shutdown and remove it |
+| `OS_RD_MAINT` (`$FFB1`) | A=`RD_MAINT_*`; [RAMDisk maintenance](#ramdisk-maintenance), ROMs with `P65_ENABLE_PACK` |
 
 The EXRAM firmware probes at startup, on `XINFO`, `XTEST`, and before loading
 or running a P65 image. `OS_EXRAM_INFO` also reprobes; select and access calls
@@ -238,6 +239,54 @@ banks, overlap in both directions, refused banks, owners, offsets, lengths and
 wrap-around, unchanged owner table, bank selection, RAMDisk and program RAM, a
 caller running from EXRAM, and 32, 8 (mirroring card) and 0 banks. The copy has
 not been run on the physical board.
+
+## RAMDisk maintenance
+
+`OS_RD_MAINT` (`$FFB1`) is the ROM part of
+[`RDPACK.P65`](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk). It
+exists in EXRAM ROMs built with `P65_ENABLE_PACK` (profile D). Older ROMs hold
+other code at `$FFB1`, so check that the byte there is `$4C` (`JMP`) before the
+first call. An EXRAM ROM without PACK returns C=1 and leaves A unchanged.
+
+| A | Result (C=0) | Refused (C=1) |
+|---|---|---|
+| `RD_MAINT_CHECK` (0) | A = banks used by the disk | A = `RD_MAINT_ERR_*` |
+| `RD_MAINT_BANK` (1), X = logical bank | A = physical bank; keeps X | logical bank not in use |
+| `RD_MAINT_COMMIT` (2) | free page lowered to the end of the last file, unused banks released; A = banks | A = `RD_MAINT_ERR_*` |
+
+Errors: `0` no EXRAM RAMDisk or unknown function, `1` damaged header, bank map
+or ownership, `2` a RAMDisk file is open (VFS builds).
+
+The caller owns the directory changes:
+
+1. `CHECK`, then validate **every** directory entry at `RD_EXRAM_DIR` (`$7F00`)
+   before changing anything: the number of valid entries equals `RDH_COUNT`, no
+   entry is empty, none extends past the free page `RDH_FREE` and none overlaps
+   another. The kernel does not check the entries in `CHECK`.
+2. `RDE_STOR` is a **logical page**: page *p* is page `p & 63` of logical bank
+   `p / 64`. Copy data with `OS_BANK_COPY` (owner `BANK_OWNER_RAMDISK`), with the
+   physical banks from `BANK`. Moving a file toward lower pages one page at a
+   time in ascending order is safe even when source and destination overlap.
+3. Change only `RDE_STOR`, after all pages of that file have been copied.
+4. `COMMIT`, then compare `RDH_FREE` with the expected end. `COMMIT` keeps the
+   old free page if any entry is damaged.
+
+`CHECK` and `COMMIT` clobber X, Y, `OS_ZP_RDPTR`, `OS_ZP_RDSRC` and
+`OS_ZP_SIZELO/HI`; all calls keep the selected bank. Not for interrupt handlers.
+The kernel never gives the RAMDisk a bank of another owner, and `COMMIT` only
+releases `$04` banks from the disk's map, so module banks, including the
+caller's own, are never touched.
+
+A reset or power failure in the middle of a move can leave one file partially
+copied over another; `CHECK` cannot detect that. Do not reset the board while
+`RDPACK` runs.
+
+### Cost
+
+57 bytes of ROM (3-byte jump table entry, 54 bytes of code), no RAM, BSS or zero
+page. The check and reclaim routines are the ones `DEL` and `SAVE` already use.
+Removing the built-in `PACK` from profile D saves 565 bytes; the net gain is 508
+bytes (free ROM 11 → 519 bytes).
 
 ## Resident modules
 

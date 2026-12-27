@@ -51,7 +51,9 @@
 .export     _fclose
 .export     _fgetc
 .export     _fputc
+.if P65_ENABLE_PACK
 .export     _fio_files_open
+.endif
 .export     _fio_rd_open
 
 ; ---------------------------------------------------------------------------
@@ -171,7 +173,8 @@ _fio_init:
     STA fd_table + 2 * FD_ENTRY_SZ + FD_FLAGS
     RTS
 
-; C=1 if a RAMDisk file descriptor is open.
+.if P65_ENABLE_PACK
+; C=1 if a RAMDisk file descriptor is open. Keeps Y.
 _fio_files_open:
     LDX #3
 @scan:
@@ -187,6 +190,7 @@ _fio_files_open:
 @open:
     SEC
     RTS
+.endif
 
 ; C=1 if RAMDisk entry rd_idx is open. Descriptors cache the storage address and
 ; length, so such a file must be neither replaced nor deleted.
@@ -576,16 +580,21 @@ _str_match:
     SEC
     RTS
 .else
-.export _fio_init, _fopen, _fclose, _fgetc, _fputc, _fio_files_open
+.export _fio_init, _fopen, _fclose, _fgetc, _fputc
+.if P65_ENABLE_PACK
+.export _fio_files_open
+.endif
 
 .segment "CODE"
 
 _fio_init:
     RTS
 
+.if P65_ENABLE_PACK
 _fio_files_open:
     CLC
     RTS
+.endif
 
 _fopen:
     LDA #$FF

@@ -43,8 +43,10 @@ vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 `P65_ENABLE_VFS` and `P65_ENABLE_PACK` accept `0` or `1`. They default to `1`
 in the standard profile and `0` in the EXRAM profile. Disabling VFS preserves
 its fixed jump-table addresses; its calls return carry set rather than shifting
-later entries. Disabling `PACK` removes that shell command and its compaction
-code.
+later entries. `P65_ENABLE_PACK` adds the `PACK` shell command in the standard
+profile. In the EXRAM profile there is no command; instead the ROM exports the
+[`OS_RD_MAINT`](../docs/p65/EXRAM_KERNEL_API.md#ramdisk-maintenance) service
+used by [`RDPACK.P65`](../examples/p65/README.md#rdpackp65-compact-the-ramdisk).
 
 BASIC `AUTO` and `RENUM` are not in any ROM. They are provided by the
 `BASICEXT.P65` [BASIC extension](../docs/p65/BASIC_EXTENSION_ABI.md), which
@@ -52,7 +54,7 @@ needs an EXRAM card and EXRAM firmware. `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT`
 and `VPRINT` are also provided by that package and require the resident
 `PICOVGA.P65` text-graphics provider.
 
-All options fit together in every profile; profile D is nearly full.
+All options fit together in every profile.
 Free ROM is measured with [rom_report.py](../tools/rom_report.py). CI reports
 single-build budgets for A/B/C/D (main and jump-table tail gaps separately).
 Historical numbers are in the [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
@@ -253,7 +255,11 @@ For a serial test on the board, see the
   `$1800-$5FFF` (`$1800-$7EEF` in an EXRAM build with a card).
 - `PACK` compacts live RAMDisk files and reclaims the remaining gaps. Close all open RAMDisk file descriptors first.
   The command validates directory extents before moving data and rejects
-  corrupt or overlapping entries without modifying the disk.
+  corrupt or overlapping entries without modifying the disk. EXRAM builds have
+  no `PACK` command; profile D ROMs use
+  [`RDPACK.P65`](../examples/p65/README.md#rdpackp65-compact-the-ramdisk),
+  also on a board without a card, where it answers `?NO PACK SERVICE` and
+  packing is not available.
 - `DUMP start end` displays an inclusive range in hex and ASCII, 16 bytes per
   row. Both arguments are one to four hexadecimal digits. Only internal RAM
   `$0000-$7FFF` or ROM `$C100-$FFFF` may be read, avoiding I/O side effects.

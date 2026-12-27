@@ -41,6 +41,11 @@ def le16(value):
     return value.to_bytes(2, "little").hex()
 
 
+def has_pack(help_text):
+    """EXRAM builds have no PACK command; RDPACK.P65 (test_rdpack.py) replaces it."""
+    return " PACK " in help_text
+
+
 def test_shell_dispatch(cli, rom):
     studio = boot(cli, rom)
     try:
@@ -49,6 +54,8 @@ def test_shell_dispatch(cli, rom):
         unknown = ["HEL", "HELPER", "GOO", "RESETX"]
         if "XINFO" not in help_text:        # known only on EXRAM builds
             unknown.append("XINFO")
+        if not has_pack(help_text):
+            unknown.append("PACK")
         for command in unknown:
             shell(studio, command, "?Cmd: " + command)
         shell(studio, "VER", "AppartusOS")
@@ -159,19 +166,21 @@ def test_open_file(cli, rom):
         studio.close()
 
 
-def test_full_disk(cli, rom):
+def test_full_disk(cli, rom, packing):
     studio = boot(cli, rom)
     try:
         header, _, data, data_end = layout(studio)
         studio.command("write 3000 " + ("a5" * 7920))
         shell(studio, "SAVE FULL 3000 1EF0 DATA", "Saved.")
         assert int.from_bytes(memory(studio, header + 5, 2), "little") == data_end
-        shell(studio, "PACK", "RAMDisk packed.")
+        if packing:
+            shell(studio, "PACK", "RAMDisk packed.")
         assert memory(studio, data, 4096) == bytes([0xA5]) * 4096
         assert memory(studio, data + 4096, 3824) == bytes([0xA5]) * 3824
         shell(studio, "SAVE MORE 3000 0001 DATA", "?RAMDisk full")
         shell(studio, "DEL FULL", "Deleted.")
-        shell(studio, "PACK", "RAMDisk packed.")
+        if packing:
+            shell(studio, "PACK", "RAMDisk packed.")
         assert int.from_bytes(memory(studio, header + 5, 2), "little") == data
     finally:
         studio.close()
@@ -253,9 +262,15 @@ if __name__ == "__main__":
     args = parser.parse_args()
     test_shell_dispatch(args.cli, args.rom)
     test_go(args.cli, args.rom)
-    test_pack(args.cli, args.rom)
-    test_open_file(args.cli, args.rom)
-    test_full_disk(args.cli, args.rom)
+    studio = boot(args.cli, args.rom)
+    try:
+        packing = has_pack(shell(studio, "HELP", "HELP VER DIR"))
+    finally:
+        studio.close()
+    if packing:
+        test_pack(args.cli, args.rom)
+        test_open_file(args.cli, args.rom)
+    test_full_disk(args.cli, args.rom, packing)
     test_dump(args.cli, args.rom)
     test_basic_timer(args.cli, args.rom, tick_address(args.map, args.tick_listing))
     print("AppartusOS extension checks passed.")

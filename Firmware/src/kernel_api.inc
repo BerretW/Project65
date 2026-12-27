@@ -175,6 +175,28 @@ OS_BANK_COUNT   = $FF93  ; A=owner or 0 (free) → A=banks; clobbers X, Y
 ; selected bank is kept. Not reentrant; not for interrupt handlers.
 OS_BANK_COPY    = $FF96
 
+; RAMDisk maintenance for RDPACK.P65 (EXRAM build with P65_ENABLE_PACK).
+; A = RD_MAINT_*. C=0 success; C=1 refused and nothing changes. On older ROMs
+; this address holds other code: call only if the byte at OS_RD_MAINT is $4C
+; (JMP). An EXRAM ROM without PACK returns C=1 and A unchanged.
+;   CHECK   validates the header, the bank map, the bank owners and that no
+;           file is open; A = banks in use, else A = RD_MAINT_ERR_*.
+;   BANK    X = logical bank -> A = physical bank; C=1: not in use. Keeps X.
+;   COMMIT  checks as CHECK, then lowers the free page (RDH_FREE) to the end
+;           of the last file and releases the banks behind it; A = banks in
+;           use. A damaged entry keeps the free page: compare it afterwards.
+; The storage pages of the disk are logical: page p is page p AND 63 of logical
+; bank p / 64. Change RDE_STOR only after CHECK, and data only with
+; OS_BANK_COPY (owner BANK_OWNER_RAMDISK). CHECK and COMMIT clobber X, Y,
+; OS_ZP_RDPTR, RDSRC and SIZELO/HI. The selected bank is kept.
+OS_RD_MAINT          = $FFB1
+RD_MAINT_CHECK       = 0
+RD_MAINT_BANK        = 1
+RD_MAINT_COMMIT      = 2
+RD_MAINT_ERR_NONE    = 0  ; no service, or no EXRAM RAMDisk
+RD_MAINT_ERR_CORRUPT = 1
+RD_MAINT_ERR_BUSY    = 2  ; a RAMDisk file is open
+
 BANK_ERR_OWNER  = 1      ; A is not a valid owner
 BANK_ERR_BANK   = 2      ; source or destination bank not detected
 BANK_ERR_ACCESS = 3      ; destination bank is free or has another owner
@@ -338,6 +360,10 @@ RD_DATA       = $6110   ; File data area start (7920 bytes)
 RD_END        = $7FFF   ; RAMDisk end
 RD_EXRAM_HDR  = $7EF0   ; EXRAM builds: header
 RD_EXRAM_DIR  = $7F00   ; EXRAM builds: directory
+
+; Header field offsets, both layouts
+RDH_COUNT     = 4       ; number of files
+RDH_FREE      = 5       ; end of the file data (word): address or EXRAM page
 
 RD_MAX_FILES  = 16      ; Maximum number of files
 RD_NAME_LEN   = 8       ; Maximum filename length

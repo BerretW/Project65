@@ -56,6 +56,38 @@ Load providers before the modules that require them: `XLOAD SERIAL`
 `XRUN MODCLIENT`. The expected output is in
 [EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md#10-system-modules-phase-5b).
 
+## RDPACK.P65: compact the RAMDisk
+
+[`rdpack.asm`](rdpack.asm) builds `RDPACK.P65`, the replacement of the `PACK`
+command on EXRAM ROMs built with `P65_ENABLE_PACK` (profile D). It moves the
+files of the EXRAM RAMDisk together, keeps their names, types, sizes and load
+addresses, and releases the banks that are no longer needed. It never touches
+banks of loaded modules.
+
+```text
+XLOAD SERIAL            (send RDPACK.P65)
+XRUN RDPACK
+```
+
+or, with an SD card in a PicoVGA, `XLOAD /TOOLS/RDPACK.P65`, then
+`XRUN RDPACK`. It stays loaded (one bank) until `XDEL RDPACK`.
+
+| Answer | Meaning |
+|---|---|
+| `RAMDisk packed.` | done (also when there was nothing to move) |
+| `?CLOSE FILES FIRST` | a RAMDisk file descriptor is open |
+| `?INVALID RAMDISK` | damaged header, bank map or directory; nothing was changed |
+| `?NO PACK SERVICE` | no EXRAM card, or a ROM without `OS_RD_MAINT` |
+| `?EXRAM/P65 ERROR` | a bank copy was refused |
+
+When the disk fills every free bank, `XLOAD` answers `?NOT ENOUGH BANKS`. Use
+the RAM version `RDPACK.hex` instead: `LOAD` (send `RDPACK.hex`), then
+`GO 1800`. It needs no bank and uses RAM from `$1800`; a BASIC program at `$2000`
+is not affected.
+
+Do not reset or power off the board while it runs: a file that is being moved
+could be damaged. See the [hardware test](../../docs/p65/EXRAM_ACCEPTANCE.md#13-rdpack-phase-5e-b0).
+
 ## Prepare the board
 
 Match `P65_CPU_MHZ` to the physical clock jumper (2, 4 or 8 MHz), connect a
@@ -66,7 +98,8 @@ requires an EXRAM ROM with VFS enabled (`P65_ENABLE_EXRAM=1`,
 file-descriptor readback checks.
 
 From the repository root, run `build_p65_examples.bat`; it writes the `.P65`
-files and `FDC.hex` to `output/examples/p65`.
+files, `FDC.hex` and `RDPACK.hex` to `output/examples/p65`. CI publishes the same
+directory as the `p65-examples` artifact.
 
 ## Floppy loader (82077AA)
 

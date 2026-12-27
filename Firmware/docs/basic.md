@@ -151,7 +151,8 @@ LOAD DEMO
 
 `SAVE` přepíše existující soubor. Poslední soubor na disku se zvětšuje i zmenšuje
 na místě. Jiný soubor se při zvětšení přesune na konec a jeho starý blok uvolní
-až `PACK`. Když se nová verze nevejde, zůstane na disku původní. `LOAD` ověří celý uložený program před nahrazením právě
+až `PACK` (ve firmwaru pro EXRAM se místo příkazu nahraje a spustí
+[`RDPACK.P65`](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk)). Když se nová verze nevejde, zůstane na disku původní. `LOAD` ověří celý uložený program před nahrazením právě
 editovaného programu. RAMDisk je vnitřní RAM, po vypnutí napájení jeho obsah
 zaniká. S firmwarem pro EXRAM a osazenou kartou jsou soubory v bankách EXRAM
 a disk vyprázdní i tlačítko RESET (viz

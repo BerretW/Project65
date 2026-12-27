@@ -141,9 +141,10 @@ only with the card: without it `LOAD` answers `?BAD FILE`.
   owns no bank.
 - The disk holds exactly `ceil(free pointer / 64)` banks. Deleting or shrinking
   the last file lowers the free pointer and releases the banks behind it.
-- A gap in the middle stays allocated until `PACK` (profiles with
-  `P65_ENABLE_PACK`; the standard image and profile D). Without `PACK`, delete the
-  files behind the gap or `FORMAT`.
+- A gap in the middle stays allocated until it is compacted: the `PACK` command
+  in the standard image, [`RDPACK.P65`](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk)
+  on EXRAM ROMs built with `P65_ENABLE_PACK` (profile D), which have no `PACK`
+  command. Without either, delete the files behind the gap or `FORMAT`.
 - `SAVE` checks the name, source range, directory slot, bank map and the number of
   free banks before it writes or allocates anything. A refused `SAVE` therefore
   leaves files, directory and ownership table unchanged.
@@ -170,8 +171,8 @@ only with the card: without it `LOAD` answers `?BAD FILE`.
 
 `FREE` prints six hexadecimal digits: (free banks + RAMDisk banks) × 16 KiB minus
 the pages below the free pointer. Banks of other owners are not counted, so the
-value changes when a program is loaded or removed. Gaps awaiting `PACK` count as
-used. An empty 512 KiB card shows `Free: $080000`.
+value changes when a program is loaded or removed. Gaps awaiting compaction
+count as used. An empty 512 KiB card shows `Free: $080000`.
 
 ### Reset
 
@@ -190,7 +191,8 @@ the signature differs.
 
 ### Interfaces
 
-Shell, BASIC `SAVE`/`LOAD`, `RUN`, `PACK` and file descriptors work as before.
+Shell, BASIC `SAVE`/`LOAD`, `RUN` and file descriptors work as before.
+Compaction is `RDPACK.P65` through [`OS_RD_MAINT`](EXRAM_KERNEL_API.md#ramdisk-maintenance).
 Assembly programs must not read file data through `RDE_STOR`; use `OS_RD_RUN`, or
 `OS_FOPEN`/`OS_FGETC` in VFS builds. Every kernel access restores the selected
 bank (`_ex_bank`). The SAVE source and RUN target are internal RAM; the file name
@@ -246,6 +248,21 @@ Totals per profile (linker maps; free ROM counts every unused region of the
 | Compact EXRAM (B) | 1313 | 1156 | 4434 | 75 |
 | EXRAM + VFS (C) | 718 | 561 | 4494 | 75 |
 | EXRAM, all options (D) | 166 | 9 | 4508 | 75 |
+
+Phase 5E-B0 moves `PACK` of EXRAM ROMs into
+[`RDPACK.P65`](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk).
+Profile D drops the command, its help text and the compaction code (565 bytes)
+and gains the 57-byte [`OS_RD_MAINT`](EXRAM_KERNEL_API.md#ramdisk-maintenance)
+service. Profiles B and C also shrink, because the `RAMDisk packed.` message was
+in every build. The standard ROM is byte-identical. Measured with
+[rom_report.py](../../tools/rom_report.py):
+
+| Profile | Free ROM before | Free ROM | BSS | Zero page |
+|---|---:|---:|---:|---:|
+| Standard (A) | 6195 | 6195 | 4004 | 74 |
+| Compact EXRAM (B) | 1155 | 1170 | 4434 | 75 |
+| EXRAM + VFS (C) | 560 | 593 | 4494 | 75 |
+| EXRAM, all options (D) | 11 | 519 | 4508 → 4494 | 75 |
 
 The limits of cooperative ownership are listed with the
 [manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).

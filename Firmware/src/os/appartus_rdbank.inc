@@ -10,7 +10,7 @@
 ; RAMDisk, pages in EXRAM. Everything here runs from ROM and restores the
 ; caller's bank (_ex_bank).
 
-.import _ex_alloc, _ex_free, _ex_owned, _ex_release, _ex_copy
+.import _ex_alloc, _ex_free, _ex_owned, _ex_release
 .import _ex_owners, _ex_bank, _ex_count
 .importzp io_buf
 
@@ -39,9 +39,6 @@ save_units: .res 2          ; units of the data being saved
 xfer_page:  .res 2
 xfer_left:  .res 1
 xfer_side:  .res 1
-.if P65_ENABLE_PACK
-move_page:  .res 2
-.endif
 bank_tmp:   .res 1
 bank_need:  .res 1
 
@@ -458,49 +455,47 @@ _rd_verify:
 .endif
 
 .if P65_ENABLE_PACK
-; Move rd_units units from rd_src down to rd_dst (rd_size bytes internally).
-_rd_move:
+; OS_RD_MAINT, the ROM part of RDPACK.P65 (see kernel_api.inc). The map and the
+; bank release stay here; the program moves the pages and the storage addresses.
+; A = RD_MAINT_*. C=1: refused, nothing changed, A = RD_MAINT_ERR_*.
+RD_MAINT_BANK        = 1     ; public values, as in kernel_api.inc
+RD_MAINT_COMMIT      = 2
+RD_MAINT_ERR_NONE    = 0
+RD_MAINT_ERR_CORRUPT = 1
+RD_MAINT_ERR_BUSY    = 2
+
+_rd_maint:
     BIT rd_mode
-    BMI @bank
-    JMP _mem_move
+    BPL @absent
+    CMP #RD_MAINT_BANK
+    BEQ @bank
+    CMP #RD_MAINT_COMMIT+1
+    BCS @absent
+    TAY
+    PHY
+    JSR _rd_check           ; signature, bank map and bank owners
+    PLY
+    LDA #RD_MAINT_ERR_CORRUPT
+    BCS @done
+.if P65_ENABLE_VFS
+    JSR _fio_files_open     ; keeps Y
+    LDA #RD_MAINT_ERR_BUSY
+    BCS @done
+.endif
+    CPY #RD_MAINT_COMMIT
+    BCC @count
+    JSR _rd_reclaim         ; only lowers the free page; returns C=0
+@count:
+    LDA rd_banks
+    RTS
 @bank:
-    LDA rd_src
-    STA xfer_page
-    LDA rd_src+1
-    STA xfer_page+1
-    LDA rd_dst
-    STA move_page
-    LDA rd_dst+1
-    STA move_page+1
-    LDA rd_units
-    STA xfer_left
-@page:
-    LDA move_page
-    LDX move_page+1
-    JSR _rd_window
-    STA rd_dst+1
-    STX xfer_side           ; destination bank
-    LDA xfer_page
-    LDX xfer_page+1
-    JSR _rd_window
-    STA rd_src+1
-    STZ rd_src
-    STZ rd_dst
-    STZ rd_size_lo
-    LDA #1
-    STA rd_size_hi
-    LDY xfer_side
-    LDA #BANK_OWNER_RAMDISK
-    JSR _ex_copy            ; also restores the caller's bank
-    INC xfer_page
-    BNE :+
-    INC xfer_page+1
-:
-    INC move_page
-    BNE :+
-    INC move_page+1
-:
-    DEC xfer_left
-    BNE @page
+    CPX rd_banks
+    BCS @absent
+    LDA rd_map,X
+    RTS
+@absent:
+    SEC
+    LDA #RD_MAINT_ERR_NONE
+@done:
     RTS
 .endif
