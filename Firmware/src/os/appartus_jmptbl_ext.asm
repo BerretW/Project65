@@ -110,6 +110,18 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     .byte 0
 .endif
 
+.if P65_EXTERNAL_BASIC
+; No ROM BASIC callback code occupies ROMTAIL in this build.
+.segment "ROMTAIL"
+    .assert * = $FFB8, lderror, "SD write ABI moved"
+    .byte 1
+    JMP _sd_create
+    JMP _sd_replace
+    JMP _sd_putc
+    JMP _sd_finish
+    JMP _sd_close
+.endif
+
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND
 .export _JOS_RD_SAVE, _JOS_RD_DEL, _JOS_RD_RUN, _JOS_RD_FREE
 .export _JOS_RD_CPY

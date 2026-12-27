@@ -62,7 +62,9 @@ XS_AMBIGUOUS = 3
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
+.if !P65_EXTERNAL_BASIC
 .import _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save, _basic_sd_repl
+.endif
 .if P65_ENABLE_EXRAM
 .import mem_top
 .endif
@@ -212,9 +214,11 @@ commands:
 .endif
     shell_entry "DUMP", _cmd_dump
     shell_entry "SDDIR", _cmd_sddir
+.if !P65_EXTERNAL_BASIC
     shell_entry "SDRUN", _cmd_sdrun
     shell_entry "SDLOAD", _cmd_sdload
     shell_entry "SDSAVE", _cmd_sdsave
+.endif
     shell_entry "FORMAT", _cmd_format
     shell_entry "LOAD", _cmd_load
     shell_entry "SAVE", _cmd_save
@@ -725,6 +729,7 @@ _cmd_sddir:
 @list:
     JSR _sd_list
     BRA _shell_sd_result
+.if !P65_EXTERNAL_BASIC
 _cmd_sdrun:
     JSR _path_arg
     BCS _shell_sd_bad_path
@@ -742,6 +747,7 @@ _cmd_sdload:
     BCS _shell_sd_result
     JSR _basic_sd_repl      ; returns after BYE
     JMP _shell_loop
+.endif
 _shell_sd_bad_path:
     LDA #2
 _shell_sd_result:
@@ -1010,8 +1016,20 @@ _cmd_run:
     JMP _shell_reply
 
 _cmd_basic:
+.if P65_EXTERNAL_BASIC
+    ; BASIC is a shortcut for XRUN BASIC, not a second interpreter.
+    LDX #5
+@copy:
+    LDA basic_module_name,X
+    STA cmd_buf,X
+    DEX
+    BPL @copy
+    STZ parse_idx
+    JMP _cmd_xrun
+.else
     JSR _basic_main
     JMP _shell_loop
+.endif
 
 ; ---------------------------------------------------------------------------
 ; Argument parsing
@@ -1181,7 +1199,11 @@ str_sub:
 str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
-    .byte "HELP VER DIR SDDIR SDRUN SDLOAD SDSAVE FREE "
+    .byte "HELP VER DIR SDDIR "
+.if !P65_EXTERNAL_BASIC
+    .byte "SDRUN SDLOAD SDSAVE "
+.endif
+    .byte "FREE "
 .if P65_SHELL_PACK
     .byte "PACK "
 .endif
@@ -1196,6 +1218,9 @@ str_help:
     .byte "XBANK 0-31 XTEST XMAP",13,10
 .endif
     .byte 0
+.if P65_EXTERNAL_BASIC
+basic_module_name: .asciiz "BASIC"
+.endif
 str_fmt_confirm:
     .byte "Format? (Y/N): ",0
 str_load_wait:

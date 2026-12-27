@@ -154,3 +154,21 @@ jobs:
             }
             Write-Output "::endgroup::"
           }
+      - name: Experimental external BASIC kernel
+        if: runner.os == 'Windows'
+        run: |
+          function Invoke-Test { python @args; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          $cli = 'output/studio-ci/Release/p65studio-cli.exe'
+          # Profile C/D compatibility: rebuild after the RDPACK-only regression.
+          cmd /d /c build_appartus.bat C
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Invoke-Test Firmware/tests/test_basic_p65.py --cli $cli --rom output/firmware/APPARTUS_OS_EXRAM.bin --examples output/examples/p65
+          $env:P65_EXTERNAL_BASIC = '1'
+          cmd /d /c build_appartus.bat C
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rom = 'output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_BASIC.bin'
+          $map = 'output/firmware/appartus_os_exram_external_basic.map'
+          $lst = 'output/firmware/appartus/external-basic'
+          Invoke-Test tools/rom_report.py $map --image $rom --profile external-basic
+          Invoke-Test Firmware/tests/test_basic_p65.py --cli $cli --rom $rom --examples output/examples/p65 --external
+          Invoke-Test Firmware/tests/test_rdpack.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65

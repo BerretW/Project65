@@ -125,6 +125,14 @@ if not "%P65_ENABLE_PACK%"=="0" if not "%P65_ENABLE_PACK%"=="1" (
     echo CHYBA: P65_ENABLE_PACK musi byt 0 nebo 1
     exit /b 1
 )
+REM Experimental build; keep the known-good ROM image separate.
+if not defined P65_EXTERNAL_BASIC set "P65_EXTERNAL_BASIC=0"
+if not "%P65_EXTERNAL_BASIC%"=="0" if not "%P65_EXTERNAL_BASIC%"=="1" exit /b 1
+if "%P65_EXTERNAL_BASIC%"=="1" (
+    if not "%P65_ENABLE_EXRAM%"=="1" exit /b 1
+    set "P65_ENABLE_VFS=1"
+    set "P65_ENABLE_PACK=1"
+)
 for %%T in (cc65.exe ca65.exe ld65.exe) do if "%%~$PATH:T"=="" (
     echo CHYBA: %%T neni na PATH. Nainstaluj cc65 a pridej jeho adresar bin na PATH.
     exit /b 1
@@ -147,6 +155,11 @@ if "%P65_ENABLE_EXRAM%"=="1" (
     set "PROFILE=exram"
     set "NAME=APPARTUS_OS_EXRAM"
     set "MAP=appartus_os_exram.map"
+)
+if "%P65_EXTERNAL_BASIC%"=="1" (
+    set "PROFILE=external-basic"
+    set "NAME=APPARTUS_OS_EXRAM_EXTERNAL_BASIC"
+    set "MAP=appartus_os_exram_external_basic.map"
 )
 set "OUT=%~dp0output\firmware"
 set "WORK=%OUT%\appartus\%PROFILE%"
@@ -214,7 +227,7 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & goto :build_failed )
 ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_fileio.asm -o "%WORK%\appartus_fileio.o" -l "%WORK%\appartus_fileio.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
+ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% os\appartus_tick.asm -o "%WORK%\appartus_tick.o" -l "%WORK%\appartus_tick.lst"
@@ -226,10 +239,10 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & goto :build_failed )
 ca65 --cpu 65c02 -I os -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_vfs.asm -o "%WORK%\appartus_vfs.o" -l "%WORK%\appartus_vfs.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_vfs.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_jmptbl_ext.asm -o "%WORK%\appartus_jmptbl_ext.o" -l "%WORK%\appartus_jmptbl_ext.lst"
+ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_jmptbl_ext.asm -o "%WORK%\appartus_jmptbl_ext.o" -l "%WORK%\appartus_jmptbl_ext.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% os\appartus_basic.asm -o "%WORK%\appartus_basic.o" -l "%WORK%\appartus_basic.lst"
+ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% os\appartus_basic.asm -o "%WORK%\appartus_basic.o" -l "%WORK%\appartus_basic.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_basic.asm & goto :build_failed )
 
 if "%P65_ENABLE_EXRAM%"=="1" (

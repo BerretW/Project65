@@ -241,6 +241,23 @@ VFS_ERR_UNSUPPORTED = 10
 VFS_ERR_BADF        = 11
 VFS_ERR_CORRUPT     = 12
 
+; Native SD write stream, present only when OS_SD_WRITE_ABI = 1 and
+; OS_SD_CREATE contains JMP. The existing SD transport remains exclusive.
+; CREATE: OS_ZP_OSPTR = fixed-RAM absolute path, X = length. C=1/A=8
+; means the file exists and the caller must choose REPLACE or CANCEL.
+; Keep the path unchanged until REPLACE/CANCEL. Other errors clean up.
+; PUTC: A=byte, preserves X/Y, buffers bytes and latches failures.
+; FINISH flushes, syncs and closes; C=1 means failure. CANCEL closes a
+; mounted session without writing (after CREATE returned A=8).
+; Only call while owning the session. Not reentrant or interrupt-safe.
+OS_SD_WRITE_ABI = $FFB8
+SD_WRITE_ABI_VERSION = 1
+OS_SD_CREATE = $FFB9
+OS_SD_REPLACE = $FFBC
+OS_SD_PUTC = $FFBF
+OS_SD_FINISH = $FFC2
+OS_SD_CANCEL = $FFC5
+
 BANK_ERR_OWNER  = 1      ; A is not a valid owner
 BANK_ERR_BANK   = 2      ; source or destination bank not detected
 BANK_ERR_ACCESS = 3      ; destination bank is free or has another owner
