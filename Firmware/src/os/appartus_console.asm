@@ -9,6 +9,9 @@
 
 .importzp os_ptr
 .import _acia_getc, _acia_putc, _acia_put_newline
+.if P65_EXTERNAL_BASIC
+.import _acia_poll
+.endif
 .import _picovga_putc, _sd_putc
 
 .export _con_getline, _con_upper, _con_putc, _con_newline, con_out, _con_space
@@ -26,6 +29,11 @@
 ; Output route of _con_putc: 0=serial, $40=PicoVGA, $80=open SD file.
 con_out: .res 1
 con_max: .res 1                 ; private to _con_getline
+.if P65_EXTERNAL_BASIC
+; This profile has only the shell as a caller of getline (63 characters).
+; The external BASIC editor and binary transfers have their own input paths.
+con_history: .res 64            ; NUL-terminated, initially empty
+.endif
 
 .segment "CODE"
 
@@ -57,7 +65,13 @@ _con_getline:
 @key:
     JSR _acia_getc
     CMP #$0D
+.if P65_EXTERNAL_BASIC
+    BNE :+
+    JMP @end
+:
+.else
     BEQ @end
+.endif
     CMP #$1B
     BEQ @escape
     CMP #$7F
@@ -86,16 +100,104 @@ _con_getline:
     JSR _acia_putc
     BRA @key
 @escape:
+.if P65_EXTERNAL_BASIC
+    ; A standalone ESC still cancels; accept ANSI CSI/SS3 Up only.
+    JSR con_escape_byte
+    BCS @cancel
+    CMP #'['
+    BEQ @arrow
+    CMP #'O'
+    BNE @cancel
+@arrow:
+    JSR con_escape_byte
+    BCS @cancel
+    CMP #'A'
+    BNE @other_escape
+    LDA con_history
+    BEQ @resume
+    ; Do not recall into a shorter buffer. The shell's capacity is 63.
+    LDA con_max
+    CMP #63
+    BNE @resume
+    ; Replace (not append to) the current line, including an overflowed one.
+@clear_line:
+    CPY #0
+    BEQ @recall
+    DEY
+    LDA #$08
+    JSR _con_putc_space
+    LDA #$08
+    JSR _acia_putc
+    BRA @clear_line
+@recall:
+    LDX #0
+@copy_history:
+    LDA con_history,Y
+    BEQ @resume
+    STA (os_ptr),Y
+    JSR _acia_putc
+    INY
+    BRA @copy_history
+@other_escape:
+    ; Discard the remainder of unsupported CSI sequences (e.g. Delete).
+    CMP #$40
+    BCS @resume
+    JSR con_escape_byte
+    BCC @other_escape
+    BRA @cancel
+@resume:
+    JMP @key
+@cancel:
+.endif
     LDY #0
     LDX #0
 @end:
     PHA
     LDA #0
     STA (os_ptr),Y
+.if P65_EXTERNAL_BASIC
+    CPX #0
+    BNE @no_history
+    CPY #0
+    BEQ @no_history
+    LDA con_max
+    CMP #63
+    BNE @no_history
+    PHY
+@save_history:
+    LDA (os_ptr),Y
+    STA con_history,Y
+    DEY
+    BPL @save_history
+    PLY
+@no_history:
+.endif
     JSR _acia_put_newline
     CPX #1
     PLA
     RTS
+
+.if P65_EXTERNAL_BASIC
+; Bounded inter-byte wait. A standalone ESC must not block waiting forever.
+; About 20 ms at 4 MHz; preserve the line index and overflow flag.
+con_escape_byte:
+    PHX
+    PHY
+    LDY #16
+    LDX #0
+@poll:
+    JSR _acia_poll
+    BCC @got
+    DEX
+    BNE @poll
+    DEY
+    BNE @poll
+    SEC
+@got:
+    PLY
+    PLX
+    RTS
+.endif
 
 ; Convert A to upper case. X and Y preserved.
 _con_upper:
