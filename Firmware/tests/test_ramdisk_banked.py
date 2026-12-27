@@ -67,6 +67,7 @@ class Disk(Lifecycle):
             offset = re.search(rf"^([0-9A-F]{{6}})r.*\s{name}:", lines, re.MULTILINE)
             setattr(self, name, base + int(offset[1], 16))
         self.has_vfs = "_rd_verify" in text
+        self.ap3 = self.header()[:3] == b"AP3"
 
     def shell(self, line, expected, steps=2000000):
         result = self.finish(self.send(line + "\r", steps))
@@ -120,10 +121,11 @@ class Disk(Lifecycle):
 
     def entries(self):
         image, result = self.header(), {}
+        suffix = self.read(0x7e70, 128) if self.ap3 else bytes(128)
         for slot in range(16):
             entry = image[0x10 + slot * 16:0x20 + slot * 16]
             if entry[12] & 1:
-                result[entry[:8].rstrip(b"\0").decode()] = {
+                result[(entry[:8] + suffix[slot::16]).rstrip(b"\0").decode()] = {
                     "slot": slot, "page": int.from_bytes(entry[13:15], "little"),
                     "size": int.from_bytes(entry[10:12], "little")}
         assert image[4] == len(result), (image[4], result)
@@ -131,7 +133,7 @@ class Disk(Lifecycle):
 
     def check(self, expected):
         """Exactly these files, not overlapping, in exactly the banks they need."""
-        assert self.has_card() and self.header()[:4] == b"AP2X"
+        assert self.has_card() and self.header()[:4] == (b"AP3X" if self.ap3 else b"AP2X")
         found = self.entries()
         assert set(found) == set(expected), (sorted(found), sorted(expected))
         end = 0
@@ -582,7 +584,7 @@ def test_arrays_strings(disk):
 def test_native_memory(disk):
     """GO and RUN reach the reclaimed RAM, but never the directory."""
     card = disk.has_card()
-    go_end, run_end = (0x7E00, 0x7EF0) if card else (0x5E00, 0x6000)
+    go_end, run_end = (0x7E00, 0x7E70 if disk.ap3 else 0x7EF0) if card else (0x5E00, 0x6000)
     code = bytes((0xA9, 0x5A, 0x8D, 0x00, 0x30, 0x60))      # STA $3000
 
     disk.load(go_end - 0x100, code)
@@ -615,7 +617,7 @@ def test_native_memory(disk):
 
 
 def test_without_card(disk):
-    assert disk.peek(disk.rd_mode) == [1] and disk.header()[:4] == b"AP2S"
+    assert disk.peek(disk.rd_mode) == [1] and disk.header()[:4] == (b"AP3S" if disk.ap3 else b"AP2S")
     disk.save("A", pattern(100, 1))
     assert disk.table() == [0] * 32
     disk.shell("RESET", "> ")

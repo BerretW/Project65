@@ -78,7 +78,11 @@ XS_AMBIGUOUS = 3
 CMD_MAX = 63
 cmd_buf:    .res CMD_MAX+1  ; raw input line
 cmd_token:  .res 9          ; current parsed token (8 chars + NUL)
-os_name:    .res 9          ; filename parsed from command line
+.if P65_EXTERNAL_BASIC
+os_name:    .res 18         ; 16 chars + overflow sentinel + NUL
+.else
+os_name:    .res 9
+.endif
 dump_end:   .res 2
 
 RDF_RUN = $02
@@ -961,6 +965,9 @@ _cmd_load:
 
 ; SAVE <name> <addr> <size> [DATA]
 _cmd_save:
+.if P65_EXTERNAL_BASIC
+    JSR _file_arg
+.else
     JSR _tok_next
     LDX #0
 @name:
@@ -970,6 +977,7 @@ _cmd_save:
     INX
     BRA @name
 @named:
+.endif
     JSR _hex_arg
     BCS @bad_args
     STA rd_src
@@ -1080,6 +1088,43 @@ _cmd_basic:
 ; Look up the RAMDisk file named by the next token.
 ; C=0 found (rd_idx, rd_ptr); C=1, X = message.
 _find_arg:
+.if P65_EXTERNAL_BASIC
+    JSR _file_arg
+    JMP _rd_find
+
+; Independent parser: retain a 17th character so validation rejects
+; overflow rather than silently accepting a valid 16-byte prefix.
+_file_arg:
+    LDX parse_idx
+@skip:
+    LDA cmd_buf,X
+    CMP #' '
+    BNE @start
+    INX
+    BRA @skip
+@start:
+    LDY #0
+@char:
+    LDA cmd_buf,X
+    BEQ @end
+    CMP #' '
+    BEQ @end
+    INX
+    CPY #17
+    BEQ @char
+    STA os_name,Y
+    INY
+    BRA @char
+@end:
+    LDA #0
+    STA os_name,Y
+    STX parse_idx
+    LDA #<os_name
+    STA os_ptr
+    LDA #>os_name
+    STA os_ptr+1
+    RTS
+.else
     JSR _tok_next
     LDX #MSG_ARGS
     TAY
@@ -1092,6 +1137,7 @@ _find_arg:
     JMP _rd_find
 @done:
     RTS
+.endif
 
 ; Take the rest of the line as an SD path; a missing leading slash is added.
 ; C=0: os_ptr/X = path and length. C=1: no path (cmd_buf,X = 0) or a space.

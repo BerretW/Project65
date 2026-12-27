@@ -107,6 +107,11 @@ EXRAM disk never spills into internal RAM. Source:
 - In EXRAM builds the 16-byte header and the 16-entry directory are at
   `$7EF0-$7FFF` (272 bytes). The signature is `AP2X`, the internal disk uses
   `AP2S`; the standard firmware keeps `APOS` at `$6000`.
+  The external BASIC kernel uses AP3X/AP3S with a suffix table at
+  `$7E70-$7EEF` for 12.3 filenames. It reduces internal data to 7792 bytes
+  and banked RUN's upper boundary to $7E70; the banked capacity and page-aligned
+  GO/BASIC limit do not change. Sixteen entries and all original field
+  offsets remain unchanged.
 - File data lives on a logical disk of 256-byte pages. The entry's storage field
   (`RDE_STOR`) and the header's free pointer are 16-bit **page numbers**, not
   addresses. Sizes are still bytes.

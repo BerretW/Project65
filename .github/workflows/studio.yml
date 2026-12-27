@@ -175,6 +175,7 @@ jobs:
           Invoke-Test Firmware/tests/test_vfs_write.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_ramwrite.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_copy.py --cli $cli --rom $rom --examples output/examples/p65
+          Invoke-Test Firmware/tests/test_vfs_ramnames.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_dir.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_provider.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_shell_history.py --cli $cli --rom $rom

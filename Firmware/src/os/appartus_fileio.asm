@@ -41,6 +41,9 @@
 .importzp   fd_tmp, fio_ptr, io_buf
 
 .import     _rd_find
+.if P65_EXTERNAL_BASIC
+.importzp MSG_ARGS, MSG_CORRUPT
+.endif
 .import     _acia_getc, _acia_putc
 .if P65_ENABLE_EXRAM
 .import     _rd_peek, _rd_verify
@@ -348,7 +351,23 @@ _fd_alloc:
 _fd_file:
     JSR _rd_find        ; C=0 found: rd_idx = slot, rd_ptr → dir entry
     LDA #5
+.if P65_EXTERNAL_BASIC
+    BCC @found
+    CPX #MSG_ARGS
+    BNE :+
+    LDA #1
+    BRA @error
+:
+    CPX #MSG_CORRUPT
+    BNE @error
+    LDA #12
+@error:
+    SEC
+    RTS
+@found:
+.else
     BCS @done
+.endif
 .if P65_ENABLE_EXRAM
     JSR _rd_verify      ; refuse damaged banked metadata
     LDA #12

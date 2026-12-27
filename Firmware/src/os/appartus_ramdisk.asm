@@ -76,6 +76,9 @@ save_src:     .res 2            ; _rd_save arguments; same order as rd_src,
 save_base:    .res 2            ; rd_dst and rd_size in the OS zero page
 save_size:    .res 2
 save_inplace: .res 1            ; nonzero: the free pointer must not move
+.if P65_EXTERNAL_BASIC
+rd_name_dot: .res 1
+.endif
 .if P65_SHELL_PACK
 pack_cursor:  .res 2
 pack_dest:    .res 2
@@ -93,7 +96,11 @@ pack_pass:    .res 1
 
 RD_MAX_FILES = 16
 RD_DIR_ENT   = 16                   ; bytes per dir entry
+.if P65_EXTERNAL_BASIC
+RD_NAME_LEN  = 16
+.else
 RD_NAME_LEN  = 8
+.endif
 RD_HDR_SIZE  = 16
 
 RD_END_ADDR  = $7FFF
@@ -110,7 +117,12 @@ RD_RUN_END   = RAMDISK_START
 RD_HDR       = $7EF0
 RD_DIR       = $7F00
 RD_DATA      = RAMDISK_START        ; $6000 – internal file data area
-RD_DATA_END  = RD_HDR               ; 7920 bytes, as before
+.if P65_EXTERNAL_BASIC
+RD_SUFFIX    = RD_HDR - 128         ; 8 columns of 16 suffix bytes
+RD_DATA_END  = RD_SUFFIX
+.else
+RD_DATA_END  = RD_HDR
+.endif
 .assert RD_DIR + RD_MAX_FILES*RD_DIR_ENT = RD_END_EXCL, error, "Directory must end at $8000"
 .else
 RD_HDR       = RAMDISK_START        ; $6000
@@ -271,6 +283,11 @@ _rd_extent:
 _rd_init:
 .if P65_EXTERNAL_BASIC
     STZ ramw_active
+    LDX #127
+@clear_suffix:
+    STZ RD_SUFFIX,X
+    DEX
+    BPL @clear_suffix
 .endif
     LDX #RD_HDR_SIZE-1
 @header:
@@ -303,14 +320,16 @@ _rd_init:
 ; _rd_check - Verify RAMDisk signature, and in EXRAM mode the bank map
 ; Output: C=0 valid, C=1 invalid
 ; Modifies: A, X, Y
-; _rd_check_banked does this in EXRAM mode only.
+; _rd_check_banked does this in EXRAM mode only on legacy profiles.
 ; ---------------------------------------------------------------------------
 .if P65_ENABLE_EXRAM
 _rd_check_banked:
+.if !P65_EXTERNAL_BASIC
     BIT rd_mode
     BMI _rd_check
     CLC
     RTS
+.endif
 .endif
 _rd_check:
 .if P65_ENABLE_EXRAM
@@ -347,11 +366,114 @@ _rd_check:
 
 ; ---------------------------------------------------------------------------
 ; _rd_find - Find file by name
-; Input:  os_ptr = pointer to null-terminated name (max 8 chars)
+; Input:  os_ptr = pointer to null-terminated name (8 chars legacy, 12.3 AP3)
 ; Output: C=0 found (rd_idx = dir index), C=1 not found
 ; Modifies: A, X, Y, rd_ptr, rd_idx
 ; ---------------------------------------------------------------------------
+.if P65_EXTERNAL_BASIC
+.export _rd_name_valid
+; Flat filename: 1..12 base characters, optionally dot + 1..3.
+; Printable ASCII FAT-safe characters; no spaces; case-insensitive.
+; X = chars left in current component, Y = position.
+_rd_name_valid:
+    STZ rd_name_dot
+    LDY #0
+    LDX #12
+@char:
+    LDA (os_ptr),Y
+    BEQ @end
+    CMP #'.'
+    BEQ @dot
+    ; Permit portable FAT short-name punctuation (e.g. tilde aliases).
+    CMP #$21
+    BCC @bad
+    CMP #$7F
+    BCS @bad
+    PHX
+    LDX #rd_bad_chars_end-rd_bad_chars-1
+@punct:
+    CMP rd_bad_chars,X
+    BEQ @bad_pop
+    DEX
+    BPL @punct
+    PLX
+@advance:
+    DEX
+    BMI @bad
+    INY
+    BRA @char
+@dot:
+    CPY #0
+    BEQ @bad
+    ; A second dot is forbidden, even before extension characters.
+    LDA rd_name_dot
+    BNE @bad
+    INC rd_name_dot
+    LDX #3
+    INY
+    BRA @char
+@end:
+    CPY #0
+    BEQ @bad
+    LDA rd_name_dot
+    BEQ @ok
+    CPX #3
+    BEQ @bad
+@ok:
+    CLC
+    RTS
+@bad_pop:
+    PLX
+@bad:
+    LDX #MSG_ARGS
+    SEC
+    RTS
+
+; first eight bytes stay ABI-compatible; suffix column n starts at
+; RD_SUFFIX + 16*n, indexed by directory slot. Preserve X/Y.
+_rd_name_get:
+    CPY #8
+    BCS @suffix
+    LDA (rd_ptr),Y
+    RTS
+@suffix:
+    PHX
+    JSR _rd_suffix_index
+    LDA RD_SUFFIX-$80,X
+    PLX
+    CMP #0
+    RTS
+_rd_name_put:
+    CPY #8
+    BCS @suffix
+    STA (rd_ptr),Y
+    RTS
+@suffix:
+    PHX
+    PHA
+    JSR _rd_suffix_index
+    PLA
+    STA RD_SUFFIX-$80,X
+    PLX
+    RTS
+_rd_suffix_index:
+    TYA
+    ASL
+    ASL
+    ASL
+    ASL
+    ORA rd_idx
+    TAX
+    RTS
+.endif
+
 _rd_find:
+.if P65_EXTERNAL_BASIC
+    JSR _rd_name_valid
+    BCS @invalid
+    JSR _rd_check
+    BCS @invalid
+.endif
     JSR _rd_first
 @scan:
     ; Skip invalid entries
@@ -359,22 +481,35 @@ _rd_find:
     LDA (rd_ptr),Y
     AND #RDF_VALID
     BEQ @next
-    ; Compare name bytes (Y = byte index 0..7)
+    ; Compare the full name, including any suffix.
     LDY #0
 @cmp:
     LDA (os_ptr),Y          ; user name char
     BEQ @user_end           ; user name ended early
+.if P65_EXTERNAL_BASIC
+    JSR _con_upper
+    PHA
+    JSR _rd_name_get
+    STA rd_name_dot
+    PLA
+    CMP rd_name_dot
+.else
     CMP (rd_ptr),Y          ; compare with dir entry name
+.endif
     BNE @next               ; mismatch
     INY
     CPY #RD_NAME_LEN
     BNE @cmp
-    ; All 8 bytes matched
+    ; All stored bytes matched
     CLC
     RTS
 @user_end:
     ; user name shorter than 8: entry matches if entry[Y] is 0 too
+.if P65_EXTERNAL_BASIC
+    JSR _rd_name_get
+.else
     LDA (rd_ptr),Y
+.endif
     BNE @next               ; entry has more chars = different name
     CLC
     RTS
@@ -382,6 +517,9 @@ _rd_find:
     JSR _rd_next_entry
     BCC @scan
     LDX #MSG_NOTFOUND
+.if P65_EXTERNAL_BASIC
+@invalid:
+.endif
     RTS
 
 ; ---------------------------------------------------------------------------
@@ -405,6 +543,10 @@ _rd_open:
 ; Modifies: A, X, Y, rd_ptr, rd_idx
 ; ---------------------------------------------------------------------------
 _rd_list:
+.if P65_EXTERNAL_BASIC
+    JSR _rd_check
+    jcs _msg_print
+.endif
     LDA #<str_dir_hdr
     LDX #>str_dir_hdr
     JSR _acia_puts
@@ -422,7 +564,11 @@ _rd_list:
     JSR _con_putc_space
     LDY #0
 @name:
+.if P65_EXTERNAL_BASIC
+    JSR _rd_name_get
+.else
     LDA (rd_ptr),Y
+.endif
     BNE @name_char
     LDA #' '
 @name_char:
@@ -493,8 +639,13 @@ _rd_save:
 .endif
     JSR _rd_check
     BCS @fail
+.if P65_EXTERNAL_BASIC
+    JSR _rd_name_valid
+    BCS @bad_args
+.else
     LDA (os_ptr)
     BEQ @bad_args
+.endif
     LDX #rd_src
     JSR _rd_check_range
     BCS @bad_args
@@ -595,17 +746,29 @@ _rd_save:
 @name:
     LDA (os_ptr),Y
     BEQ @pad
+.if P65_EXTERNAL_BASIC
+    JSR _con_upper
+    JSR _rd_name_put
+.else
     STA (rd_ptr),Y
+.endif
     INY
     CPY #RD_NAME_LEN
     BNE @name
     BRA @fields
 @pad:
+.if P65_EXTERNAL_BASIC
+    JSR _rd_name_put
+.else
     STA (rd_ptr),Y
+.endif
     INY
     CPY #RD_NAME_LEN
     BNE @pad
 @fields:                    ; Y = RDE_LOAD_LO; the rest follows in order
+.if P65_EXTERNAL_BASIC
+    LDY #RDE_LOAD_LO
+.endif
     LDA os_arg0
     STA (rd_ptr),Y
     INY
@@ -765,9 +928,9 @@ _rd_run:
     BIT rd_mode
     BPL @internal
     LDA rd_end              ; end must not reach into the header
-    CMP #<(RD_HDR+1)
+    CMP #<(RD_DATA_END+1)
     LDA rd_end+1
-    SBC #>(RD_HDR+1)
+    SBC #>(RD_DATA_END+1)
     BRA @limit
 @internal:
 .endif
@@ -986,7 +1149,13 @@ _rd_pack:
 
 .segment "RODATA"
 
+.if P65_EXTERNAL_BASIC
+str_dir_hdr:  .byte "# NAME             SIZE LOAD  TYPE",13,10,0
+rd_bad_chars: .byte $22,"*+,/:;<=>?[",$5C,"]|"
+rd_bad_chars_end:
+.else
 str_dir_hdr:  .byte "# NAME     SIZE LOAD  TYPE",13,10,0
+.endif
 str_run_flag: .byte " [RUN]",0
 str_data_flag:.byte " [DAT]",0
 str_empty:    .byte "(empty)",0
@@ -994,7 +1163,11 @@ str_free:     .byte "Free: $",0
 ; Header of an empty disk; the first four bytes are also the signature.
 rd_blank_header:
 .if P65_ENABLE_EXRAM
+.if P65_EXTERNAL_BASIC
+    .byte "AP3S",0
+.else
     .byte "AP2S",0           ; the layout with the header at RD_HDR
+.endif
 .else
     .byte "APOS",0
 .endif
@@ -1045,7 +1218,7 @@ _rd_dir_next:
 @name:
     TXA
     TAY
-    LDA (rd_ptr),Y
+    JSR _rd_name_get
     BEQ @name_done
     PHA
     TYA

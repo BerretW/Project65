@@ -49,6 +49,7 @@ _rdw_open:
 @name:
     LDA (os_ptr),Y
     BEQ @pad
+    JSR _con_upper
     STA ramw_name,Y
     INY
     CPY #RD_NAME_LEN
@@ -207,7 +208,7 @@ _rdw_finish:
     LDY #RD_NAME_LEN-1
 @name:
     LDA ramw_name,Y
-    STA (rd_ptr),Y
+    JSR _rd_name_put
     DEY
     BPL @name
     LDY #RDE_LOAD_LO

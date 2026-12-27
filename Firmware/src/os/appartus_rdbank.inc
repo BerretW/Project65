@@ -27,7 +27,7 @@ RD_MAP_SIZE = 32
 ; internal RAMDisk data area becomes program memory.
 MEM_TOP_HI       = $5E
 MEM_TOP_EXRAM_HI = $7E
-.assert MEM_TOP_EXRAM_HI * 256 <= RD_HDR, error, "Program memory overlaps the RAMDisk header"
+.assert MEM_TOP_EXRAM_HI * 256 <= RD_DATA_END, error, "Program memory overlaps the RAMDisk metadata"
 
 .segment "BSS"
 rd_mode:    .res 1          ; 0 not mounted (hardware reset), 1 internal, $80 EXRAM
@@ -64,6 +64,45 @@ _rd_mount:
     JSR _rd_check
     BCC @done
 @format:
+.if P65_EXTERNAL_BASIC
+    ; Recognized older layout is not a blank disk. Never erase it implicitly.
+    LDA RD_HDR
+    CMP #'A'
+    BNE @standard
+    LDA RD_HDR+1
+    CMP #'P'
+    BNE @standard
+    LDA RD_HDR+2
+    CMP #'3'
+    BEQ @init
+    CMP #'2'
+    BNE @standard
+    LDA RD_HDR+3
+    CMP #'S'
+    BEQ @incompatible
+    CMP #'X'
+    BEQ @incompatible
+@standard:
+    LDA $6000
+    CMP #'A'
+    BNE @init
+    LDA $6001
+    CMP #'P'
+    BNE @init
+    LDA $6002
+    CMP #'O'
+    BNE @init
+    LDA $6003
+    CMP #'S'
+    BNE @init
+@incompatible:
+    LDA #<rd_incompatible
+    LDX #>rd_incompatible
+    JSR _acia_print_nl
+    CLC
+    RTS
+@init:
+.endif
     JSR _rd_init
     SEC
 @done:
@@ -442,9 +481,11 @@ _rd_bank_free:
 .if P65_ENABLE_VFS
 ; Validate the entry at rd_ptr before it is opened. Preserves rd_src and rd_size.
 _rd_verify:
+.if !P65_EXTERNAL_BASIC
     CLC
     BIT rd_mode
     BPL @done
+.endif
     LDA rd_src
     PHA
     LDA rd_src+1
@@ -513,4 +554,9 @@ _rd_maint:
     LDA #RD_MAINT_ERR_NONE
 @done:
     RTS
+.endif
+
+.if P65_EXTERNAL_BASIC
+.segment "RODATA"
+rd_incompatible: .asciiz "?INVALID RAMDISK - BACKUP THEN FORMAT"
 .endif

@@ -64,7 +64,7 @@ ROM_INIT_VEC  = $FF33   ; Set IRQ/NMI vectors to default ISR
 ; Changes in AppartusOS 2.1 (all addresses are unchanged):
 ;   OS_RD_SAVE  also replaces an existing file; checks everything first
 ;   OS_RD_RUN   refuses data files and targets outside $1800-$5FFF
-;               (EXRAM build with a card: $1800-$7EEF)
+;               (EXRAM card: $1800-$7EEF legacy, $1800-$7E6F AP3)
 ;   OS_RD_CPY   handles overlapping blocks, keeps the size, clobbers X as well
 ;   PICO_*      return C=1 when no PicoVGA card answers
 ;
@@ -448,6 +448,10 @@ OS_ZP_IOBUF   = $52     ; 2-byte computed read address  ($52 lo, $53 hi)
 ; EXRAM builds keep header and directory at $7EF0-$7FFF instead; file data is in
 ; EXRAM banks or, without a card, at $6000-$7EEF. Applications that must run on
 ; both use OS_RD_FIND (rd_ptr) instead of these addresses.
+; AP3 (external BASIC): suffix bytes live in a 128-byte side table at $7E70,
+; eight columns of 16 bytes (one byte per slot in each column). Internal data
+; ends at $7E6F. The first eight bytes and all directory offsets are unchanged.
+; Names use FAT-safe ASCII, case-insensitive: 1..12 base + optional . + 1..3 ext.
 RD_START      = $6000   ; RAMDisk start
 RD_HDR        = $6000   ; Header (16 bytes)
 RD_DIR        = $6010   ; Directory (16 × 16 bytes = 256 bytes)
@@ -461,7 +465,9 @@ RDH_COUNT     = 4       ; number of files
 RDH_FREE      = 5       ; end of the file data (word): address or EXRAM page
 
 RD_MAX_FILES  = 16      ; Maximum number of files
-RD_NAME_LEN   = 8       ; Maximum filename length
+RD_NAME_LEN   = 8       ; Legacy name length / inline bytes in all layouts
+RD_NAME_AP3_MAX = 16    ; Full name with dot, not including NUL
+RD_EXRAM_SUFFIX = $7E70 ; AP3 only; suffix char n (0..7), slot i: base+16*n+i
 
 ; Directory entry field offsets (relative to entry base address)
 RDE_NAME      = 0       ; Filename (8 bytes, null-padded)
