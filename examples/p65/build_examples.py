@@ -52,6 +52,8 @@ def build(output):
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basic = assemble("basic", True, "p65_basic.cfg")
         vfswrite = assemble("vfswrite", True)
+        mockfs = assemble("mockfs", True)
+        vfsptest = assemble("vfsptest", True)
         basicext = assemble("basicext", True)
         picovga = assemble("picovga", True)
         rdpack = assemble("rdpack", True)
@@ -72,6 +74,8 @@ def build(output):
             ("HWTEST", [hwtest], 1, "app"),
             ("VFSTEST", [vfstest], 0, "app"),
             ("VFSWRITE", [vfswrite], 0, "app"),
+            ("MOCKFS", [mockfs], 0, "driver"),
+            ("VFSPTEST", [vfsptest], 0, "app"),
             ("EXRTEST", [exramtest], 1, "app"),
             ("COUNTER", [counter], 0, "app"),
             ("RDPACK", [rdpack], 1, "app"),
@@ -81,7 +85,7 @@ def build(output):
              + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
             options = {}
-            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA"):     # init, shutdown, table
+            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT"):

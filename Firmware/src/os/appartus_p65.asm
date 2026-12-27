@@ -11,6 +11,12 @@
 .setcpu "65C02"
 .macpack longbranch
 .include "../kernel_api.inc"
+.ifndef P65_EXTERNAL_BASIC
+P65_EXTERNAL_BASIC = 0
+.endif
+.if P65_EXTERNAL_BASIC
+.import _provider_forget, _provider_reset_files
+.endif
 .import _ex_probe, _ex_select, _ex_bank, _ex_count, _ex_nth
 .import _ex_release, _ex_owners, _sd_open, _sd_io, _sd_close
 .import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
@@ -110,6 +116,9 @@ _p65_reset:
     DEX
     BPL @slot
     JSR end_foreground
+.if P65_EXTERNAL_BASIC
+    JSR _provider_reset_files
+.endif
     JMP _ex_probe
 
 end_foreground:
@@ -122,6 +131,9 @@ end_scratch:
 
 ; X = slot (0-7). Frees only this module's banks. Preserves X.
 _mod_delete:
+.if P65_EXTERNAL_BASIC
+    JSR _provider_forget
+.endif
     STZ mod_state,X
     INX
     CPX mod_last

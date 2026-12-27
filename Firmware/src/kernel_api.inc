@@ -221,6 +221,20 @@ VFS_OP_CLOSE      = 1
 VFS_OP_READ       = 2
 VFS_OP_WRITE      = 3
 VFS_OP_ABORT      = 12
+; External BASIC kernel: module-only register/unregister. A/Y points to a
+; 10-byte record in the current bank ($8040-$BFF6): interface, unit, name[8]
+; (uppercase ASCII A-Z/0-9, NUL padded; exact 8 characters permitted).
+VFS_OP_REGISTER   = 13
+VFS_OP_UNREGISTER = 14
+VFS_REG_SIZE      = 10
+VFS_REG_IFACE     = 0
+VFS_REG_UNIT      = 1
+VFS_REG_NAME      = 2
+VFS_REQ_UNIT      = 14    ; kernel-supplied ONLY in provider scratch requests
+OS_VFS_PROVIDER_SIG = $FFC8 ; "VFSP",1 (check all 5 bytes) in capable ROMs
+VFS_PROVIDER_ABI  = 1
+VFS_PROVIDER_MIN  = $60   ; available general filesystem interface IDs
+VFS_PROVIDER_MAX  = $7F
 
 VFS_OPEN_READ     = $01
 VFS_OPEN_WRITE    = $02

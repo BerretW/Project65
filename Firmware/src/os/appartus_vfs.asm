@@ -30,6 +30,7 @@
 FDT_FILE = 2                    ; as in appartus_fileio.asm
 FDT_SD   = 3
 FDT_SD_WRITE = 4
+FDT_PROVIDER = 5
 VOL_RAM  = 0
 VOL_SD   = 1
 
@@ -48,6 +49,20 @@ vfs_hdr:   .res 8               ; copy of fd, flags, path, buffer, count
 
 ; X = operation, A/Y = request.
 _vfs:
+.if P65_EXTERNAL_BASIC
+    ; Registration record is in the caller's own mapped module bank.
+    PHA
+    LDA prov_busy
+    BEQ :+
+    PLA
+    JMP ebusy
+:
+    PLA
+    CPX #VFS_OP_REGISTER
+    jeq provider_register
+    CPX #VFS_OP_UNREGISTER
+    jeq provider_unregister
+.endif
     STA os_ptr
     STY os_ptr+1
     STA vfs_req
@@ -119,6 +134,10 @@ vfs_close:
     BCS ebadf
     CMP #FDT_FILE
     BCC ebadf                   ; free or a device
+.if P65_EXTERNAL_BASIC
+    CMP #FDT_PROVIDER
+    jeq provider_close
+.endif
     .if P65_EXTERNAL_BASIC
     PHA
     LDA vfs_op
@@ -162,11 +181,23 @@ vfs_open:
     LDA vfs_hdr+VFS_REQ_PATH+1
     STA os_ptr+1
     JSR _vfs_path
+.if P65_EXTERNAL_BASIC
+    BCC :+
+    CMP #VFS_ERR_VOLUME
+    jeq provider_open
+    JMP fail
+:
+.else
     BCS fail
+.endif
     PHA                         ; volume
     JSR _fd_alloc               ; fd_tmp = free descriptor; keeps os_ptr
     PLA                         ; keeps C
+    .if P65_EXTERNAL_BASIC
+    jcs ebusy
+    .else
     BCS ebusy
+    .endif
     TAX
     BNE @sd
 .if P65_EXTERNAL_BASIC
@@ -266,6 +297,8 @@ vfs_transfer:
     JSR _fd_user
     BCS @badf
 .if P65_EXTERNAL_BASIC
+    CMP #FDT_PROVIDER
+    jeq provider_transfer
     LDY vfs_op
     CPY #VFS_OP_WRITE
     BNE @reading
@@ -403,6 +436,10 @@ request:
     LDA vfs_req+1
     STA os_ptr+1
     RTS
+
+.if P65_EXTERNAL_BASIC
+.include "appartus_vfs_provider.inc65"
+.endif
 
 .else
 

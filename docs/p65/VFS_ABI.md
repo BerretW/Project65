@@ -74,13 +74,15 @@ no-EXRAM RAMDisk useful and preserve its metadata/data boundary.
 - **Prerequisite.** Profile D has 13 free ROM bytes, so ROM has to be
   freed before this can be built.
 
-For the first external providers use a compact fixed namespace proposal:
-FD0..FD7 map to filesystem interface IDs $30..$37; IDE0..IDE7 map to
-$38..$3F. This is separate from block interface IDs $10..$1F, text $20,
-and test/library $40. Only actually installed/mounted providers are
-visible. These IDs are proposed reservations, not implemented exports.
-A later named-volume registry may be added if needed; avoid a string-heavy
-registry in the 16 KiB ROM.
+External filesystem volumes are named dynamically in the BASIC-free EXRAM
+kernel. The old proposed fixed FD/IDE-to-interface-ID mapping is superseded:
+no ROM table binds a volume name to a device family. Names are 1–8 ASCII
+letters/digits, case-insensitive, e.g. `FD0:`, `IDE0:`, `IEC8:` or `TEST0:`.
+`RAM` and `SD` are reserved native names. Up to eight external mounts share
+three user file descriptors with native RAM/SD. Registration uses ordinary
+module interface exports in the general filesystem range `$60–$7F`, separate
+from the block interface range `$10–$1F`. One provider may register multiple
+names with the same interface and different unit numbers. Refer to §4.
 
 ## 3. Application ABI
 
@@ -215,7 +217,7 @@ driver use the existing module gate, not recursive VFS entry.
 | 6 | count (word) | Requested bytes or buffer capacity |
 | 8 | done (word) | Actual bytes transferred (output, including partial I/O) |
 | 10 | offset (dword) | Absolute byte position for SEEK |
-| 14 | aux | Operation-specific output, initially reserved |
+| 14 | unit | Kernel-supplied backend unit in provider scratch requests; zero in application requests |
 | 15 | reserved | Must be zero |
 
 All multi-byte fields are little endian. Unused fields are zero on input.
@@ -286,34 +288,120 @@ a VFS descriptor. SD's native session is currently exclusive: a second
 open may return BUSY, including a same-volume COPY. No data loss to support
 an artificial multiple-file promise.
 
-## 4. P65 provider contract and lifetime
+## 4. P65 provider contract and lifetime (implemented: BASIC-free EXRAM)
 
-Filesystem provider is a resident DRIVER or SERVICE with a filesystem
-interface export version 1. The kernel resolves the provider by ID and
-version using the module system. Dynamic dispatch must use the existing
-ROM gate/resolver, not self-modifying ROM or cached raw bank pointers.
+### Discovery and registration
 
-Use the same bounded request layout/operation numbers in a kernel-owned
-fixed-RAM scratch request: VFS translates fd to the provider-local handle
-and strips the volume prefix; the provider sees an absolute backend path
-starting with slash, not a full qualified path. On OPEN/OPENDIR the provider
-returns its handle in fd. The kernel commits a descriptor only after success;
-if allocation fails after provider open, close/abort the provider handle.
-A provider must validate its request and enforce its mode and bounds.
-An external provider calls block interfaces separately, e.g. IFACE_FLOPPY;
-P65 module dependency declarations must name its required block providers.
+`OS_VFS=$FFB4`, VFS request layout version 1 and kernel ABI 3 remain unchanged.
+The optional five-byte signature `"VFSP",1` at `OS_VFS_PROVIDER_SIG=$FFC8`
+identifies this provider capability; check the entire signature. Legacy ROM
+profiles are byte-identical to their pre-provider versions. The existing SD
+write ABI at `$FFB8–$FFC7` has not moved.
 
-An open descriptor pins both the filesystem module and its declared
-dependencies. XDEL/XDEL ALL must refuse an unload while a descriptor
-still references the provider (even if it is not currently executing).
-Mount/unmount must not invalidate open descriptors. A refused CLOSE
-retains the descriptor until retry or ABORT releases it safely. Document
-SD timeout cleanup and ensure that a failed operation never leaves a
-new, unreachable handle. Soft RESET must close/abort files before
-discarding descriptor state; providers must support recovery if media
-vanishes. Hardware reset clears all volatile ownership. Validate stale
-module identity/owners before dispatch; never call a recycled slot.
-Do not add new IRQ VFS calls.
+A resident DRIVER or SERVICE provides an interface ID in `$60–$7F`, minimum
+version 1, through its normal P65 extension table. Interface IDs are unique
+among resident modules, but are **not assigned to particular device families**.
+The kernel accepts registrations from a running provider, including its init
+entry. Other modules or the shell cannot claim a volume or somebody else's
+registration. The registered volume becomes usable only when its module is
+READY. All registrations of a failed init or unloaded module disappear.
+
+To register, call `OS_VFS` with X=`VFS_OP_REGISTER` (13), A/Y=address of this
+10-byte record in the currently mapped module bank `$8040–$BFF6` (special
+case: unlike file operations, no fixed-RAM request is needed):
+
+```asm
+mount0: .byte $60,0,"TEST0",0,0,0
+mount1: .byte $60,1,"TEST1",0,0,0
+        ; in the module's init entry:
+        LDA #<mount0
+        LDY #>mount0
+        LDX #VFS_OP_REGISTER
+        JSR OS_VFS
+        BCS init_failed
+```
+
+Record byte 0 = own interface ID, byte 1 = provider-defined unit byte,
+bytes 2–9 = 1–8 ASCII letters/digits, zero-padded if shorter than eight.
+Names are normalized to uppercase. Duplicate names return EXISTS (6),
+reserved/invalid names or an interface not exported by the registering
+module return INVALID (1), a full registry returns BUSY (4). The kernel copies
+metadata into fixed RAM; it stores no raw physical-bank address. To unregister,
+use the same record with X=`VFS_OP_UNREGISTER` (14). Only the owning module can
+unregister a name; a live descriptor causes BUSY. Shutdown may explicitly
+unregister or leave cleanup to the module manager. Missing names return 2.
+The hardware driver is independent of the filesystem provider; e.g. a FAT12
+provider declares its required FDC block interface `$10` as a P65 dependency.
+
+### File operations
+
+The provider receives X=operation, A/Y=kernel-owned fixed-RAM request address
+using the existing 16-byte layout. The kernel strips the volume prefix,
+passes the backend path starting with `/`, and writes the registered unit to
+byte 14. It translates public fd 3–5 to the provider-local one-byte handle
+stored in fd; that handle may be any value (including zero). A provider OPEN
+returns its handle in fd only on success. A descriptor is reserved before
+calling OPEN and released on failure. The provider must not leave a handle
+allocated after a failed OPEN. For READ/WRITE the provider returns done, on
+success or failure. A short WRITE with success is converted to error 9;
+counts larger than the caller's requested count are rejected with done=0.
+Zero-count transfers do not call the backend. The backend validates its
+request, flags, path, buffer span and local handle; it must not return an
+unconfirmed byte count. The current kernel accepts OPEN READ, WRITE|CREATE
+and WRITE|CREATE|TRUNCATE, consistent with the native SD implementation.
+
+Supported here: OPEN, READ, WRITE, CLOSE and ABORT. Directory/seek/stat/delete/
+rename and explicit mount/unmount operations are future work. A driver may
+refuse unsupported modes or operations with the existing VFS error codes.
+Provider calls use the module gate with owner and interface resolution on
+each operation; existing nested `OS_IFACE_CALL` to block drivers is supported.
+The provider must not recursively call VFS or legacy file services during a
+file operation; the kernel rejects nested OS_VFS and external legacy calls
+with BUSY. The module gate restores the selected EXRAM bank, and the kernel
+preserves caller I across provider dispatch. Foreground only, never IRQ/NMI.
+
+### Lifetime and compatibility
+
+An open descriptor pins its filesystem module; declared module dependencies
+are protected by the existing module manager. XDEL/XDEL ALL refuse removal
+while a descriptor references that provider, including after a failed CLOSE
+or ABORT. CLOSE/ABORT release the public descriptor only on success.
+`OS_FCLOSE` and `OS_FGETC` work on external descriptors; `OS_FPUTC` remains
+unsupported for file descriptors (use block WRITE). OS_FIO_INIT/FORMAT and
+soft reset attempt ABORT before discarding state. If ABORT refuses, the
+external descriptor remains accessible for retry and continues to pin the
+module; a hardware reset clears all volatile state. Native RAM/SD behaviour
+is unchanged.
+
+The initial version does not route shell DIR, XLOAD from external volumes,
+or BASIC SAVE/LOAD to these providers yet. The kernel-level API is ready for
+such migration after hardware acceptance. No FAT12/IDE/IEC filesystem provider
+is shipped by this change: MOCKFS.P65 is explicitly a volatile diagnostic.
+
+### Acceptance and budget
+
+MOCKFS.P65 exposes TEST0:/DEMO and TEST1:/DEMO through one interface (`$60`)
+with distinct units and independent files, with no PicoVGA or storage card.
+VFSPTEST.P65 is a repeatable physical-board test that writes only MOCKFS's
+volatile EXRAM state. Load both (serial or SD), run `XRUN VFSPTEST` repeatedly,
+and expect:
+
+```text
+TEST0: WRITE/READ, DRIVER PIN OK
+TEST1: INDEPENDENT MOUNT OK
+VFSPTEST PASS
+```
+
+`XDEL MOCKFS` succeeds after the test closes files; `XRUN VFSPTEST` then fails
+with `$F3` (no interface). Reload MOCKFS to repeat. The Python acceptance test
+also checks case-insensitive paths, invalid names/flags/buffers, collisions,
+failed init rollback, two simultaneous descriptors, EOF, legacy operations,
+partial writes, impossible provider counts, refused ABORT, XDEL ALL,
+registration cleanup and module-slot reuse on 8 and 32 banks.
+
+Measured locally with ca65/ld65 (16 KiB ROM): free space 4824 → 3527 bytes
+(-1297), BSS 825 → 947 (+122 bytes), ZP unchanged (53). Profiles A, B, C/D,
+and EXRAM PACK-only have identical binary images. Hardware acceptance pending.
 
 ## 5. Clients and migration
 

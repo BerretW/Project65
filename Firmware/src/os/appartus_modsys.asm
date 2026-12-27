@@ -12,6 +12,13 @@
 
 .setcpu "65C02"
 .include "../kernel_api.inc"
+.ifndef P65_EXTERNAL_BASIC
+P65_EXTERNAL_BASIC = 0
+.endif
+.if P65_EXTERNAL_BASIC
+.import _provider_pinned
+.export _provider_find
+.endif
 .import _ex_bank, _ex_nth, _mod_delete, _acia_putc, _acia_puts
 .import _acia_put_newline, _print_byte, _con_space, _con_at
 .import mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
@@ -254,6 +261,65 @@ iface_find:
     PLA
     CLC
     RTS
+
+.if P65_EXTERNAL_BASIC
+; Resolve a specific module's own filesystem export. A=interface, X=module ID.
+; Unlike global iface_find, permits that module during its own init. Restores
+; current mapping on all exits. C=0: X=module ID, A=bank, gate_vec=entry.
+_provider_find:
+    STA find_id
+    DEX
+    CPX #MOD_SLOTS
+    BCS @bad
+    LDA mod_state,X
+    CMP #STATE_READY
+    BCS @live
+    INX
+    CPX mod_init
+    BNE @bad_id
+    DEX
+@live:
+    JSR table_open
+    BCS @bad
+    LDY #1
+    LDA (os_ptr),Y
+    STA find_count
+    LDY #3
+@scan:
+    DEC find_count
+    BMI @bad
+    LDA (os_ptr),Y
+    CMP find_id
+    BEQ @found
+    TYA
+    CLC
+    ADC #5
+    TAY
+    BRA @scan
+@found:
+    INY
+    LDA (os_ptr),Y
+    CMP #1                      ; ABI v1, no incompatible version zero
+    BCC @bad
+    INY
+    LDA (os_ptr),Y
+    PHA
+    INY
+    LDA (os_ptr),Y
+    STA gate_vec
+    INY
+    LDA (os_ptr),Y
+    STA gate_vec+1
+    PLA
+    INX
+    CLC
+    JMP restore_bank
+@bad:
+    INX
+@bad_id:
+    SEC
+    JMP restore_bank
+.endif
 
 ; Check the requirements of req_slot. req_protect=$FF: each must have a
 ; provider. Otherwise none may be provided by slot req_protect. C=1 refused.
@@ -498,6 +564,13 @@ _mod_unload:
     LDA #MOD_ERR_INUSE
     LDY mod_active,X
     BNE unload_refused
+.if P65_EXTERNAL_BASIC
+    JSR _provider_pinned
+    BCC :+
+    LDA #MOD_ERR_INUSE
+    JMP unload_refused
+:
+.endif
     STX req_protect
     LDY #MOD_SLOTS-1
 @dependent:

@@ -59,6 +59,7 @@
 .import     _sd_close, _sd_getc, sd_mounted, sd_owner
 .if P65_EXTERNAL_BASIC
 .import _sd_finish
+.import _provider_legacy_close, _provider_legacy_getc, _provider_reset_files
 .export _fd_abort
 .endif
 
@@ -88,6 +89,7 @@ FDT_DEV       = 1
 FDT_FILE      = 2
 .if P65_EXTERNAL_BASIC
 FDT_SD_WRITE  = 4           ; exclusive VFS SD write descriptor
+FDT_PROVIDER  = 5           ; FD_DEV = registry index, FD_POS_LO = backend handle
  .endif
 FDT_SD        = 3           ; the SD session, owned through OS_VFS
 
@@ -155,16 +157,38 @@ dev_putc_tbl:
 ; Modifies: A, X
 ; ---------------------------------------------------------------------------
 _fio_init:
+.if P65_EXTERNAL_BASIC
+    JSR _provider_reset_files
+.endif
     LDA sd_owner            ; soft RESET or FORMAT: close a VFS SD session
     BEQ :+
     JSR _sd_close
 :
+.if P65_EXTERNAL_BASIC
+    ; Retain external descriptors whose ABORT refused, so no handle is lost.
+    LDX #FD_MAX-1
+@clear_entry:
+    JSR _fd_setptr
+    LDA (fio_ptr)
+    CMP #FDT_PROVIDER
+    BEQ @retain
+    LDA #0
+    LDY #FD_ENTRY_SZ-1
+@clr:
+    STA (fio_ptr),Y
+    DEY
+    BPL @clr
+@retain:
+    DEX
+    BPL @clear_entry
+.else
     LDA #0
     LDX #FD_TABLE_SZ - 1
 @clr:
     STA fd_table,X
     DEX
     BPL @clr
+.endif
     ; FD 0/1/2 = CON (DEV_CON = 0 is already there)
     LDA #FDT_DEV
     STA fd_table + 0 * FD_ENTRY_SZ + FD_TYPE
@@ -388,6 +412,10 @@ fd_bad:
 ; C=1: the card could not be released and the descriptor is kept.
 _fd_close:
 .if P65_EXTERNAL_BASIC
+    CMP #FDT_PROVIDER
+    BNE :+
+    JMP _provider_legacy_close
+:
     CMP #FDT_SD_WRITE
     BNE fd_close_read
     JSR _fd_live
@@ -449,6 +477,12 @@ _fd_live:
 _fgetc:
     JSR fd_type
     BCS @err
+.if P65_EXTERNAL_BASIC
+    CMP #FDT_PROVIDER
+    BNE :+
+    JMP _provider_legacy_getc
+:
+.endif
     CMP #FDT_DEV
     BEQ @device
     CMP #FDT_FILE
