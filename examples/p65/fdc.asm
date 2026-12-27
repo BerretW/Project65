@@ -1,5 +1,5 @@
 ; FDC.P65: 82077AA floppy driver. Block interface $10 version 1 (kernel_api.inc)
-; for drive 0, 1.44 MB media, read only. Polled, non-DMA; initialization never
+; for drive 0, 1.44 MB media, read/write. Polled, non-DMA; initialization never
 ; touches the media. Interrupts are masked only while a sector is transferred.
 .setcpu "65C02"
 .macpack longbranch
@@ -105,11 +105,6 @@ bad_request:
     sec
     rts
 
-do_write:
-    lda  #BLK_ERR_UNSUPPORTED
-    sec
-    rts
-
 do_info:
     lda  request+BLK_REQ_BUFFER+1
     cmp  #$02
@@ -136,7 +131,7 @@ do_info:
 info:
     .word 512
     .dword SECTORS
-    .byte BLK_INFO_RO | BLK_INFO_REMOVABLE, 0
+    .byte BLK_INFO_REMOVABLE, 0
 .assert * - info = INFO_SIZE, error, "info size"
 
 do_reset:
@@ -199,6 +194,12 @@ timeout:
     rts
 
 do_read:
+    lda  #$46
+    bra  transfer
+do_write:
+    lda  #$45
+transfer:
+    sta  command
     ldx  request+BLK_REQ_COUNT
     jeq  bad_request
     cpx  #MAX_COUNT+1
@@ -291,14 +292,23 @@ read_once:
     lda  buffer
     sta  @store0+1
     sta  @store1+1
+    sta  @load0+1
+    sta  @load1+1
     lda  buffer+1
     sta  @store0+2
+    sta  @load0+2
     inc  a
     sta  @store1+2
+    sta  @load1+2
     jsr  wait_long
     jcs  @no_data
     cmp  #$C0
-    beq  @results               ; the command failed before any data
+    jeq  @results               ; the command failed before any data
+    cmp  #$A0
+    jeq  @write_begin
+    lda  command
+    cmp  #$46
+    jne  timeout
     php
     sei                         ; a sector arrives in about 8 ms
     ldx  #0
@@ -310,10 +320,10 @@ read_once:
     cmp  #$E0
     beq  @byte0
     cmp  #$C0
-    beq  @short
+    jeq  @short
     dey
     bne  @wait0
-    bra  @short
+    jmp  @short
 @byte0:
     lda  FDC_FIFO
 @store0:
@@ -328,16 +338,61 @@ read_once:
     cmp  #$E0
     beq  @byte1
     cmp  #$C0
-    beq  @short
+    jeq  @short
     dey
     bne  @wait1
-    bra  @short
+    jmp  @short
 @byte1:
     lda  FDC_FIFO
 @store1:
     sta  $FFFF,x
     inx
     bne  @page1
+    bra  @complete
+@write_begin:
+    lda  command
+    cmp  #$45
+    jne  timeout
+    php
+    sei
+    ldx  #0
+@write0:
+    ldy  #0
+@waitw0:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @bytew0
+    cmp  #$C0
+    jeq  @short
+    dey
+    bne  @waitw0
+    jmp  @short
+@bytew0:
+@load0:
+    lda  $FFFF,x
+    sta  FDC_FIFO
+    inx
+    bne  @write0
+@write1:
+    ldy  #0
+@waitw1:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @bytew1
+    cmp  #$C0
+    jeq  @short
+    dey
+    bne  @waitw1
+    jmp  @short
+@bytew1:
+@load1:
+    lda  $FFFF,x
+    sta  FDC_FIFO
+    inx
+    bne  @write1
+@complete:
     plp
     jsr  fdc_results
     jcs  timeout
@@ -368,6 +423,20 @@ read_once:
     jsr  fdc_results
     jcs  timeout
 @bad:
+    lda  command
+    cmp  #$45
+    bne  @read_bad
+    lda  status+1
+    and  #$02
+    beq  @write_bad
+    lda  #BLK_ERR_PROTECTED
+    sec
+    rts
+@write_bad:
+    lda  #BLK_ERR_WRITE
+    sec
+    rts
+@read_bad:
     lda  #BLK_ERR_READ
     sec
     rts
@@ -383,7 +452,7 @@ read_once:
     rts
 
 ; Wait up to about 1.5 s at 4 MHz for the execution or result phase.
-; C=0: A = MSR & $E0. Preserves X.
+; C=0: A = MSR & $E0, read/write execution or result. Preserves X.
 wait_long:
     lda  #5
     sta  TIMEOUT_HI
@@ -393,6 +462,8 @@ wait_long:
     lda  FDC_MSR
     and  #$E0
     cmp  #$E0
+    beq  @done
+    cmp  #$A0
     beq  @done
     cmp  #$C0
     beq  @done

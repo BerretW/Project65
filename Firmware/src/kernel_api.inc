@@ -400,6 +400,7 @@ BLK_ERR_READ       = 5    ; CRC or missing sector
 BLK_ERR_RANGE      = 6
 BLK_ERR_PROTECTED  = 7
 BLK_ERR_ABSENT     = 8    ; no such unit
+BLK_ERR_WRITE      = 9    ; write failed (media may be partially modified)
 
 MOD_ERR_ID         = $F0  ; no such module
 MOD_ERR_BANK       = $F1  ; logical bank outside the module

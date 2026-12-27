@@ -8,7 +8,7 @@
 namespace p65 {
 
 // Minimal polled, non-DMA 82077AA with one 1.44 MB drive 0 at $C0E0-$C0E7.
-// Read only; data is delivered without rotation delays. Without a disk, READ ID
+// Data is delivered without rotation delays. Without a disk, READ ID
 // and READ DATA never finish, as on hardware without index pulses.
 class Fdc82077 {
 public:
@@ -19,6 +19,8 @@ public:
     void setWriteProtected(bool value) { writeProtected_ = value; }
     // The next reads of this sector end with a data CRC error.
     void failReads(std::uint32_t lba, unsigned count) { faultLba_ = lba; faults_ = count; }
+    void failWrites(std::uint32_t lba, unsigned count) { writeFaultLba_ = lba; writeFaults_ = count; }
+    const std::vector<std::uint8_t>& image() const { return image_; }
     bool connected() const { return connected_; }
     void reset();
     std::uint8_t read(std::uint16_t reg);
@@ -28,6 +30,8 @@ public:
 private:
     void execute();
     void readData();
+    void beginWrite();
+    void writeData(std::uint8_t value);
     bool connected_ = false;
     bool writeProtected_ = false;
     bool hung_ = false;
@@ -37,6 +41,12 @@ private:
     bool seekDone_ = false;
     std::uint32_t faultLba_ = 0;
     unsigned faults_ = 0;
+    std::uint32_t writeFaultLba_ = 0, writeLba_ = 0;
+    unsigned writeFaults_ = 0;
+    std::size_t writePos_ = 0;
+    bool writing_ = false;
+    std::array<std::uint8_t, 512> writeBuffer_{};
+    std::array<std::uint8_t, 7> writeResult_{};
     std::vector<std::uint8_t> image_;
     std::vector<std::uint8_t> command_;
     std::deque<std::uint8_t> data_;

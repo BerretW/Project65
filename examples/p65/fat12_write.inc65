@@ -1,0 +1,1138 @@
+; Root-only FAT12 CREATE and copy-on-write TRUNCATE. New data is written to
+; free clusters before publishing either FAT copy or any directory entry.
+; ABORT before CLOSE leaves the directory/FAT untouched. CLOSE I/O failure
+; is not atomic across physical sectors; refuse further writes on this handle.
+writer_new:
+    lda open_flags
+    cmp #VFS_OPEN_READ
+    jeq not_found
+    stz replacing
+    stz old_first
+    stz old_first+1
+    lda #1
+    sta slots
+    lda base_len
+    cmp #9
+    bcc :+
+    inc slots
+    lda name_len
+    cmp #14
+    bcc @alias
+    inc slots
+@alias:
+    jsr choose_alias
+    jcs error
+:
+    jsr find_free
+    jcs error
+    ldx #31
+@zero:
+    stz entrybuf,x
+    dex
+    bpl @zero
+    ldx #10
+@name:
+    lda name,x
+    sta entrybuf,x
+    dex
+    bpl @name
+    lda #$20
+    sta entrybuf+11
+    lda #$21
+    sta entrybuf+24
+    stz entrybuf+25             ; 1980-01-01, no RTC
+    bra writer_open
+
+writer_existing:
+    lda open_flags
+    and #VFS_OPEN_TRUNCATE
+    bne :+
+    lda #VFS_ERR_EXISTS
+    jmp error
+:
+    ldy #11
+    lda (PTR),y
+    and #1
+    jne readonly
+    lda #1
+    sta replacing
+    sta slots
+    lda dir_index
+    sta slot_start
+    ldy #31
+@entry:
+    lda (PTR),y
+    sta entrybuf,y
+    dey
+    bpl @entry
+    lda cluster
+    sta old_first
+    lda cluster+1
+    sta old_first+1
+writer_open:
+    ; Fail on the old read-only block driver and write-protected media.
+    stz keep
+    ldx #BLK_INFO
+    jsr block
+    jcs block_error
+    lda bounce
+    sta PTR
+    lda bounce+1
+    sta PTR+1
+    ldy #6
+    lda (PTR),y
+    and #BLK_INFO_RO
+    jne readonly
+    lda #1
+    sta keep
+    sta motor
+    ldx #BLK_STATUS
+    jsr block
+    jcs block_error
+    lda work
+    sta PTR
+    lda work+1
+    sta PTR+1
+    ldy #BLK_REQ_STATUS
+    lda (PTR),y
+    and #BLK_ST_MEDIA
+    jeq media_error
+    lda (PTR),y
+    and #BLK_ST_WP
+    jne readonly
+    jsr load_fat
+    jcs error
+    lda replacing
+    beq @ready
+    jsr validate_old
+    jcs error
+@ready:
+    stz write_first
+    stz write_first+1
+    stz write_last
+    stz write_last+1
+    stz written
+    stz written+1
+    stz written+2
+    stz offset
+    stz offset+1
+    stz loaded
+    stz failed
+    lda #2
+    sta alloc_cursor
+    stz alloc_cursor+1
+    jsr request_ptr
+    lda #1
+    sta (PTR)
+    lda #3
+    sta active
+    jmp ok
+
+; Pick a deterministic unused 8.3 alias P65~0000..P65~FFFF. Never collide
+; with an existing on-disk SFN. Extension already comes from parse_name.
+choose_alias:
+    stz alias_number
+    stz alias_number+1
+@try:
+    lda #'P'
+    sta name
+    lda #'6'
+    sta name+1
+    lda #'5'
+    sta name+2
+    lda #'~'
+    sta name+3
+    lda alias_number+1
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda hex_digits,x
+    sta name+4
+    lda alias_number+1
+    and #15
+    tax
+    lda hex_digits,x
+    sta name+5
+    lda alias_number
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda hex_digits,x
+    sta name+6
+    lda alias_number
+    and #15
+    tax
+    lda hex_digits,x
+    sta name+7
+    jsr root_begin
+@entry:
+    lda dir_index
+    cmp #224
+    bcs @ok
+    jsr root_get
+    bcs @done
+    lda (PTR)
+    beq @ok
+    cmp #$E5
+    beq @next
+    ldy #11
+    lda (PTR),y
+    cmp #$0F
+    beq @next
+    ldy #10
+@cmp:
+    lda (PTR),y
+    cmp name,y
+    bne @next
+    dey
+    bpl @cmp
+    inc alias_number
+    bne @try
+    inc alias_number+1
+    jne @try
+    jmp full_error
+@next:
+    inc dir_index
+    bra @entry
+@ok:
+    clc
+@done:
+    rts
+hex_digits: .byte "0123456789ABCDEF"
+
+; Reuse contiguous deleted slots, including a run reaching the end marker.
+; After encountering zero, all remaining root entries are logically free.
+find_free:
+    jsr root_begin
+    stz free_run
+    lda #$FF
+    sta root_end
+@entry:
+    lda dir_index
+    cmp #224
+    jcs full_error
+    lda root_end
+    cmp #$FF
+    bne @free
+    jsr root_get
+    bcs @done
+    lda (PTR)
+    beq @tail
+    cmp #$E5
+    beq @free
+    stz free_run
+    bra @next
+@tail:
+    lda dir_index
+    sta root_end
+@free:
+    lda free_run
+    bne :+
+    lda dir_index
+    sta slot_start
+:
+    inc free_run
+    lda free_run
+    cmp slots
+    beq @ok
+@next:
+    inc dir_index
+    bra @entry
+@ok:
+    clc
+@done:
+    rts
+
+full_error:
+    lda #VFS_ERR_FULL
+    sec
+    rts
+media_error:
+    lda #VFS_ERR_MEDIA
+    sec
+    rts
+block_error:
+    cmp #BLK_ERR_NO_MEDIA
+    beq media_error
+    cmp #BLK_ERR_PROTECTED
+    jeq readonly
+    lda #VFS_ERR_IO
+    sec
+    rts
+
+; Both FAT copies must agree before allocating. Cache all 4608 bytes in the
+; provider's own bank. For writing, dirty sectors are tracked separately.
+load_fat:
+    stz fat_sector
+    lda #<fat
+    sta fat_ptr
+    lda #>fat
+    sta fat_ptr+1
+@first:
+    lda fat_sector
+    inc
+    sta lba
+    stz lba+1
+    jsr sector
+    bcs @done
+    jsr fat_ptr_to_dst
+    ldy #0
+@copy0:
+    lda cache,y
+    sta (DST),y
+    iny
+    bne @copy0
+    inc DST+1
+@copy1:
+    lda cache+256,y
+    sta (DST),y
+    iny
+    bne @copy1
+    lda fat_sector
+    clc
+    adc #10
+    sta lba
+    jsr sector
+    bcs @done
+    jsr fat_ptr_to_dst
+    ldy #0
+@compare0:
+    lda cache,y
+    cmp (DST),y
+    bne @bad
+    iny
+    bne @compare0
+    inc DST+1
+@compare1:
+    lda cache+256,y
+    cmp (DST),y
+    bne @bad
+    iny
+    bne @compare1
+    jsr snapshot_sector
+    ldx fat_sector
+    stz fat_dirty,x
+    inc fat_ptr+1
+    inc fat_ptr+1
+    inc fat_sector
+    lda fat_sector
+    cmp #9
+    bne @first
+    lda fat
+    cmp #$F0
+    bne @bad
+    lda fat+1
+    and fat+2
+    cmp #$FF
+    bne @bad
+    clc
+@done:
+    rts
+@bad:
+    jmp corrupt
+fat_ptr_to_dst:
+    lda fat_ptr
+    sta DST
+    lda fat_ptr+1
+    sta DST+1
+    rts
+
+; Packed FAT entry for cluster -> PTR at byte floor(3*cluster/2).
+fat_address:
+    lda cluster+1
+    lsr
+    sta temp+1
+    lda cluster
+    ror
+    clc
+    adc cluster
+    sta temp
+    lda temp+1
+    adc cluster+1
+    sta temp+1
+    clc
+    lda temp
+    adc #<fat
+    sta PTR
+    lda temp+1
+    adc #>fat
+    sta PTR+1
+    rts
+fat_get:
+    jsr fat_address
+    lda (PTR)
+    sta link_value
+    ldy #1
+    lda (PTR),y
+    sta link_value+1
+    lda cluster
+    and #1
+    beq @even
+    lsr link_value+1
+    ror link_value
+    lsr link_value+1
+    ror link_value
+    lsr link_value+1
+    ror link_value
+    lsr link_value+1
+    ror link_value
+    rts
+@even:
+    lda link_value+1
+    and #15
+    sta link_value+1
+    rts
+fat_set:
+    jsr fat_address
+    lda temp+1
+    lsr
+    tax
+    ; Set dirty flags to 1 (not counters that could wrap).
+    lda #1
+    sta fat_dirty,x
+    lda temp
+    cmp #$FF
+    bne :+
+    lda temp+1
+    and #1
+    beq :+
+    lda #1
+    sta fat_dirty+1,x
+:
+    lda cluster
+    and #1
+    bne @odd
+    lda link_value
+    sta (PTR)
+    ldy #1
+    lda (PTR),y
+    and #$F0
+    ora link_value+1
+    sta (PTR),y
+    rts
+@odd:
+    lda link_value
+    asl
+    asl
+    asl
+    asl
+    sta fat_low
+    lda (PTR)
+    and #15
+    ora fat_low
+    sta (PTR)
+    lda link_value
+    lsr
+    lsr
+    lsr
+    lsr
+    sta fat_low
+    lda link_value+1
+    asl
+    asl
+    asl
+    asl
+    ora fat_low
+    ldy #1
+    sta (PTR),y
+    rts
+
+; Existing chain must match the directory length, without loops, bad or free
+; links, before a replacement is allowed. No mutation during validation.
+validate_old:
+    lda left
+    ora left+1
+    ora left+2
+    bne @nonempty
+    lda old_first
+    ora old_first+1
+    bne @bad
+    clc
+    rts
+@nonempty:
+    ldx #0
+    lda #0
+@clear:
+    sta seen,x
+    sta seen+256,x
+    inx
+    bne @clear
+    lda old_first
+    sta cluster
+    lda old_first+1
+    sta cluster+1
+@next:
+    jsr mark_cluster
+    bcs @done
+    jsr fat_get
+    lda left+2
+    bne @more
+    lda left+1
+    cmp #2
+    bcc @last
+    bne @more
+    lda left
+    beq @last
+@more:
+    sec
+    lda left+1
+    sbc #2
+    sta left+1
+    lda left+2
+    sbc #0
+    sta left+2
+    lda link_value
+    sta cluster
+    lda link_value+1
+    sta cluster+1
+    bra @next
+@last:
+    jsr link_eoc
+    bcc @bad
+    clc
+@done:
+    rts
+@bad:
+    jmp corrupt
+link_eoc:
+    lda link_value+1
+    cmp #$0F
+    bne @no
+    lda link_value
+    cmp #$F8
+    rts
+@no:
+    clc
+    rts
+
+alloc_cluster:
+@scan:
+    lda alloc_cursor
+    sta cluster
+    lda alloc_cursor+1
+    sta cluster+1
+    cmp #>LAST_CLUSTER
+    bcc @next
+    jne full_error
+    lda cluster
+    cmp #<LAST_CLUSTER+1
+    jcs full_error
+@next:
+    inc alloc_cursor
+    bne :+
+    inc alloc_cursor+1
+:
+    jsr fat_get
+    lda link_value
+    ora link_value+1
+    bne @scan
+    lda #$FF
+    sta link_value
+    lda #$0F
+    sta link_value+1
+    jsr fat_set
+    lda cluster
+    sta new_cluster
+    lda cluster+1
+    sta new_cluster+1
+    lda write_last
+    ora write_last+1
+    beq @first
+    lda write_last
+    sta cluster
+    lda write_last+1
+    sta cluster+1
+    lda new_cluster
+    sta link_value
+    lda new_cluster+1
+    sta link_value+1
+    jsr fat_set
+    bra @last
+@first:
+    lda new_cluster
+    sta write_first
+    lda new_cluster+1
+    sta write_first+1
+@last:
+    lda new_cluster
+    sta write_last
+    lda new_cluster+1
+    sta write_last+1
+    stz offset
+    stz offset+1
+    inc loaded
+    clc
+    rts
+
+; COPY pointer/length validation shared with read. Buffer is fixed RAM.
+write_file:
+    lda failed
+    jne error
+    jsr transfer_args
+    jcs error
+    stz done
+    stz done+1
+@loop:
+    lda count
+    ora count+1
+    jeq @success
+    lda loaded
+    bne :+
+    jsr alloc_cluster
+    jcs @failure
+:
+    lda dest
+    sta DST
+    lda dest+1
+    sta DST+1
+    lda (DST)
+    ldx offset
+    ldy offset+1
+    bne @page1
+    sta cache,x
+    bra @advance
+@page1:
+    sta cache+256,x
+@advance:
+    inc dest
+    bne :+
+    inc dest+1
+:
+    inc done
+    bne :+
+    inc done+1
+:
+    inc written
+    bne :+
+    inc written+1
+    bne :+
+    inc written+2
+:
+    lda count
+    bne :+
+    dec count+1
+:
+    dec count
+    inc offset
+    bne @loop
+    inc offset+1
+    lda offset+1
+    cmp #2
+    bne @loop
+    jsr flush_cluster
+    bcs @failure
+    bra @loop
+@success:
+    lda #0
+    bra @report
+@failure:
+    sta failed
+@report:
+    jmp transfer_report
+
+flush_cluster:
+    lda write_last
+    clc
+    adc #DATA_LBA-2
+    sta lba
+    lda write_last+1
+    adc #0
+    sta lba+1
+    jsr sector_write
+    bcs @done
+    stz loaded
+    stz offset
+    stz offset+1
+@done:
+    rts
+
+; Write a bank-local sector via the driver and shared workspace.
+sector_write:
+    lda #1
+    sta keep
+    sta motor
+    lda bounce
+    sta PTR
+    lda bounce+1
+    sta PTR+1
+    ldy #0
+@copy0:
+    lda cache,y
+    sta (PTR),y
+    iny
+    bne @copy0
+    inc PTR+1
+@copy1:
+    lda cache+256,y
+    sta (PTR),y
+    iny
+    bne @copy1
+    ldx #BLK_WRITE
+    jsr block
+    jcs block_error
+    clc
+    rts
+
+ ; Snapshot pointer is at the same sector offset as fat_ptr.
+snapshot_ptr:
+    lda fat_ptr
+    clc
+    adc #<(original_fat-fat)
+    sta DST
+    lda fat_ptr+1
+    adc #>(original_fat-fat)
+    sta DST+1
+    rts
+snapshot_sector:
+    jsr snapshot_ptr
+    ldy #0
+@lo:
+    lda cache,y
+    sta (DST),y
+    iny
+    bne @lo
+    inc DST+1
+@hi:
+    lda cache+256,y
+    sta (DST),y
+    iny
+    bne @hi
+    rts
+
+fat_begin:
+    stz fat_sector
+    lda #<fat
+    sta fat_ptr
+    lda #>fat
+    sta fat_ptr+1
+    rts
+fat_next:
+    inc fat_ptr+1
+    inc fat_ptr+1
+    inc fat_sector
+    lda fat_sector
+    cmp #9
+    rts
+; Confirm the dirty sectors of both mirrors still equal the open/last commit
+; snapshot. This detects many disk swaps and concurrent metadata changes.
+commit_fat:
+    jsr fat_begin
+@verify:
+    ldx fat_sector
+    lda fat_dirty,x
+    beq @verify_next
+    lda fat_sector
+    inc
+    sta lba
+    stz lba+1
+    jsr sector
+    bcs @done
+    jsr compare_snapshot
+    bcs @done
+    lda fat_sector
+    clc
+    adc #10
+    sta lba
+    jsr sector
+    bcs @done
+    jsr compare_snapshot
+    bcs @done
+@verify_next:
+    jsr fat_next
+    bne @verify
+    jsr fat_begin
+@write:
+    ldx fat_sector
+    lda fat_dirty,x
+    beq @write_next
+    jsr fat_ptr_to_dst
+    jsr copy_fat_cache
+    jsr write_mirrors
+    bcs @rollback
+@write_next:
+    jsr fat_next
+    bne @write
+    jsr fat_begin
+@snap:
+    ldx fat_sector
+    lda fat_dirty,x
+    beq @snap_next
+    jsr fat_ptr_to_dst
+    jsr copy_fat_cache
+    jsr snapshot_sector
+    ldx fat_sector
+    stz fat_dirty,x
+@snap_next:
+    jsr fat_next
+    bne @snap
+    clc
+@done:
+    rts
+@rollback:
+    ; Best effort after an I/O failure; never retry onto a missing/protected
+    ; medium. No directory entry has been published by this commit.
+    cmp #VFS_ERR_IO
+    bne @done
+    pha
+    jsr fat_begin
+@undo:
+    ldx fat_sector
+    lda fat_dirty,x
+    beq @undo_next
+    jsr snapshot_ptr
+    jsr copy_fat_cache
+    jsr write_mirrors
+    bcs @undo_stop
+@undo_next:
+    jsr fat_next
+    bne @undo
+@undo_stop:
+    pla
+    sec
+    rts
+compare_snapshot:
+    jsr snapshot_ptr
+    ldy #0
+@lo:
+    lda cache,y
+    cmp (DST),y
+    bne @bad
+    iny
+    bne @lo
+    inc DST+1
+@hi:
+    lda cache+256,y
+    cmp (DST),y
+    bne @bad
+    iny
+    bne @hi
+    clc
+    rts
+@bad:
+    jmp corrupt
+copy_fat_cache:
+    ldy #0
+@lo:
+    lda (DST),y
+    sta cache,y
+    iny
+    bne @lo
+    inc DST+1
+@hi:
+    lda (DST),y
+    sta cache+256,y
+    iny
+    bne @hi
+    rts
+write_mirrors:
+    lda fat_sector
+    inc
+    sta lba
+    stz lba+1
+    jsr sector_write
+    bcs @done
+    lda fat_sector
+    clc
+    adc #10
+    sta lba
+    jmp sector_write
+@done:
+    rts
+
+finish_write:
+    lda failed
+    jne error
+    lda loaded
+    beq @fat
+    ; Zero the unused tail of the last data sector.
+    ldx offset
+    lda offset+1
+    bne @tail1
+    lda #0
+@tail0:
+    sta cache,x
+    inx
+    bne @tail0
+@tail1:
+    lda #0
+@zero1:
+    sta cache+256,x
+    inx
+    bne @zero1
+    jsr flush_cluster
+    jcs @fail
+@fat:
+    jsr validate_target
+    jcs @fail
+    jsr commit_fat
+    jcs @fail
+    jsr publish_entry
+    jcs @fail
+    lda replacing
+    beq @ok
+    ; New entry is already durable. Only now reclaim the old validated chain.
+    jsr free_old
+    jsr commit_fat
+    bcs @fail
+@ok:
+    stz active
+    jmp ok
+@fail:
+    sta failed
+    jmp error
+
+free_old:
+    lda old_first
+    sta cluster
+    lda old_first+1
+    sta cluster+1
+    ora cluster
+    beq @end
+@next:
+    jsr fat_get
+    lda link_value
+    sta new_cluster
+    lda link_value+1
+    sta new_cluster+1
+    stz link_value
+    stz link_value+1
+    jsr fat_set
+    lda new_cluster
+    sta link_value
+    sta cluster
+    lda new_cluster+1
+    sta link_value+1
+    sta cluster+1
+    jsr link_eoc
+    bcc @next
+@end:
+    rts
+
+ ; Verify that the exact source entry or selected free range is still there.
+validate_target:
+    lda slot_start
+    sta dir_index
+    lda replacing
+    beq @new
+    jsr root_uncached
+    bcs @done
+    ldy #31
+@compare:
+    lda (PTR),y
+    cmp entrybuf,y
+    bne @bad
+    dey
+    bpl @compare
+    clc
+    rts
+@new:
+    lda slots
+    sta slot_check
+@next:
+    lda dir_index
+    cmp root_end
+    bcc @deleted
+    bne @ok                   ; remaining slots are beyond logical end
+    jsr root_uncached
+    bcs @done
+    lda (PTR)
+    bne @bad
+    bra @ok
+@deleted:
+    jsr root_uncached
+    bcs @done
+    lda (PTR)
+    cmp #$E5
+    bne @bad
+    inc dir_index
+    dec slot_check
+    bne @next
+@ok:
+    clc
+@done:
+    rts
+@bad:
+    jmp corrupt
+
+; New LFN slots are written in reverse ordinal order, SFN last (publication).
+; For a replacement, keep the old short name and preceding LFN records.
+publish_entry:
+    lda replacing
+    bne @sfn
+    lda slot_start
+    clc
+    adc slots
+    sta slot_after
+    ; Clear every newly exposed slot after the original end marker, from
+    ; right to left, before replacing that marker with any LFN record.
+    cmp #224
+    bcc :+
+    dec
+:
+    sta dir_index
+@zero_tail:
+    lda dir_index
+    cmp root_end
+    bcc @lfn
+    beq @lfn
+    jsr root_uncached
+    jcs @done
+    lda #0
+    sta (PTR)
+    jsr sector_write
+    bcs @done
+    dec dir_index
+    bra @zero_tail
+@lfn:
+    lda slots
+    dec
+    sta lfn_emit
+    beq @sfn
+    lda #<entrybuf
+    sta PTR
+    lda #>entrybuf
+    sta PTR+1
+    jsr sfn_checksum
+    sta lfn_sum
+    lda slot_start
+    sta dir_index
+@next:
+    jsr make_lfn
+    jsr write_lfn
+    bcs @done
+    inc dir_index
+    dec lfn_emit
+    bne @next
+@sfn:
+    lda slot_start
+    clc
+    adc slots
+    dec
+    sta dir_index
+    jsr root_uncached
+    bcs @done
+    lda write_first
+    sta entrybuf+26
+    lda write_first+1
+    sta entrybuf+27
+    lda written
+    sta entrybuf+28
+    lda written+1
+    sta entrybuf+29
+    lda written+2
+    sta entrybuf+30
+    stz entrybuf+31
+    lda entrybuf+11
+    ora #$20
+    sta entrybuf+11
+    ldy #31
+@copy:
+    lda entrybuf,y
+    sta (PTR),y
+    dey
+    bpl @copy
+    jmp sector_write
+@done:
+    rts
+root_uncached:
+    lda #$FF
+    sta root_cached
+    jmp root_get
+
+make_lfn:
+    ldx #31
+    lda #0
+@clear:
+    sta lfn_entry,x
+    dex
+    bpl @clear
+    lda lfn_emit
+    inc
+    cmp slots
+    bne :+
+    lda lfn_emit
+    ora #$40
+    bra @ordinal
+:
+    lda lfn_emit
+@ordinal:
+    sta lfn_entry
+    lda #$0F
+    sta lfn_entry+11
+    lda lfn_sum
+    sta lfn_entry+13
+    stz lfn_pos
+    lda lfn_emit
+    cmp #1
+    beq :+
+    lda #13
+    sta lfn_pos
+:
+    ldx #0
+@char:
+    ldy lfn_pos
+    cpy name_len
+    bcc @ascii
+    beq @nul
+    lda #$FF
+    bra @store
+@ascii:
+    lda wanted,y
+    bra @store
+@nul:
+    lda #0
+@store:
+    ldy lfn_offsets,x
+    sta lfn_entry,y
+    iny
+    cmp #$FF
+    beq :+
+    lda #0
+:
+    sta lfn_entry,y
+    inc lfn_pos
+    inx
+    cpx #13
+    bne @char
+    rts
+write_lfn:
+    jsr root_uncached
+    bcs @done
+    ldy #31
+@copy:
+    lda lfn_entry,y
+    sta (PTR),y
+    dey
+    bpl @copy
+    jmp sector_write
+@done:
+    rts
+
+open_flags: .byte 0
+replacing: .byte 0
+slots: .byte 0
+slot_start: .byte 0
+slot_after: .byte 0
+slot_check: .byte 0
+root_end: .byte 0
+free_run: .byte 0
+alias_number: .word 0
+entrybuf: .res 32,0
+lfn_entry: .res 32,0
+lfn_emit: .byte 0
+fat_sector: .byte 0
+fat_ptr: .word 0
+fat_dirty: .res 9,0
+link_value: .word 0
+old_first: .word 0
+write_first: .word 0
+write_last: .word 0
+new_cluster: .word 0
+alloc_cursor: .word 0
+written: .res 3,0
+fat: .res 4608,0
+original_fat: .res 4608,0

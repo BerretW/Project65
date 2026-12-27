@@ -1,4 +1,4 @@
-; FAT12.P65: read-only root filesystem for standard 1.44 MB floppy.
+; FAT12.P65: root filesystem for standard 1.44 MB floppy, read/write.
 ; No private fixed-RAM address: transient block I/O uses VFS workspace.
 .setcpu "65C02"
 .macpack longbranch
@@ -92,9 +92,16 @@ perform:
     jne badfd
     lda operation
     cmp #VFS_OP_CLOSE
-    beq close
+    beq finish
     cmp #VFS_OP_ABORT
     beq close
+    cmp #VFS_OP_WRITE
+    bne :+
+    lda active
+    cmp #3
+    jne badfd
+    jmp write_file
+:
     cmp #VFS_OP_READDIR
     jeq readdir
     cmp #VFS_OP_READ
@@ -103,6 +110,10 @@ perform:
     cmp #1
     jne badfd
     jmp read
+finish:
+    lda active
+    cmp #3
+    jeq finish_write
 close:
     stz active
     bra ok
@@ -137,9 +148,14 @@ ok:
 open:
     ldy #VFS_REQ_FLAGS
     lda (PTR),y
+    sta open_flags
     cmp #VFS_OPEN_READ
-    bne readonly
-    bra open_path
+    beq open_path
+    cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE)
+    beq open_path
+    cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE)
+    beq open_path
+    jmp invalid
 opendir:
     ldy #VFS_REQ_FLAGS
     lda (PTR),y
@@ -159,10 +175,10 @@ open_path:
     jcc invalid
     cmp #$80
     jcs invalid
-    ; A short-name path occupies at most 14 bytes including NUL.
+    ; A 12.3 path occupies at most 18 bytes including NUL.
     cmp #$7F
     bne :+
-    cpx #$F3
+    cpx #$EF
     jcs invalid
 :
     lda operation
@@ -202,7 +218,7 @@ open_path:
     lda operation
     cmp #VFS_OP_OPENDIR
     bne :+
-    stz dir_index
+    jsr root_begin
     jsr request_ptr
     lda #1
     sta (PTR)
@@ -210,49 +226,38 @@ open_path:
     sta active
     jmp ok
 :
-    lda #ROOT_LBA
-    sta lba
+    jsr root_begin
 @root:
-    jsr sector
+    lda dir_index
+    cmp #224
+    jcs writer_new
+    jsr root_get
     jcs error
-    lda #<cache
-    sta PTR
-    lda #>cache
-    sta PTR+1
-    ldx #16
-@entry:
     lda (PTR)
-    jeq not_found
+    jeq writer_new
     cmp #$E5
-    beq @next
+    beq @skip
     ldy #11
     lda (PTR),y
-    and #$18
-    bne @next
-    ldy #10
-@match:
-    lda (PTR),y
-    cmp name,y
-    bne @next
-    dey
-    bpl @match
-    bra @found
+    cmp #$0F
+    beq @lfn
+    and #8
+    bne @skip
+    jsr match_name
+    bcc @found
+@skip:
+    jsr lfn_reset
+    bra @next
+@lfn:
+    jsr lfn_slot
 @next:
-    clc
-    lda PTR
-    adc #32
-    sta PTR
-    bcc :+
-    inc PTR+1
-:
-    dex
-    bne @entry
-    inc lba
-    lda lba
-    cmp #DATA_LBA
-    bne @root
-    jmp not_found
+    inc dir_index
+    bra @root
 @found:
+    ldy #11
+    lda (PTR),y
+    and #16
+    jne not_found
     ldy #26
     lda (PTR),y
     sta cluster
@@ -283,6 +288,9 @@ open_path:
     lda left
     jne corrupt
 @size_ok:
+    lda open_flags
+    cmp #VFS_OPEN_READ
+    jne writer_existing
     lda left
     ora left+1
     ora left+2
@@ -312,86 +320,7 @@ open_path:
     sta active
     jmp ok
 
-; Parse /8.3, case-insensitive, conservative ASCII subset. No subdirectories.
-parse_name:
-    ldx #10
-    lda #' '
-:
-    sta name,x
-    dex
-    bpl :-
-    lda (PTR)
-    cmp #'/'
-    bne @bad
-    ldy #1
-    ldx #0
-@base:
-    lda (PTR),y
-    beq @end
-    cmp #'.'
-    beq @dot
-    cpx #8
-    bcs @bad
-    jsr name_char
-    bcs @bad
-    sta name,x
-    inx
-    iny
-    bra @base
-@dot:
-    cpx #0
-    beq @bad
-    ldx #8
-    iny
-@ext:
-    lda (PTR),y
-    beq @ext_end
-    cpx #11
-    bcs @bad
-    jsr name_char
-    bcs @bad
-    sta name,x
-    inx
-    iny
-    bra @ext
-@ext_end:
-    cpx #8
-    beq @bad
-@end:
-    cpx #0
-    beq @bad
-    clc
-    rts
-@bad:
-    sec
-    rts
-name_char:
-    cmp #'a'
-    bcc :+
-    cmp #'z'+1
-    bcs @bad
-    and #$DF
-:
-    cmp #'A'
-    bcc @other
-    cmp #'Z'+1
-    bcc @ok
-@other:
-    cmp #'0'
-    bcc @punct
-    cmp #'9'+1
-    bcc @ok
-@punct:
-    cmp #'_'
-    beq @ok
-    cmp #'-'
-    beq @ok
-@bad:
-    sec
-    rts
-@ok:
-    clc
-    rts
+.include "fat12_names.inc65"
 
 ; Track every traversed cluster to refuse loops before returning its data.
 mark_cluster:
@@ -517,38 +446,9 @@ next_cluster:
 
 read:
     lda failed
-    jne @old_error
-    ldy #VFS_REQ_BUFFER
-    lda (PTR),y
-    sta dest
-    iny
-    lda (PTR),y
-    sta dest+1
-    iny
-    lda (PTR),y
-    sta count
-    iny
-    lda (PTR),y
-    sta count+1
-    ; Independently validate the span even for a direct interface call.
-    lda dest+1
-    cmp #2
-    jcc invalid
-    cmp #$80
-    jcs invalid
-    clc
-    lda dest
-    adc count
-    tax
-    lda dest+1
-    adc count+1
-    jcs invalid
-    cmp #$80
-    bcc :+
-    jne invalid
-    cpx #0
-    jne invalid
-:
+    jne transfer_old_error
+    jsr transfer_args
+    jcs error
     stz done
     stz done+1
 @loop:
@@ -631,6 +531,7 @@ read:
 @failure:
     sta failed                  ; no retries on a partly consumed descriptor
 @report:
+transfer_report:
     pha
     jsr request_ptr
     ldy #VFS_REQ_DONE
@@ -640,8 +541,42 @@ read:
     lda done+1
     sta (PTR),y
     pla
-@old_error:
+transfer_old_error:
     cmp #1
+    rts
+transfer_args:
+    ldy #VFS_REQ_BUFFER
+    lda (PTR),y
+    sta dest
+    iny
+    lda (PTR),y
+    sta dest+1
+    iny
+    lda (PTR),y
+    sta count
+    iny
+    lda (PTR),y
+    sta count+1
+    ; Independently validate the span even for a direct interface call.
+    lda dest+1
+    cmp #2
+    jcc invalid
+    cmp #$80
+    jcs invalid
+    clc
+    lda dest
+    adc count
+    tax
+    lda dest+1
+    adc count+1
+    jcs invalid
+    cmp #$80
+    bcc :+
+    jne invalid
+    cpx #0
+    jne invalid
+:
+    clc
     rts
 request_ptr:
     lda req
@@ -752,8 +687,7 @@ cache: .res 512,0
 dir_index: .byte 0
 dir_name_len: .byte 0
 
-; Root directory only, SFN records. Skip deleted, volume labels and LFN
-; slots; list directory names with the directory attribute.
+; Root directory only, validated VFAT names with SFN fallback.
 readdir:
     lda active
     cmp #2
@@ -796,47 +730,23 @@ readdir:
 :
     stz done
     stz done+1
+    lda #$FF
+    sta root_cached
+    jsr lfn_reset
 @next:
     lda dir_index
     cmp #224
     jcs @eof
-    lsr
-    lsr
-    lsr
-    lsr
-    clc
-    adc #ROOT_LBA
-    sta lba
-    stz lba+1
-    jsr sector
+    jsr root_get
     jcs @report
-@entry:
-    lda dir_index
-    and #15
-    asl
-    asl
-    asl
-    asl
-    asl
-    sta PTR
-    lda #0
-    rol
-    clc
-    adc #>cache
-    pha
-    lda PTR
-    clc
-    adc #<cache
-    sta PTR
-    pla
-    adc #0
-    sta PTR+1
     lda (PTR)
     jeq @eof
     cmp #$E5
     jeq @skip
     ldy #11
     lda (PTR),y
+    cmp #$0F
+    jeq @lfn
     and #8
     jne @skip
     ; Clear the full dirent before output; preserve sector entry pointer.
@@ -880,8 +790,18 @@ readdir:
     inx
     cpx #4
     bne @size
-    ldx #0
     stz dir_name_len
+    jsr lfn_valid
+    bcs @alias
+    ldx #0
+@lfn_char:
+    lda lfn_text,x
+    beq @name_end
+    jsr dir_char
+    inx
+    bra @lfn_char
+@alias:
+    ldx #0
 @base:
     txa
     tay
@@ -922,10 +842,12 @@ readdir:
     sta done
     bra @success
 @skip:
+    jsr lfn_reset
+    bra @advance
+@lfn:
+    jsr lfn_slot
+@advance:
     inc dir_index
-    lda dir_index
-    and #15
-    jne @entry
     jmp @next
 @eof:
     lda #224
@@ -954,3 +876,5 @@ dir_char:
     sta (DST),y
     inc dir_name_len
     rts
+
+.include "fat12_write.inc65"

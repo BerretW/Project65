@@ -11,7 +11,7 @@ std::size_t commandLength(std::uint8_t first) {
     case 0x07: case 0x04: case 0x4a: return 2;
     case 0x03: case 0x0f: return 3;
     case 0x13: return 4;
-    case 0x46: return 9;
+    case 0x45: case 0x46: return 9;
     default: return 1;
     }
 }
@@ -33,6 +33,8 @@ void Fdc82077::reset() {
     data_.clear();
     result_.clear();
     hung_ = false;
+    writing_ = false;
+    writePos_ = 0;
     seekDone_ = false;
     pending_ = 0;
 }
@@ -43,6 +45,7 @@ std::uint8_t Fdc82077::peek(std::uint16_t reg) const {
     case 4:
         if (!(dor_ & dorEnable)) return 0x00;
         if (hung_) return 0x10;
+        if (writing_) return 0xb0;
         if (!data_.empty()) return 0xf0;
         if (!result_.empty()) return 0xd0;
         return command_.empty() ? 0x80 : 0x90;
@@ -74,6 +77,7 @@ void Fdc82077::write(std::uint16_t reg, std::uint8_t value) {
         return;
     }
     if ((reg & 7) != 5 || (peek(4) & 0xc0) != 0x80) return;
+    if (writing_) { writeData(value); return; }
     command_.push_back(value);
     if (command_.size() >= commandLength(command_.front())) {
         execute();
@@ -106,6 +110,7 @@ void Fdc82077::execute() {
                    static_cast<std::uint8_t>((command_[1] >> 2) & 1), 1, 2};
         break;
     case 0x46: readData(); break;
+    case 0x45: beginWrite(); break;
     case 0x03: case 0x13: break;
     default: result_ = {0x80}; break;
     }
@@ -135,6 +140,39 @@ void Fdc82077::readData() {
         }
     }
     fail(0x80, 0x00);                   // no TC: end of cylinder
+}
+
+void Fdc82077::beginWrite() {
+    if (image_.empty() || !(dor_ & dorMotor0)) { hung_ = true; return; }
+    const auto drive=command_[1], c=command_[2], h=command_[3],
+               r=command_[4], n=command_[5], eot=command_[6];
+    writeResult_ = {static_cast<std::uint8_t>(0x40 | (drive & 7)),0x80,0,c,h,r,n};
+    if (writeProtected_) writeResult_[1] = 0x02;
+    else if (c != cylinder_ || c>=80 || h>1 || h != ((drive>>2)&1) ||
+             n!=2 || !r || r>18 || eot!=r) writeResult_[1]=0x04;
+    else {
+        writeLba_ = (c*2u+h)*18u+r-1;
+        if (std::size_t(writeLba_+1)*512 <= image_.size()) {
+            writing_=true; writePos_=0; return;
+        }
+        writeResult_[1]=0x04;
+    }
+    result_.assign(writeResult_.begin(),writeResult_.end());
+}
+
+void Fdc82077::writeData(std::uint8_t value) {
+    writeBuffer_[writePos_++]=value;
+    if (writePos_ != writeBuffer_.size()) return;
+    writing_=false;
+    if (writeFaults_ && writeLba_==writeFaultLba_) {
+        --writeFaults_;
+        writeResult_[1]=0x20;
+        writeResult_[2]=0x20;
+    } else {
+        for (std::size_t i=0;i<512;++i)
+            image_[std::size_t(writeLba_)*512+i]=writeBuffer_[i];
+    }
+    result_.assign(writeResult_.begin(),writeResult_.end());
 }
 
 }

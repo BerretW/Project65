@@ -226,7 +226,7 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
             if (!base.ends_with(".P65")) throw std::invalid_argument("Expected a .P65 name.");
         }
         const auto dot = base.find('.');
-        if (!target.starts_with('/') || dot == std::string_view::npos || dot < 1 || dot > 8
+        if (!target.starts_with('/') || dot == std::string_view::npos || dot < 1 || dot > 12
             || base.size() - dot < 2 || base.size() - dot > 4
             || std::string_view(base).find_first_not_of(
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.") != std::string_view::npos
@@ -249,12 +249,20 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
             const auto value = number(token(in), 10, 1);
             endArguments(in);
             machine.fdc().setWriteProtected(value != 0);
-        } else if (action == "fail") {
+        } else if (action == "save") {
+            const auto path = remainingPath(in);
+            const auto& image = machine.fdc().image();
+            if (image.empty()) throw std::runtime_error("No floppy inserted");
+            std::ofstream file(path,std::ios::binary|std::ios::trunc);
+            file.write(reinterpret_cast<const char*>(image.data()),static_cast<std::streamsize>(image.size()));
+            if (!file) throw std::runtime_error("Cannot save floppy image");
+        } else if (action == "fail" || action == "fail-write") {
             const auto lba = number(token(in), 10, 2879);
             const auto count = number(token(in), 10, 255);
             endArguments(in);
-            machine.fdc().failReads(static_cast<std::uint32_t>(lba), static_cast<unsigned>(count));
-        } else throw std::invalid_argument("Expected fdc on|off|insert PATH|eject|wp 0|1|fail LBA COUNT");
+            if (action == "fail") machine.fdc().failReads(static_cast<std::uint32_t>(lba), static_cast<unsigned>(count));
+            else machine.fdc().failWrites(static_cast<std::uint32_t>(lba), static_cast<unsigned>(count));
+        } else throw std::invalid_argument("Expected fdc on|off|insert PATH|save PATH|eject|wp 0|1|fail LBA COUNT|fail-write LBA COUNT");
     } else if (name == "read-bank") {
         if (!machine.exramEnabled()) throw std::invalid_argument("EXRAM is not enabled.");
         const auto bank = number(token(in), 10, p65::Board::exramBankCount - 1);

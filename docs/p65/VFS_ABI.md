@@ -47,7 +47,7 @@ probe SD just to open a legacy RAM name. XLOAD SERIAL remains special;
 the existing SD path shorthand can be retained during migration. The
 canonical path is the common interface for all new operations.
 
-### 2.1 Filename target: 12.3 (RAMDisk implemented; SD and FAT12 pending)
+### 2.1 Filename target: 12.3 (RAMDisk, SD and FAT12)
 
 The next migration replaces the earlier 8.3 RAMDisk plan. VFS clients use
 a basename of 1–12 ASCII characters and an optional extension of 1–3
@@ -74,18 +74,14 @@ not enlarged by this change.
   volatile ownership/map still cannot survive a hardware reset. Downgrading
   to AP2 is not a supported conversion. Legacy ROM profiles keep AP2/APOS
   and their eight-character behavior unchanged.
-- **SD:** the PicoVGA service and the Studio2 equivalent currently enforce
-  short names. Implement and verify VFAT long filename support at both
-  ends, including the FatFs configuration, protocol path validation,
-  directory records, and callers. Preserve compatibility with ordinary
-  FAT16/FAT32 volumes and existing firmware when using 8.3 names.
-- **FAT12:** the existing FDCLOAD reader contains FAT12 directory and
-  cluster logic. Extract/reuse it in an external filesystem provider over
-  FDC's block interface; do not add a competing implementation to ROM.
-  For 12.3, read/validate VFAT LFN entries plus their corresponding SFN
-  alias; preserve standards-compliant 8.3 access. Floppy WRITE remains
-  unsupported until the hardware block write path is implemented and
-  separately validated.
+- **SD:** PicoVGA and the Studio2 native service use FatFs VFAT support
+  on FAT16/FAT32. The 12.3 ASCII basename grammar is shared with RAMDisk.
+  Directory entries outside that grammar use their actual 8.3 alias;
+  no truncation. New PicoVGA firmware is required for long filenames.
+- **FAT12:** the external FAT12 provider validates VFAT ordinals, checksums
+  and ASCII UTF-16 names and supports both long names and their SFN aliases.
+  Root CREATE and copy-on-write replacement use the external FDC block writer.
+  Both remain dynamically loaded P65 modules.
 - **Clients:** shell, BASIC, XLOAD and generic VFS operations must not
   shorten names. Expand filename buffers independently of command-token
   buffers and P65 module identifiers; preserve spaces in quoted paths
@@ -434,7 +430,7 @@ is unchanged.
 
 Shell DIR is not yet routed to external providers. BASIC.P65 LOAD/SAVE
 now use the generic VFS for qualified paths other than legacy RAM.
-Qualified XLOAD now uses the common VFS source (section 4.2). MOCKFS.P65 is a volatile diagnostic. FAT12.P65 now provides read-only FD0:; see §4.1. IDE/IEC remain future providers.
+Qualified XLOAD now uses the common VFS source (section 4.2). MOCKFS.P65 is a volatile diagnostic. FAT12.P65 provides writable FD0:; see §4.1. IDE/IEC remain future providers.
 
 ### Acceptance and budget
 
@@ -461,25 +457,38 @@ Measured locally with ca65/ld65 (16 KiB ROM): free space 4824 → 3527 bytes
 (-1297), BSS 825 → 947 (+122 bytes), ZP unchanged (53). Profiles A, B, C/D,
 and EXRAM PACK-only have identical binary images. Hardware acceptance passed on the physical P65 (repeated VFSPTEST runs).
 
-### 4.1 FAT12.P65 (read-only floppy filesystem)
+### 4.1 FAT12.P65 (floppy filesystem)
 
 Load FDC.P65 (block interface $10 v1) first, then FAT12.P65 (filesystem
 interface $61 v1). The latter registers FD0: with unit 0. No disk is accessed
 until OPEN; the dependency pins FDC while FAT12 is installed. There is one
 open file at a time; other native and external mounts retain their own
-descriptors. OPEN supports a case-insensitive root-only 8.3 name with A–Z,
-0–9, underscore and hyphen. Only standard 1.44 MB geometry (512 bytes/sector,
+descriptors. OPEN supports a case-insensitive root-only 12.3 ASCII name with the portable grammar in §2.1. Only standard 1.44 MB geometry (512 bytes/sector,
 one sector/cluster, 224 root entries, two nine-sector FATs) is supported.
 READ crosses sector and fragmented cluster boundaries, including packed FAT12
 entries split across sectors. Loops, bad/reserved/free clusters, premature
 end-of-chain and unsupported BPBs return CORRUPT (12), media absence returns
 MEDIA (3), other block failures return IO (9); partial reads report their
 confirmed prefix and the failed handle must be closed/aborted. Empty files
-and EOF are supported. Writes are rejected (7). No subdirectories, FAT
-repair, mirror fallback, fsck or media-swap detection while a handle is
-open. Close before changing the disk. FAT12 reads the primary FAT and never
-writes the medium. FDC motor is kept on only for the current provider
+and EOF are supported. FDC motor is kept on only for the current provider
 operation, then stopped via BLK_INFO.
+
+**Writing:** CREATE and TRUNCATE (explicit replacement) support ordinary
+8.3 and 12.3 root files. Long files get unique P65~xxxx SFN aliases and
+standards-compliant VFAT entries. A write handle stages new data in free
+clusters. Both FAT mirrors must agree; dirty FAT sectors are verified
+against the original snapshot, written to both copies, then the SFN
+directory entry is published last. Replacement retains the old chain
+until the new entry is published, then frees it. ABORT before CLOSE
+does not publish metadata. Old read-only FDC and protected media return
+$07. A disk with insufficient free space or root slots returns FULL.
+Recoverable FAT write errors trigger best-effort rollback; a persistent
+I/O error, disk swap or power failure may leave leaked clusters or
+divergent mirrors. This is not a journaled filesystem. Back up the disk,
+use a disposable disk for hardware acceptance, and close before swapping.
+No subdirectories, deletion, rename, formatting, automatic repair,
+media-swap detection or arbitrary Unicode paths. Dates for newly created
+entries default to 1980-01-01 (no RTC).
 
 **Provider workspace extension (operation 15).** X=VFS_OP_WORKSPACE,
 no input pointer required, returns C=0 and A/Y = low/high address of 522
@@ -577,7 +586,7 @@ data and releases its new banks. SD and external provider abort semantics
 are backend-specific; a failed destination may leave a partial file on SD.
 The source is never truncated. Same-volume SD COPY is refused with BUSY
 ($04), since the existing SD transport supports only one session.
-FAT12 is currently read-only: it can be a source, not a destination.
+FAT12 now supports source and destination on writable media.
 Legacy RAMDisk names still have eight characters and no extension;
 use explicit destination names as shown. COPY copies bytes, not legacy
 load/run metadata; a RAM target is a DATA file.
@@ -612,9 +621,9 @@ descriptor. It is not a snapshot; concurrent SAVE/DEL may change entries
 between READDIR calls. The old bare DIR still displays legacy metadata.
 SD uses the existing PicoVGA directory packet (43/44/45) with full 32-bit
 file sizes, and remains exclusive to one session. FAT12.P65 now enumerates
-the root, skips deleted, volume-label and LFN records, and lists directories
-and ordinary 8.3 files, including empty files. Subdirectory traversal and
-VFAT 12.3 support remain future work. The shell reports F or D, filename
+the root, skips deleted and volume-label records, validates LFN records,
+and lists directories and files (including empty files) using VFAT 12.3
+names or SFN aliases. Subdirectory traversal remains future work. The shell reports F or D, filename
 and hexadecimal 32-bit size.
 
 Hardware smoke: install the updated FAT12.P65 with FDC.P65, insert a
@@ -645,11 +654,10 @@ strictly increasing nonzero 16-bit decimal line numbers and contain
 statement text. Invalid or oversized input leaves the previous program
 unchanged. A successful CLOSE precedes committing the staged program.
 For text paths the filesystem provider determines read/write support.
-FAT12 is read-only ($07 on SAVE); IDE/IEC remain future providers.
+FAT12 supports SAVE to writable media; IDE/IEC remain future providers.
 
-Bare names and RAM:/ names still use the legacy binary BASIC format and
-1–8 character filename limit. Native RAM VFS writes are available for
-applications (section 3.1b); wider filenames remain future work. Do not
+Bare names and RAM:/ names use the binary BASIC format and 12.3 filenames in the external BASIC kernel. Native RAM VFS writes are available for
+applications (section 3.1b). Do not
 assume RAM binary BASIC files and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
 Generic COPY and qualified DIR are implemented independently of BASIC;

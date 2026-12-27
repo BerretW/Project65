@@ -59,7 +59,9 @@ def test(cli, rom, examples):
             unchanged(m,'COPY FD0:/HELLO.P65 RAM:/HELLO',b'?VFS 06')
             unchanged(m,'COPY RAM:/HELLO RAM:/HELLO',b'?VFS 06')
             unchanged(m,'COPY FD0:/MISSING.P65 RAM:/MISS',b'?VFS 05')
+            m.command('fdc wp 1')
             unchanged(m,'COPY RAM:/HELLO FD0:/OUT.P65',b'?VFS 07')
+            m.command('fdc wp 0')
             assert m.open('RAM:/MISS')==-NOT_FOUND
             assert read_all(m,'RAM:/HELLO')==payload
             m.shell('COPY FD0:/EMPTY.BIN RAM:/EMPTY',b'Copied.')

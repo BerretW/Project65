@@ -149,8 +149,10 @@ request: .byte 0, 0             ; unit, status
 version 1 for drive 0 of an [82077AA card](../../hardware/Karty/FDC_82077AA.md)
 at `$C0E0`, with 1.44 MB media.
 
-- **Read only:** `BLK_WRITE` returns `BLK_ERR_UNSUPPORTED`; `BLK_INFO` reports
-  `BLK_INFO_RO | BLK_INFO_REMOVABLE`, 2880 sectors of 512 bytes.
+- **Read/write:** `BLK_WRITE` transfers 512-byte sectors via WRITE DATA.
+  `BLK_INFO` reports `BLK_INFO_REMOVABLE`, 2880 sectors of 512 bytes.
+  Write protection returns `BLK_ERR_PROTECTED`; other failed writes return
+  `BLK_ERR_WRITE` (9). Failed writes are not automatically retried.
 - **Init** only resets the controller and checks the `$90` version byte. It does
   not touch the disk, so it loads with an empty drive. Without a controller it
   fails (`?INIT FAILED`).

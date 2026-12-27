@@ -85,6 +85,7 @@ configure_file(
 
 add_library(studio2_project65_devices STATIC
     devices/native/third_party/fatfs/ff.c
+    devices/native/third_party/fatfs/ff_oem.c
     devices/native/src/board.cpp
     devices/native/src/disassembler.cpp
     devices/native/src/gal.cpp
