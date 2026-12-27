@@ -246,3 +246,14 @@ PIN OK`, `TEST1: INDEPENDENT MOUNT OK`, then `VFSPTEST PASS`. No change to SD or
 RAMDisk contents; uses fixed RAM scratch `$1800–$191F` and two small EXRAM files
 inside the driver. `XDEL MOCKFS` releases the two names; reloading it restores
 initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provider-contract-and-lifetime-implemented-basic-free-exram).
+
+
+### FAT12.P65 / FATTEST.P65
+
+Read-only FAT12 provider for standard 1.44 MB FAT12 floppies. Requires the
+external-BASIC kernel with VFS workspace support and FDC.P65 already loaded.
+Registers FD0: dynamically, no filesystem code in ROM. Copy the build output
+VFSFIX.BIN to the root of a formatted floppy, load FAT12.P65 and FATTEST.P65,
+and run XRUN FATTEST. Expected FD0 SIZE 05DC CRC 79C6 and FATTEST PASS.
+Repeat safely; no disk writes. See [VFS ABI](../../docs/p65/VFS_ABI.md#41-fat12p65-read-only-floppy-filesystem)
+for scope, workspace ABI and failure behaviour.

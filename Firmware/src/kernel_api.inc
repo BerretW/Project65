@@ -226,6 +226,8 @@ VFS_OP_ABORT      = 12
 ; (uppercase ASCII A-Z/0-9, NUL padded; exact 8 characters permitted).
 VFS_OP_REGISTER   = 13
 VFS_OP_UNREGISTER = 14
+VFS_OP_WORKSPACE  = 15    ; A/Y -> volatile fixed RAM, provider only
+VFS_WORKSPACE_SIZE = 522  ; 10-byte block request + 512-byte sector
 VFS_REG_SIZE      = 10
 VFS_REG_IFACE     = 0
 VFS_REG_UNIT      = 1
@@ -257,6 +259,7 @@ VFS_ERR_MEDIA       = 3
 VFS_ERR_BUSY        = 4   ; SD session in use, or no free descriptor
 VFS_ERR_NOT_FOUND   = 5
 VFS_ERR_EXISTS      = 6
+VFS_ERR_READ_ONLY  = 7
 VFS_ERR_IO          = 9
 VFS_ERR_UNSUPPORTED = 10
 VFS_ERR_BADF        = 11
