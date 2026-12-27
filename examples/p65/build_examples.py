@@ -55,6 +55,7 @@ def build(output):
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basic = assemble("basic", True, "p65_basic.cfg")
         vfswrite = assemble("vfswrite", True)
+        vfsram = assemble("vfswrite", True, flags=["-D", "VFS_RAM_TEST=1"])
         mockfs = assemble("mockfs", True)
         vfsptest = assemble("vfsptest", True)
         basicext = assemble("basicext", True)
@@ -79,6 +80,7 @@ def build(output):
             ("HWTEST", [hwtest], 1, "app"),
             ("VFSTEST", [vfstest], 0, "app"),
             ("VFSWRITE", [vfswrite], 0, "app"),
+            ("VFSRAM", [vfsram], 0, "app"),
             ("MOCKFS", [mockfs], 0, "driver"),
             ("VFSPTEST", [vfsptest], 0, "app"),
             ("EXRTEST", [exramtest], 1, "app"),

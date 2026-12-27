@@ -1,7 +1,7 @@
 """VFS SD CREATE/WRITE/CLOSE acceptance on the external BASIC kernel.
 
 No SD write operation may fail silently or implicitly replace a file.
-RAMDisk write remains a separate future backend.
+RAMDisk write is tested separately.
 """
 import argparse
 from pathlib import Path
@@ -33,8 +33,8 @@ def read_back(machine, path, expected):
 def test(cli, rom, examples=None):
     m = Machine(cli, rom, sd=True)
     try:
-        # Distinguish invalid flags and valid but unsupported RAM writes.
-        assert m.open("RAM:/A", CREATE) == -UNSUPPORTED
+        # Distinguish invalid flags and valid but unsupported modes.
+        assert m.open("RAM:/A", 2) == -UNSUPPORTED
         assert m.open("SD:/A.BIN", 4) == -INVALID
         assert m.open("SD:/A.BIN", 2) == -UNSUPPORTED
         m.shell("XBANK 7", b"EXRAM OK")

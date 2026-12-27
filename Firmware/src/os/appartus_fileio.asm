@@ -59,6 +59,7 @@
 .import     _sd_close, _sd_getc, sd_mounted, sd_owner
 .if P65_EXTERNAL_BASIC
 .import _sd_finish
+.import _rdw_finish, _rdw_abort, ramw_active
 .import _provider_legacy_close, _provider_legacy_getc, _provider_reset_files
 .export _fd_abort
 .endif
@@ -89,6 +90,7 @@ FDT_DEV       = 1
 FDT_FILE      = 2
 .if P65_EXTERNAL_BASIC
 FDT_SD_WRITE  = 4           ; exclusive VFS SD write descriptor
+FDT_RAM_WRITE = 6
 FDT_PROVIDER  = 5           ; FD_DEV = registry index, FD_POS_LO = backend handle
  .endif
 FDT_SD        = 3           ; the SD session, owned through OS_VFS
@@ -159,6 +161,7 @@ dev_putc_tbl:
 _fio_init:
 .if P65_EXTERNAL_BASIC
     JSR _provider_reset_files
+    JSR _rdw_abort
 .endif
     LDA sd_owner            ; soft RESET or FORMAT: close a VFS SD session
     BEQ :+
@@ -204,6 +207,10 @@ _fio_init:
 .if P65_ENABLE_PACK
 ; C=1 if a RAMDisk file descriptor is open. Keeps Y.
 _fio_files_open:
+.if P65_EXTERNAL_BASIC
+    LDA ramw_active
+    BNE @open
+.endif
     LDX #3
 @scan:
     JSR _fd_setptr
@@ -412,6 +419,17 @@ fd_bad:
 ; C=1: the card could not be released and the descriptor is kept.
 _fd_close:
 .if P65_EXTERNAL_BASIC
+    CMP #FDT_RAM_WRITE
+    BNE :+
+    PHX
+    JSR _rdw_finish
+    PLX
+    BCS @ram_error
+    JSR _fd_setptr
+    BRA fd_close_free
+@ram_error:
+    RTS
+:
     CMP #FDT_PROVIDER
     BNE :+
     JMP _provider_legacy_close
@@ -438,6 +456,14 @@ _fd_close:
     SEC
     RTS
 _fd_abort:
+    CMP #FDT_RAM_WRITE
+    BNE :+
+    PHX
+    JSR _rdw_abort
+    PLX
+    JSR _fd_setptr
+    BRA fd_close_free
+:
     CMP #FDT_SD_WRITE
     BNE fd_close_read
     LDA #FDT_SD

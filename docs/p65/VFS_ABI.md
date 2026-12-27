@@ -182,13 +182,13 @@ kernel supports all qualified VFS paths via the common loader (section 4.2).
 
 ABI version remains 1. The BASIC-free EXRAM kernel (build with
 `P65_EXTERNAL_BASIC=1`) additionally implements WRITE (operation 3)
-and two OPEN modes for SD only:
+and two OPEN modes for SD and RAM (RAM semantics in §3.1b):
 
 - `$06 = WRITE | CREATE`: create a new file, error 6 if it exists. Never
   erase an existing file in this mode.
 - `$0E = WRITE | CREATE | TRUNCATE`: create or explicitly replace a file.
-  This uses the existing native delete/create mechanism and is not atomic.
-- RAMDisk writes and other write modes are still unsupported (error 10).
+  On SD this uses the existing native delete/create mechanism and is not atomic.
+- Other write modes are still unsupported (error 10).
   The standard and legacy EXRAM ROMs remain byte-identical.
 - WRITE validates the fixed-RAM span, accepts zero length, and transfers
   blocks of at most 128 bytes via the existing SD transport. Every successful
@@ -215,6 +215,40 @@ the SD card, it must report error $06 without overwriting it.
 Dedicated emulator tests cover multi-block transfers, invalid descriptors
 and buffers, exclusive access, create-vs-replace, exact readback, empty files,
 ABORT, short write and card reset faults, and bank restoration.
+
+### 3.1b Native RAMDisk writes (external BASIC kernel)
+
+RAM uses the same WRITE/CREATE and WRITE/CREATE/TRUNCATE flags. The existing
+flat 1–8 character name layout remains unchanged; no extensions or directories.
+There is one pending RAM writer, independent of SD and provider descriptors.
+The writer appends a private extent behind existing files, reserving storage
+as it grows. New files are invisible until CLOSE; a replacement leaves the
+old data readable. ABORT restores the prior free pointer and releases newly
+owned banks. Legacy SAVE, DEL and RDPACK are refused while a writer is active.
+If an old-version read descriptor is still open, CLOSE returns BUSY ($04)
+and retains the writer for retry or ABORT. Opening a replacement with an
+existing reader is also refused.
+
+Each WRITE either transfers all requested bytes or returns an error with
+done=0. Capacity/size overflow returns FULL ($08). Sizes remain 16-bit
+(maximum 65280 bytes for banked files, subject to available capacity).
+Empty files reserve one page in EXRAM or one byte internally, marked by
+RDF_EMPTY ($04) in the existing flags byte; unmarked zero sizes remain
+corrupt. RDPACK
+understands empty files. Replacement is copy-on-write and may leave an old
+extent to be reclaimed by packing; it needs spare space even if the new
+file is smaller. OS_FIO_INIT aborts an unpublished writer. FORMAT still
+discards the disk; hardware reset loses volatile EXRAM contents. The same
+external-BASIC kernel supports the smaller internal RAMDisk if EXRAM is
+absent. No change to public ABI version, descriptor count or dir-entry layout.
+
+VFS-created files are DATA with load address zero, not runnable legacy
+entries. The BASIC legacy binary SAVE/LOAD format remains unchanged.
+Generic COPY and full 8.3 filename migration are separate steps.
+
+Hardware smoke: load VFSRAM.P65 via serial or floppy, run XRUN VFSRAM:
+expect VFSRAM PASS: 600 BYTES VERIFIED. DIR shows VFSRAM (size $0258).
+A repeat returns error $06, not an overwrite; DEL VFSRAM then rerun.
 
 ### 3.2 Request format
 
@@ -535,8 +569,9 @@ For text paths the filesystem provider determines read/write support.
 FAT12 is read-only ($07 on SAVE); IDE/IEC remain future providers.
 
 Bare names and RAM:/ names still use the legacy binary BASIC format and
-1–8 character filename limit. Native RAM VFS writes and wider filename
-layout remain future work; do not assume RAM and text files are interchangeable.
+1–8 character filename limit. Native RAM VFS writes are available for
+applications (section 3.1b); wider filenames remain future work. Do not
+assume RAM binary BASIC files and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
 Generic COPY/DIR and other file utilities remain independent of BASIC.
 
@@ -545,7 +580,8 @@ Generic COPY/DIR and other file utilities remain independent of BASIC.
 1. A: publish this draft and add reproducible ROM budgets for all four profiles.
 2. B: native generic read/write/close/directory services for SD and RAM.
    Keep the existing SD bootstrap intact until VFS XLOAD has equivalent tests.
-   B1 (read access, section 3.1) is done.
+   B1 (read access) and B2 (native SD/RAM writes) are done; directory services
+   remain pending.
 3. C: migrate BASIC SAVE/LOAD, retire SD-specific BASIC routines, version
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,

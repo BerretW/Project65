@@ -141,7 +141,9 @@ CI has a separate experimental build and regression step.
 - Keep graphics in dynamically installable BASIC extensions instead of
   duplicating graphics statements in the core. AUTO/RENUM now belong to
   the interpreter.
-- Integrate native RAM VFS write and wider RAMDisk name format.
+- Migrate BASIC legacy binary RAM SAVE/LOAD to generic VFS and wider name
+  format without breaking existing programs; native RAM VFS write itself
+  is now available to P65 applications.
 - Expand source capacity / banked program storage independently of the
   interpreter footprint, including BankBASIC if desired.
 - Run the new CI and repeat acceptance on actual hardware. Once green,

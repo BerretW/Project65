@@ -20,6 +20,7 @@
 .import _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live, _fgetc
 .import _sd_open, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
+.import _rdw_open, _rdw_write
 .import _sd_create, _sd_replace, _sd_close, _sd_write_block, sd_written, _fd_abort
 .endif
 .endif
@@ -31,6 +32,7 @@ FDT_FILE = 2                    ; as in appartus_fileio.asm
 FDT_SD   = 3
 FDT_SD_WRITE = 4
 FDT_PROVIDER = 5
+FDT_RAM_WRITE = 6
 VOL_RAM  = 0
 VOL_SD   = 1
 
@@ -82,7 +84,11 @@ _vfs:
     DEY
     BPL @copy
     LDX vfs_op
+.if P65_EXTERNAL_BASIC
+    jeq vfs_open
+.else
     BEQ vfs_open
+.endif
     DEX                         ; VFS_OP_CLOSE
     BEQ vfs_close
     DEX                         ; VFS_OP_READ
@@ -139,6 +145,19 @@ vfs_close:
 .if P65_EXTERNAL_BASIC
     CMP #FDT_PROVIDER
     jeq provider_close
+    CMP #FDT_RAM_WRITE
+    BNE :+
+    LDY vfs_op
+    CPY #VFS_OP_ABORT
+    BNE @ram_finish
+    JMP _fd_abort
+@ram_finish:
+    JSR _fd_close
+    BCS @ram_reply
+    LDA #0
+@ram_reply:
+    RTS
+:
 .endif
     .if P65_EXTERNAL_BASIC
     PHA
@@ -174,8 +193,13 @@ vfs_open:
 .endif
     AND #$F2                    ; WRITE without unknown bits?
     CMP #$02
+.if P65_EXTERNAL_BASIC
+    jne einval
+    LDA #VFS_ERR_UNSUPPORTED
+.else
     BNE einval
     LDA #VFS_ERR_UNSUPPORTED
+.endif
     BRA fail
 @read:
     LDA vfs_hdr+VFS_REQ_PATH
@@ -205,7 +229,15 @@ vfs_open:
 .if P65_EXTERNAL_BASIC
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
-    jne eunsupported
+    BEQ :+
+    JSR _rdw_open
+    jcs fail
+    LDX fd_tmp
+    JSR _fd_setptr
+    LDA #FDT_RAM_WRITE
+    STA (fio_ptr)
+    jmp @opened
+:
 .endif
     JSR _fd_file
 .if P65_EXTERNAL_BASIC
@@ -304,6 +336,8 @@ vfs_transfer:
     LDY vfs_op
     CPY #VFS_OP_WRITE
     BNE @reading
+    CMP #FDT_RAM_WRITE
+    BEQ @buffer
     CMP #FDT_SD_WRITE
     BNE @badf
     BRA @live
@@ -342,13 +376,24 @@ vfs_transfer:
     CMP rd_dst+1
     BCC @valid
 @range:
+.if P65_EXTERNAL_BASIC
+    LDA #VFS_ERR_INVALID
+    JMP @end
+.else
     LDA #VFS_ERR_INVALID
     BRA @end
+.endif
 @valid:
 .if P65_EXTERNAL_BASIC
     LDA vfs_op
     CMP #VFS_OP_WRITE
-    BEQ @write
+    BNE :+
+    LDA (fio_ptr)
+    CMP #FDT_RAM_WRITE
+    BEQ @ram_write
+    BRA @write
+:
+
 .endif
 @byte:
     LDA rd_size_lo
@@ -373,6 +418,20 @@ vfs_transfer:
     BEQ @end
     LDA #VFS_ERR_IO             ; the SD session has been released
 .if P65_EXTERNAL_BASIC
+    BRA @end
+@ram_write:
+    JSR _rdw_write
+    BCS @ram_failed
+    STZ rd_size_lo
+    STZ rd_size_hi
+    BRA @end
+@ram_failed:
+    PHA
+    LDA vfs_hdr+VFS_REQ_COUNT
+    STA rd_size_lo
+    LDA vfs_hdr+VFS_REQ_COUNT+1
+    STA rd_size_hi
+    PLA
     BRA @end
 @write:
     LDA rd_size_hi
