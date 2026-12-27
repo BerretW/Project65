@@ -47,32 +47,49 @@ probe SD just to open a legacy RAM name. XLOAD SERIAL remains special;
 the existing SD path shorthand can be retained during migration. The
 canonical path is the common interface for all new operations.
 
-Native RAM initially supports a flat root with 8.3 names (up to 8 base bytes
-and 3 extension bytes). The current 8-byte names and 16-byte directory
-entries cannot store PROGRAM.BAS as-is. Design a versioned RAMDisk layout
-and an explicit migration or FORMAT policy before enabling 8.3; reject
-an incompatible header rather than treating it as the new layout. No
-subdirectories are promised on RAM until they are implemented. Keep the
-no-EXRAM RAMDisk useful and preserve its metadata/data boundary.
+### 2.1 Filename target: 12.3 (approved, not implemented)
 
-### 2.1 RAMDisk 8.3 migration plan (next phase, not implemented)
+The next migration replaces the earlier 8.3 RAMDisk plan. VFS clients use
+a basename of 1–12 ASCII characters and an optional extension of 1–3
+characters. The dot is a separator, not one of the twelve base bytes.
+Existing 8.3 names remain legal; do not silently truncate or merge distinct
+names. Keep the existing 95-byte qualified-path limit and the 16-byte VFS
+request ABI. Backend-specific limitations must return an explicit error
+until implemented. P65 module identities (as distinct from filenames) are
+not enlarged by this change.
 
-- **Layout.** Keep the 16-byte header and the sixteen 16-byte directory
-  entries, and add a table of sixteen 3-byte extensions (48 bytes), indexed
-  like the directory and null padded. The data area shrinks by 48 bytes. In
-  EXRAM builds the metadata starts 48 bytes lower, so `mem_top` and every
-  limit derived from it move with it.
-- **Version.** New header signatures replace `APOS` and `APOX`, so an old ROM
-  and a new ROM refuse each other's disk.
-- **Policy.** No in-place conversion, because a full disk has no room for the
-  table. A new ROM reports an old disk as such and never formats it on its
-  own: save the files to SD or a PC with the old ROM, then `FORMAT`.
-- **Names.** At most 8 base and 3 extension characters, one dot; `NAME` and
-  `NAME.` are the same file. Everything else is rejected, never truncated.
-- **Affected code.** Find, save, delete, list, run, pack, `OS_RD_MAINT` and
-  `RDPACK.P65`, VFS path checks, shell and BASIC parsing, tests.
-- **Prerequisite.** Profile D has 13 free ROM bytes, so ROM has to be
-  freed before this can be built.
+- **RAMDisk:** retain sixteen entries, version the format and account for
+  four additional base characters and three extension characters per entry
+  (112 bytes of additional metadata if using a side table). Recalculate
+  the data/metadata boundary and `mem_top` for both banked and internal disks.
+  Validate length and dot placement before find, save, delete, run or pack;
+  ensure the old eight-character prefix cannot match a longer filename.
+  Never autoformat an old recognized layout: report incompatibility, and
+  require an explicit FORMAT after a backup or a tested conversion.
+- **SD:** the PicoVGA service and the Studio2 equivalent currently enforce
+  short names. Implement and verify VFAT long filename support at both
+  ends, including the FatFs configuration, protocol path validation,
+  directory records, and callers. Preserve compatibility with ordinary
+  FAT16/FAT32 volumes and existing firmware when using 8.3 names.
+- **FAT12:** the existing FDCLOAD reader contains FAT12 directory and
+  cluster logic. Extract/reuse it in an external filesystem provider over
+  FDC's block interface; do not add a competing implementation to ROM.
+  For 12.3, read/validate VFAT LFN entries plus their corresponding SFN
+  alias; preserve standards-compliant 8.3 access. Floppy WRITE remains
+  unsupported until the hardware block write path is implemented and
+  separately validated.
+- **Clients:** shell, BASIC, XLOAD and generic VFS operations must not
+  shorten names. Expand filename buffers independently of command-token
+  buffers and P65 module identifiers; preserve spaces in quoted paths
+  according to the backend contract.
+
+Acceptance: identical 12.3 name round trips via the same VFS calls on
+each writable backend, existing 8.3 files, two distinct names with an
+identical first eight characters, a full 12-character base and 3-character
+extension, 13-character base / 4-character extension rejected, no silent
+truncation, directory listing and XLOAD with long names, FAT alias access,
+old RAMDisk format rejected without data loss, and ROM budget / EXRAM bank
+restoration tests. Physical PicoVGA/FDC tests are separate from CI.
 
 External filesystem volumes are named dynamically in the BASIC-free EXRAM
 kernel. The old proposed fixed FD/IDE-to-interface-ID mapping is superseded:
@@ -444,3 +461,19 @@ read/write/EOF/error distinctions, disk full and partial transfers,
 descriptor exhaustion, nested filesystem-to-block calls, unload while
 open, reset cleanup, bank restoration, serial BAS/HEX and XLOAD from
 SD. FAT12 must be tested with actual disk image and real hardware.
+
+
+## Shell convenience: one-command recall
+
+In the BASIC-free EXRAM kernel the shell accepts ANSI Up (CSI A / SS3 A)
+over ACIA. Only the last complete non-empty input line is retained in a
+64-byte fixed-RAM buffer; recall replaces the current line, echoes it and
+waits for Enter. Backspace edits the recalled line. An empty Enter,
+cancelled line or overflowed line must not overwrite history. Standalone
+ESC remains a bounded cancellation. BASIC's own editor and binary transfer
+paths are not changed. The legacy ROM profiles retain the original editor
+because their size constraints and compatibility differ. A native keyboard
+input path would need to translate its Up event consistently when added.
+
+Boot storage (SPI, EEPROM, SYSFS, autoloading) is explicitly out of scope
+for the current VFS integration.

@@ -215,7 +215,7 @@ REM ----------------------------------------------------------
 ca65 --cpu 65c02 os\appartus_zp.asm -o "%WORK%\appartus_zp.o" -l "%WORK%\appartus_zp.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_zp.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_console.asm -o "%WORK%\appartus_console.o" -l "%WORK%\appartus_console.lst"
+ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_console.asm -o "%WORK%\appartus_console.o" -l "%WORK%\appartus_console.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_console.asm & goto :build_failed )
 
 ca65 --cpu 65c02 os\appartus_mem.asm -o "%WORK%\appartus_mem.o" -l "%WORK%\appartus_mem.lst"
