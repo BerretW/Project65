@@ -27,8 +27,34 @@ pv_result: .res 1
 pv_pos: .res 1
 pv_req: .res VFS_REQ_SIZE
 pv_byte: .res 1
+; Shared only for the duration of a provider call; never application RAM.
+pv_workspace: .res VFS_WORKSPACE_SIZE
 
 .segment "CODE"
+; A/Y = 522-byte volatile workspace (10-byte block request + sector).
+; Also callable during init for capability discovery. Never touch it outside
+; an active provider invocation or retain its contents between calls.
+provider_workspace:
+    LDX mod_current
+    jeq einval
+    LDA mod_type-1,X
+    CMP #P65_TYPE_DRIVER
+    BEQ :+
+    CMP #P65_TYPE_SERVICE
+    jne einval
+:
+    LDA prov_busy
+    BEQ @address
+    LDX pv_index
+    LDA pv_owner,X
+    CMP mod_current
+    jne ebusy
+@address:
+    LDA #<pv_workspace
+    LDY #>pv_workspace
+    CLC
+    RTS
+
 ; Registration/unregistration take their 10-byte record from the running
 ; module's mapped bank, not an application's fixed-RAM workspace. The module
 ; cannot register a different module as owner. Never retain the input pointer.

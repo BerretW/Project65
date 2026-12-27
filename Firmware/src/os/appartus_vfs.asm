@@ -50,6 +50,8 @@ vfs_hdr:   .res 8               ; copy of fd, flags, path, buffer, count
 ; X = operation, A/Y = request.
 _vfs:
 .if P65_EXTERNAL_BASIC
+    CPX #VFS_OP_WORKSPACE
+    jeq provider_workspace
     ; Registration record is in the caller's own mapped module bank.
     PHA
     LDA prov_busy

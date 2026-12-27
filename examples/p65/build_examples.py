@@ -43,6 +43,9 @@ def build(output):
         fdcload = assemble("p65_fdc_boot", True)
         fdc = assemble("fdc", True)
         fdctest = assemble("fdctest", True)
+        fat12 = assemble("fat12", True)
+        fattest = assemble("fattest", True, flags=["-D", f"FIX_SIZE={len(fixture)}",
+                                                   "-D", f"FIX_CRC={binascii.crc_hqx(fixture, 0)}"])
         testlib = assemble("testlib", True)
         modclient = assemble("modclient", True)
         testdrv = assemble("testdrv", True)
@@ -66,6 +69,8 @@ def build(output):
             ("BASICEXT", [basicext], 0, "basic_ext"),
             ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),
+            ("FAT12", [fat12], 0, "driver"),
+            ("FATTEST", [fattest], 0, "app"),
             ("FDCTEST", [fdctest], 1, "app"),
             ("FDCLOAD", [fdcload], 1, "app"),
             ("TESTLIB", [testlib], 0, "library"),
@@ -85,7 +90,7 @@ def build(output):
              + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
             options = {}
-            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS"):     # init, shutdown, table
+            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS", "FAT12"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT"):

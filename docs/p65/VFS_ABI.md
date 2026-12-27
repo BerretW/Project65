@@ -392,8 +392,7 @@ is unchanged.
 
 The initial version does not route shell DIR, XLOAD from external volumes,
 or BASIC SAVE/LOAD to these providers yet. The kernel-level API is ready for
-such migration after hardware acceptance. No FAT12/IDE/IEC filesystem provider
-is shipped by this change: MOCKFS.P65 is explicitly a volatile diagnostic.
+such migration after hardware acceptance. MOCKFS.P65 is a volatile diagnostic. FAT12.P65 now provides read-only FD0:; see §4.1. IDE/IEC remain future providers.
 
 ### Acceptance and budget
 
@@ -418,7 +417,55 @@ registration cleanup and module-slot reuse on 8 and 32 banks.
 
 Measured locally with ca65/ld65 (16 KiB ROM): free space 4824 → 3527 bytes
 (-1297), BSS 825 → 947 (+122 bytes), ZP unchanged (53). Profiles A, B, C/D,
-and EXRAM PACK-only have identical binary images. Hardware acceptance pending.
+and EXRAM PACK-only have identical binary images. Hardware acceptance passed on the physical P65 (repeated VFSPTEST runs).
+
+### 4.1 FAT12.P65 (read-only floppy filesystem)
+
+Load FDC.P65 (block interface $10 v1) first, then FAT12.P65 (filesystem
+interface $61 v1). The latter registers FD0: with unit 0. No disk is accessed
+until OPEN; the dependency pins FDC while FAT12 is installed. There is one
+open file at a time; other native and external mounts retain their own
+descriptors. OPEN supports a case-insensitive root-only 8.3 name with A–Z,
+0–9, underscore and hyphen. Only standard 1.44 MB geometry (512 bytes/sector,
+one sector/cluster, 224 root entries, two nine-sector FATs) is supported.
+READ crosses sector and fragmented cluster boundaries, including packed FAT12
+entries split across sectors. Loops, bad/reserved/free clusters, premature
+end-of-chain and unsupported BPBs return CORRUPT (12), media absence returns
+MEDIA (3), other block failures return IO (9); partial reads report their
+confirmed prefix and the failed handle must be closed/aborted. Empty files
+and EOF are supported. Writes are rejected (7). No subdirectories, FAT
+repair, mirror fallback, fsck or media-swap detection while a handle is
+open. Close before changing the disk. FAT12 reads the primary FAT and never
+writes the medium. FDC motor is kept on only for the current provider
+operation, then stopped via BLK_INFO.
+
+**Provider workspace extension (operation 15).** X=VFS_OP_WORKSPACE,
+no input pointer required, returns C=0 and A/Y = low/high address of 522
+bytes of kernel-owned volatile fixed RAM. Only a running DRIVER/SERVICE can
+request it; during VFS dispatch only the currently invoked provider may
+request it (not a nested block driver). A module may probe the capability
+during init; use the memory only inside its provider call, never assume its
+contents persist across calls, and do not expose it as an application
+buffer. The first 10 bytes can hold a block request and remaining 512 a
+sector. On older ROMs operation 15 is refused, so the provider init must
+refuse to load. This is additive: provider signature/version 1 and all
+existing entry points remain unchanged. No I/O-specific driver code in ROM.
+New kernel budget (including shell recall): 3344 free ROM bytes, BSS 1533 bytes, ZP unchanged (53).
+The increase of 522 bytes BSS avoids borrowing any application or BASIC RAM.
+
+**Hardware acceptance:** format a 1.44 MB floppy as FAT12, copy the generated
+VFSFIX.BIN to its root (no rename). Load FDC.P65, FAT12.P65 and FATTEST.P65
+from serial or SD, then run `XRUN FATTEST`; repeat with the same floppy.
+Expected `FD0 SIZE 05DC CRC 79C6` and `FATTEST PASS`. FATTEST does not write
+the disk or RAMDisk; it uses ordinary foreground working RAM. Test with
+empty drive as well (error $03, not PASS), then reinsert and rerun. Unload
+FAT12 before FDC. Shell XLOAD FD0: and BASIC LOAD FD0: are not yet routed
+through external providers.
+
+The emulator regression builds a fragmented 1.44 MB image, tests an entry
+crossing a FAT sector boundary, actual nested FDC I/O, errors, driver
+dependency, descriptor pinning, bank and IRQ restoration, untouched
+application RAM and unchanged disk image.
 
 ## 5. Clients and migration
 
