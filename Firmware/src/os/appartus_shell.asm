@@ -446,8 +446,7 @@ _cmd_xtest:
 @used:
     LDA #<str_xused
     LDX #>str_xused
-    JSR _acia_print_nl
-    JMP _shell_loop
+    BRA xs_print
 
 _cmd_xlist:
     JSR _ex_probe

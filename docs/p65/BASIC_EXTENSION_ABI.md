@@ -3,7 +3,7 @@
 EXRAM builds can add BASIC statements from resident P65 modules of type
 `BASIC_EXT` (4). The ROM holds only the lookup and a few interpreter services;
 the commands themselves live in module EXRAM. The official package is
-[`BASICEXT.P65`](../../examples/p65/basicext.asm) with `AUTO`, `RENUM`, `VCLS`, `VCOLOR`, `VLOCATE` and `VPUT`.
+[`BASICEXT.P65`](../../examples/p65/basicext.asm) with `AUTO`, `RENUM`, `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`.
 Constants are in [`kernel_api.inc`](../../Firmware/src/kernel_api.inc), the ROM
 host in [`appartus_basic_ext.inc`](../../Firmware/src/os/appartus_basic_ext.inc).
 
@@ -99,6 +99,7 @@ carry results. Only the handler that is currently running may call them.
 | 4 | `BX_HOOK` | A = 1: line hook on for this module, 0: off |
 | 5 | `BX_EDIT` | direct line only: A/Y = free program bytes; the direct line ends after this statement |
 | 6 | `BX_STORE` | direct line only: store the line `"number text"` at A/Y like a typed line (text up to 251 characters, `"number"` alone deletes) |
+| 7 | `BX_PRINT` | execute the existing PRINT parser using the PicoVGA text console; output routing is restored on completion or error |
 
 An error inside `BX_EXPR` (for example `?DIV/0`) reports the message and does
 not return to the handler. Do not rely on code after `BX_EXPR` for cleanup.
@@ -130,14 +131,15 @@ available in direct mode and stored programs; numeric arguments are expressions.
 | `VCOLOR fg[,bg]` | foreground/background 0–7; omitted background is preserved |
 | `VLOCATE column,row` | cursor, 0–39 and 0–24 |
 | `VPUT column,row,char` | position cursor and write byte 0–255 |
+| `VPRINT items` | standard BASIC PRINT syntax, but output goes to PicoVGA |
 
 The provider exports interface `$20` v1, with X selecting the operation and
 A/Y carrying values (see `kernel_api.inc`). It is discovered on each call,
 so unloading it cannot leave a stale pointer in BASICEXT. Missing providers
 or hardware report `?SYNTAX ERROR` with the current BASIC extension ABI.
-Normal serial PRINT and AUTO/RENUM remain available. No extra ROM code is
-needed. The ROM keeps the existing console and SD bootstrap routines;
-`VPRINT` is not restored by this change.
+Normal serial PRINT and AUTO/RENUM remain available. The ROM keeps the
+existing console and SD bootstrap routines. VPRINT requires the updated ROM
+(BX_PRINT) and driver (VGA_PRESENT); update all three together.
 
 ## Writing your own extension
 

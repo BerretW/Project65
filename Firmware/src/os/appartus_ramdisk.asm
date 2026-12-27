@@ -202,10 +202,17 @@ _rd_ptr_from_idx:
     ASL
     ASL
     CLC
+.if P65_ENABLE_EXRAM
+    ; The EXRAM layout has a page-aligned directory ($7F00).
+    .assert <RD_DIR = 0, error, "EXRAM directory alignment"
+    STA rd_ptr
+    LDA #>RD_DIR
+.else
     ADC #<RD_DIR
     STA rd_ptr
     LDA #>RD_DIR
     ADC #0
+.endif
     STA rd_ptr+1
 _rd_ptr_done:
     RTS
@@ -841,8 +848,8 @@ _rd_pack:
     STA pack_index
     STZ pack_total
     STZ rd_idx
-@scan:
     JSR _rd_ptr_from_idx
+@scan:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
     AND #RDF_VALID
@@ -879,10 +886,8 @@ _rd_pack:
     LDA rd_idx
     STA pack_index
 @next:
-    INC rd_idx
-    LDA rd_idx
-    CMP #RD_MAX_FILES
-    BNE @scan
+    JSR _rd_next_entry
+    BCC @scan
     LDA pack_total
     CMP RD_NUM
     jne @error

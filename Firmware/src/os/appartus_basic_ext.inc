@@ -234,7 +234,7 @@ _bas_ext_check:
     CLC
     RTS
 
-.segment "ROMTAIL"
+.segment "RODATA"
 bas_ext_errors:                 ; indexed by BASIC_EXT_ERR_*
     .byte str_syntax-bas_msgs, str_range-bas_msgs
     .byte str_full-bas_msgs, str_undef-bas_msgs
@@ -253,6 +253,8 @@ _bas_ext_api:
     BCS @refuse
     CPX #BX_EDIT
     BCC @run
+    CPX #BX_PRINT
+    BEQ @run
     LDA bas_ext_direct          ; program access only from a direct line
     BEQ @refuse
 @run:
@@ -267,7 +269,7 @@ _bas_ext_api:
     RTS
 bx_table:
     .addr _bas_skip_spaces, _bas_next_char, bx_number, bx_expr, bx_hook
-    .addr bx_edit, bx_store
+    .addr bx_edit, bx_store, bx_print
 .assert (*-bx_table) / 2 = BX_COUNT, error, "OS_BASIC_EXT table"
 
 bx_number:
@@ -285,6 +287,15 @@ bx_acc:
     RTS
 
 .segment "CODE"
+; Reuse the standard PRINT parser and route output to PicoVGA. Any interpreter
+; error resets con_out in _bas_error before unwinding the handler.
+bx_print:
+    LDA #$40
+    STA con_out
+    JSR _bas_print
+    STZ con_out
+    RTS
+
 ; Allow program changes: the statement ends the direct line.
 ; A/Y = free program bytes.
 bx_edit:
