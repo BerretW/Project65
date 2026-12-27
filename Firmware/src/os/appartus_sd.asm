@@ -34,6 +34,9 @@
 .include "appartus_features.inc"
 .if P65_ENABLE_VFS
 .export sd_mounted, sd_owner, sd_fat
+.if P65_EXTERNAL_BASIC
+.export _sd_write_block, sd_written
+.endif
 .endif
 
 PICO_DATA = $C0F0
@@ -59,6 +62,9 @@ sd_count: .res 1                ; valid bytes in sd_buffer
 sd_index: .res 1                ; next byte for _sd_getc
 sd_received: .res 1
 sd_eof: .res 1
+.if P65_EXTERNAL_BASIC
+sd_written: .res 1              ; confirmed bytes of last write block
+.endif
 sd_failed: .res 1               ; first error of a buffered write
 sd_upload: .res 2               ; upload offset, sent together with sd_buffer
 sd_buffer: .res 128             ; shared by reading and writing
@@ -572,7 +578,32 @@ _sd_putc:
     PLX
     RTS
 
+.if P65_EXTERNAL_BASIC
+; VFS write block: os_ptr = fixed-RAM source, X = 1..128 bytes.
+; C=0 complete, C=1 failed; sd_written is confirmed bytes of this block.
+; Never retry a failed block automatically.
+_sd_write_block:
+    STZ sd_written
+    LDA sd_failed
+    BNE @failed
+    STX sd_count
+    LDY #0
+@copy:
+    LDA (os_ptr),Y
+    STA sd_buffer,Y
+    INY
+    CPY sd_count
+    BNE @copy
+    BRA sd_flush
+@failed:
+    SEC
+    RTS
+.endif
+
 sd_flush:
+.if P65_EXTERNAL_BASIC
+    STZ sd_written
+.endif
     LDA sd_count
     BEQ @empty
     LDA #24                 ; clear the upload buffer
@@ -597,7 +628,11 @@ sd_flush:
     JSR _sd_command
     BCS @failed
     LDA sd_count            ; a short write is not a success
+.if P65_EXTERNAL_BASIC
+    JSR sd_write_count
+.else
     JSR sd_transferred
+.endif
     BCS @failed
     JSR _sd_ack
     BCS @failed
@@ -608,6 +643,31 @@ sd_flush:
 @failed:
     STA sd_failed
     RTS
+
+.if P65_EXTERNAL_BASIC
+; Read the confirmed transfer count (including a short write).
+sd_write_count:
+    LDA #3
+    JSR _sd_meta
+    BCS @done
+    BNE @bad
+    LDA #2
+    JSR _sd_meta
+    BCS @done
+    CMP sd_count
+    BCC @short
+    BNE @bad
+    STA sd_written
+    CLC
+    RTS
+@short:
+    STA sd_written
+@bad:
+    LDA #5
+    SEC
+@done:
+    RTS
+.endif
 
 ; List an absolute directory path supplied in os_ptr/X.
 sd_list_return:

@@ -159,6 +159,44 @@ existing streaming P65 loader. `XLOAD TOOLS/HELLO.P65`,
 from `RAM:` is not implemented: it needs about 65 bytes of ROM and profile D
 does not have them.
 
+### 3.1a Experimental native SD writes (external BASIC kernel)
+
+ABI version remains 1. The BASIC-free EXRAM kernel (build with
+`P65_EXTERNAL_BASIC=1`) additionally implements WRITE (operation 3)
+and two OPEN modes for SD only:
+
+- `$06 = WRITE | CREATE`: create a new file, error 6 if it exists. Never
+  erase an existing file in this mode.
+- `$0E = WRITE | CREATE | TRUNCATE`: create or explicitly replace a file.
+  This uses the existing native delete/create mechanism and is not atomic.
+- RAMDisk writes and other write modes are still unsupported (error 10).
+  The standard and legacy EXRAM ROMs remain byte-identical.
+- WRITE validates the fixed-RAM span, accepts zero length, and transfers
+  blocks of at most 128 bytes via the existing SD transport. Every successful
+  call flushes its blocks; `done` reports the confirmed bytes including
+  a confirmed short final block. A communication failure may leave an
+  unconfirmed partial block on media. It returns error 9; the failed block
+  is never automatically retried and further writes on the descriptor fail.
+- CLOSE syncs and closes a write descriptor. ABORT releases the session
+  without flushing; it does not undo bytes already committed to the card.
+  A reset or interruption can leave an incomplete file. A successful
+  CLOSE is needed before considering the file saved.
+- Read and write descriptors share the same slots and one SD session.
+  A READ on a write descriptor or WRITE on a read descriptor fails with
+  error 11 and done=0. Descriptor 0–2 are not accepted.
+- Legacy `OS_FCLOSE` finishes a VFS write descriptor; `OS_FPUTC` on
+  a file descriptor is not supported. BASIC.P65 still uses its existing
+  native SD write ABI until migration to unified VFS write is complete.
+
+Hardware smoke test: copy VFSWRITE.P65 to SD, load it with XLOAD SD:/VFSWRITE.P65
+and XRUN VFSWRITE. It creates SD:/VFSWR.BIN (must not exist), verifies
+600 bytes, and prints PASS. On repeat without deleting the test file from
+the SD card, it must report error $06 without overwriting it.
+
+Dedicated emulator tests cover multi-block transfers, invalid descriptors
+and buffers, exclusive access, create-vs-replace, exact readback, empty files,
+ABORT, short write and card reset faults, and bank restoration.
+
 ### 3.2 Request format
 
 Calling convention: X = operation, A/Y = low/high address of a 16-byte

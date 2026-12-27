@@ -19,6 +19,9 @@
 .importzp os_ptr, rd_dst, rd_size_lo, rd_size_hi, fd_tmp, fio_ptr
 .import _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live, _fgetc
 .import _sd_open, sd_owner, sd_fat
+.if P65_EXTERNAL_BASIC
+.import _sd_create, _sd_replace, _sd_close, _sd_write_block, sd_written, _fd_abort
+.endif
 .endif
 .if (.not P65_ENABLE_VFS) .and P65_ENABLE_EXRAM
 .importzp os_ptr
@@ -26,6 +29,7 @@
 
 FDT_FILE = 2                    ; as in appartus_fileio.asm
 FDT_SD   = 3
+FDT_SD_WRITE = 4
 VOL_RAM  = 0
 VOL_SD   = 1
 
@@ -66,6 +70,10 @@ _vfs:
     BEQ vfs_close
     DEX                         ; VFS_OP_READ
     jeq vfs_read
+    .if P65_EXTERNAL_BASIC
+    CPX #VFS_OP_WRITE - VFS_OP_READ
+    jeq vfs_write
+    .endif
     CPX #VFS_OP_ABORT - VFS_OP_READ
     BEQ vfs_close               ; read-only: nothing to discard
     LDA #VFS_ERR_UNSUPPORTED
@@ -111,7 +119,21 @@ vfs_close:
     BCS ebadf
     CMP #FDT_FILE
     BCC ebadf                   ; free or a device
+    .if P65_EXTERNAL_BASIC
+    PHA
+    LDA vfs_op
+    CMP #VFS_OP_ABORT
+    BEQ @abort
+    PLA
     JSR _fd_close
+    BRA @result
+@abort:
+    PLA
+    JSR _fd_abort
+@result:
+    .else
+    JSR _fd_close
+    .endif
     BCS @io
     LDA #0
     RTS                         ; C=0
@@ -123,6 +145,12 @@ vfs_open:
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
     BEQ @read
+.if P65_EXTERNAL_BASIC
+    CMP #(VFS_OPEN_WRITE | VFS_OPEN_CREATE)
+    BEQ @read
+    CMP #(VFS_OPEN_WRITE | VFS_OPEN_CREATE | VFS_OPEN_TRUNCATE)
+    BEQ @read
+.endif
     AND #$F2                    ; WRITE without unknown bits?
     CMP #$02
     BNE einval
@@ -141,21 +169,67 @@ vfs_open:
     BCS ebusy
     TAX
     BNE @sd
+.if P65_EXTERNAL_BASIC
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    CMP #VFS_OPEN_READ
+    jne eunsupported
+.endif
     JSR _fd_file
+.if P65_EXTERNAL_BASIC
+    jcs fail
+.else
     BCS fail
+.endif
     BRA @opened
 @sd:
+.if P65_EXTERNAL_BASIC
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    CMP #VFS_OPEN_READ
+    BNE @sd_write
+.endif
     LDA #$FF
     STA sd_fat
     LDX vfs_len
     LDA #34
     JSR _sd_open
+.if P65_EXTERNAL_BASIC
+    jcs sd_error
+.else
     BCS sd_error
+.endif
     LDX fd_tmp
     STX sd_owner
     JSR _fd_setptr
     LDA #FDT_SD
     STA (fio_ptr)
+    .if P65_EXTERNAL_BASIC
+    BRA @opened
+@sd_write:
+    LDA #$FF
+    STA sd_fat
+    LDX vfs_len
+    JSR _sd_create
+    BCC @write_opened
+    CMP #8                  ; existing file: backend holds the session
+    jne sd_error
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    AND #VFS_OPEN_TRUNCATE
+    BEQ @exists
+    JSR _sd_replace
+    jcs sd_error
+@write_opened:
+    LDX fd_tmp
+    STX sd_owner
+    JSR _fd_setptr
+    LDA #FDT_SD_WRITE
+    STA (fio_ptr)
+    BRA @opened
+@exists:
+    JSR _sd_close
+    jcs sd_error
+    LDA #VFS_ERR_EXISTS
+    JMP fail
+    .endif
 @opened:
     JSR request
     LDA fd_tmp
@@ -179,6 +253,11 @@ sd_errors_end:
 .segment "CODE"
 
 vfs_read:
+.if P65_EXTERNAL_BASIC
+    BRA vfs_transfer
+vfs_write:
+vfs_transfer:
+.endif
     LDA vfs_hdr+VFS_REQ_COUNT   ; done = count - rd_size on every exit
     STA rd_size_lo
     LDA vfs_hdr+VFS_REQ_COUNT+1
@@ -186,15 +265,31 @@ vfs_read:
     LDX vfs_hdr
     JSR _fd_user
     BCS @badf
+.if P65_EXTERNAL_BASIC
+    LDY vfs_op
+    CPY #VFS_OP_WRITE
+    BNE @reading
+    CMP #FDT_SD_WRITE
+    BNE @badf
+    BRA @live
+@reading:
+.endif
     CMP #FDT_FILE
     BEQ @buffer
     CMP #FDT_SD
     BNE @badf
+.if P65_EXTERNAL_BASIC
+@live:
+.endif
     JSR _fd_live                ; the session may have been lost
     BEQ @buffer
 @badf:
     LDA #VFS_ERR_BADF
+.if P65_EXTERNAL_BASIC
+    JMP @end
+.else
     BRA @end
+.endif
 @buffer:                        ; [buffer, buffer+count) in fixed RAM?
     CLC
     LDA vfs_hdr+VFS_REQ_BUFFER
@@ -210,10 +305,16 @@ vfs_read:
     BCS @range
     LDA #1
     CMP rd_dst+1
-    BCC @byte
+    BCC @valid
 @range:
     LDA #VFS_ERR_INVALID
     BRA @end
+@valid:
+.if P65_EXTERNAL_BASIC
+    LDA vfs_op
+    CMP #VFS_OP_WRITE
+    BEQ @write
+.endif
 @byte:
     LDA rd_size_lo
     ORA rd_size_hi
@@ -236,6 +337,44 @@ vfs_read:
     TAX                         ; 0 at the end of the file
     BEQ @end
     LDA #VFS_ERR_IO             ; the SD session has been released
+.if P65_EXTERNAL_BASIC
+    BRA @end
+@write:
+    LDA rd_size_hi
+    BNE @full_block
+    LDA rd_size_lo
+    BEQ @end
+    CMP #128
+    BCC @block
+@full_block:
+    LDA #128
+@block:
+    TAX
+    LDA rd_dst
+    STA os_ptr
+    LDA rd_dst+1
+    STA os_ptr+1
+    JSR _sd_write_block
+    PHP
+    ; SD supplies the confirmed transfer count, even for short transfers.
+    LDA rd_size_lo
+    SEC
+    SBC sd_written
+    STA rd_size_lo
+    BCS :+
+    DEC rd_size_hi
+:
+    LDA rd_dst
+    CLC
+    ADC sd_written
+    STA rd_dst
+    BCC :+
+    INC rd_dst+1
+:
+    PLP
+    BCC @write
+    LDA #VFS_ERR_IO
+.endif
 @end:
     TAX
     JSR request
@@ -251,6 +390,12 @@ vfs_read:
     TXA
     CMP #1                      ; C=1 for an error
     RTS
+
+.if P65_EXTERNAL_BASIC
+eunsupported:
+    LDA #VFS_ERR_UNSUPPORTED
+    JMP fail
+.endif
 
 request:
     LDA vfs_req
