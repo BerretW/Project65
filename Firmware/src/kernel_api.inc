@@ -240,7 +240,8 @@ BX_EXPR            = 3    ; numeric expression -> A/Y
 BX_HOOK            = 4    ; A = 1: line hook on for this module, 0: off
 BX_EDIT            = 5    ; direct line only; A/Y = free program bytes
 BX_STORE           = 6    ; direct line only; store "number text" from A/Y
-BX_COUNT           = 7
+BX_PRINT           = 7    ; PRINT items using the PicoVGA text console
+BX_COUNT           = 8
 
 ; Optional PicoVGA text graphics interface, version 1.
 ; X = operation, A/Y = parameters. C=1 refused/unavailable.
@@ -250,6 +251,7 @@ VGA_COLOR           = 1   ; A = packed foreground + 16*background, 0..7 each
 VGA_FOREGROUND      = 2   ; A = foreground 0..7, keep background
 VGA_LOCATE          = 3   ; A = column 0..39, Y = row 0..24
 VGA_PUTC            = 4   ; A = character
+VGA_PRESENT         = 5   ; C=0 when the device is available
 
 ; Block device interface, version 1 (IDs $10-$1F; $10 = floppy drive 0).
 ; X = function, A/Y = request address. C=0, A=0 done; C=1, A = BLK_ERR_*.

@@ -32,6 +32,8 @@ video_call:
     jsr init
     pla
     bcs failed
+    cpx #VGA_PRESENT
+    beq shutdown
     cpx #VGA_CLEAR
     beq clear
     cpx #VGA_COLOR

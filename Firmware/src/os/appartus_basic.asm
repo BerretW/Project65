@@ -751,9 +751,7 @@ _bas_letter:
     SBC #'A'
     CMP #26
     BCS @done
-    INC bas_ip
-    BNE @done
-    INC bas_ip+1
+    JMP _bas_skip_ip
 @done:
     RTS
 
@@ -1735,14 +1733,8 @@ _bas_print:
     BEQ @comma
     JSR _bas_try_string
     BCS @number
-    LDY #0
-@char:
-    CPY bas_str_len
-    BEQ @after
-    LDA (bas_str),Y
-    JSR _con_putc
-    INY
-    BRA @char
+    JSR _bas_print_string
+    BRA @after
 @number:
     JSR _bas_expr
     JSR _bas_print_int
@@ -1767,21 +1759,26 @@ _bas_print:
     CLC
     RTS
 
+; Print the current string to the selected console. Shared by PRINT and INPUT.
+_bas_print_string:
+    LDY #0
+@char:
+    CPY bas_str_len
+    BEQ @done
+    LDA (bas_str),Y
+    JSR _con_putc
+    INY
+    BRA @char
+@done:
+    RTS
+
 ; INPUT ["prompt"[;|,]] variable
 _bas_input:
     LDA (bas_ip)
     CMP #'"'
     BNE @variable
     JSR _bas_try_string
-    LDY #0
-@prompt:
-    CPY bas_str_len
-    BEQ @prompt_end
-    LDA (bas_str),Y
-    JSR _acia_putc
-    INY
-    BRA @prompt
-@prompt_end:
+    JSR _bas_print_string
     JSR _bas_skip_spaces
     CMP #','
     BEQ @separator

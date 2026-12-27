@@ -28,7 +28,7 @@ len   = $8A                     ; length of the rewritten text
 start:
     .byte BASIC_EXT_ABI
     .byte "AUTO", 0, "RENUM", 0
-    .byte "VCLS", 0, "VCOLOR", 0, "VLOCATE", 0, "VPUT", 0, 0
+    .byte "VCLS", 0, "VCOLOR", 0, "VLOCATE", 0, "VPUT", 0, "VPRINT", 0, 0
     .res HANDLER - $8040 - (* - start)
 
 handler:
@@ -77,6 +77,8 @@ video:
     beq vlocate
     cpx #5
     jeq vput
+    cpx #6
+    jeq vprint
     jmp syntax
 
 vcls:
@@ -128,6 +130,15 @@ vput:
     lda video_char
     ldx #VGA_PUTC
     jmp video_invoke
+
+vprint:
+    ldx #VGA_PRESENT
+    jsr video_invoke
+    ldx #BX_PRINT
+    jsr OS_BASIC_EXT
+    jcs syntax
+    clc
+    rts
 
 video_coords:
     jsr video_expr

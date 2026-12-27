@@ -312,6 +312,7 @@ done:
 
 def test_video(machine, apps):
     has(basic(machine, "VCLS\r"), "?SYNTAX ERROR")
+    has(basic(machine, "VPRINT 1\r"), "?SYNTAX ERROR")
     has(basic(machine, "PRINT 7\r"), "\r\n7\r\n")
     basic(machine, "BYE\r")
     xload(machine, apps.image("VGAMOCK", VIDEO_MOCK,
@@ -337,6 +338,13 @@ def test_video(machine, apps):
         assert machine.peek(RESULTS+16, 5) == before
     has(basic(machine, "10 VPUT 1,2,66\r20 PRINT 9\rRUN\r"), "\r\n9\r\n")
     assert machine.peek(RESULTS+4) == [66]
+    # The host PRINT parser handles strings and expressions; serial routing
+    # must be restored both on success and on a non-returning expression error.
+    output = basic(machine, 'VPRINT "HELLO";2+3:PRINT 17\r')
+    has(output, "\r\n17\r\n")
+    assert "?" not in output and machine.peek(RESULTS+21) == [1], output
+    has(basic(machine, "VPRINT 1/0\r"), "?DIV/0")
+    has(basic(machine, "PRINT 18\r"), "\r\n18\r\n")
     assert machine.studio.command("status")["exram_bank"] == 7
     basic(machine, "BYE\r")
     machine.command("XDEL VGAMOCK")
