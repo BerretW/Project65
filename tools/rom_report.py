@@ -1,6 +1,7 @@
 """Compare ROM and RAM use of two ld65 builds of AppartusOS.
 
     python tools/rom_report.py OLD.map NEW.map [--bin-old OLD.bin --bin-new NEW.bin]
+    python tools/rom_report.py BUILD.map --image BUILD.bin --profile D
 
 Free ROM is what lies between the segments of the linker map. Segments pinned to
 an address (jump table, vectors) are therefore never counted as free. With the
@@ -58,14 +59,74 @@ def table(header, rows):
     print()
 
 
+def current_budget(path, image):
+    """Report one build, checking actual ROM fill against linked segments.
+
+    A DATA segment executes in RAM but its initial contents occupy ROM at
+    __DATA_LOAD__. Include that load range instead of counting it as spare ROM.
+    """
+    _, segments = read_map(path)
+    data = segments.get("DATA")
+    if data and data[2]:
+        match = re.search(r"\b__DATA_LOAD__\s+([0-9A-F]{6})\b",
+                          path.read_text(encoding="utf-8", errors="replace"))
+        if not match:
+            raise ValueError("Nonempty DATA segment without __DATA_LOAD__ in map")
+        start = int(match[1], 16)
+        if not ROM_START <= start <= ROM_END - data[2]:
+            raise ValueError("DATA load range outside firmware ROM")
+        segments["DATA_LOAD"] = (start, start + data[2] - 1, data[2])
+
+    regions = free_regions(segments)
+    if image is not None:
+        firmware = image.read_bytes()
+        if len(firmware) != 0x4000:
+            raise ValueError(f"{image}: expected 16384-byte ROM, got {len(firmware)}")
+        for start, end in regions:
+            if any(value != 0xFF for value in firmware[start - 0xC000:end - 0xC000 + 1]):
+                raise ValueError(f"{image}: linker gap ${start:04X}-${end:04X} contains data")
+
+    def count_between(low, high):
+        return sum(max(0, min(end + 1, high) - max(start, low))
+                   for start, end in regions)
+
+    return {
+        "free": sum(end - start + 1 for start, end in regions),
+        "main": count_between(ROM_START, 0xFF00),
+        "tail": count_between(0xFF00, 0xFFFA),
+        "bss": segments.get("BSS", (0, 0, 0))[2],
+        "zp": sum(segments.get(name, (0, 0, 0))[2]
+                  for name in ("ZEROPAGE", "OSZEROPAGE")),
+        "regions": regions,
+    }
+
+
+def print_current(path, image, profile):
+    result = current_budget(path, image)
+    print(f"ROM budget profile {profile or '?'}: "
+          f"free={result['free']} B; main={result['main']} B; "
+          f"tail={result['tail']} B; BSS={result['bss']} B; ZP={result['zp']} B")
+    for start, end in result["regions"]:
+        print(f"  free ${start:04X}-${end:04X}: {end - start + 1} B")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("old", type=Path)
-    parser.add_argument("new", type=Path)
+    parser.add_argument("new", type=Path, nargs="?")
+    parser.add_argument("--image", type=Path, help="ROM to verify in single-build mode")
+    parser.add_argument("--profile", help="Label for a single-build report")
     parser.add_argument("--bin-old", type=Path)
     parser.add_argument("--bin-new", type=Path)
     args = parser.parse_args()
+    if args.new is None:
+        if args.bin_old or args.bin_new:
+            parser.error("single-build mode uses --image")
+        print_current(args.old, args.image, args.profile)
+        return
+    if args.image or args.profile:
+        parser.error("--image and --profile require single-build mode")
     (old_modules, old), (new_modules, new) = read_map(args.old), read_map(args.new)
 
     rows = []

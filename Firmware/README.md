@@ -48,15 +48,15 @@ code.
 
 BASIC `AUTO` and `RENUM` are not in any ROM. They are provided by the
 `BASICEXT.P65` [BASIC extension](../docs/p65/BASIC_EXTENSION_ABI.md), which
-needs an EXRAM card and EXRAM firmware. BASIC has no graphics statements; the
-former `V*` commands are kept as unlinked reference source in
-[basic_graphics.inc](reference/basic_graphics.inc) for a later module.
+needs an EXRAM card and EXRAM firmware. `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT`
+and `VPRINT` are also provided by that package and require the resident
+`PICOVGA.P65` text-graphics provider.
 
-All options fit together in every profile; profile D is nearly full (9 bytes
-free).
-Free ROM of each build is measured with [rom_report.py](../tools/rom_report.py);
-current numbers are in the
-[memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
+All options fit together in every profile; profile D is nearly full.
+Free ROM is measured with [rom_report.py](../tools/rom_report.py). CI reports
+single-build budgets for A/B/C/D (main and jump-table tail gaps separately).
+Historical numbers are in the [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
+See the [VFS 2.0 design](../docs/p65/VFS_ABI.md) for the next storage phase.
 
 The PicoVGA card is detected through its API ID register (`$C0FF` = `$A4`-`$A6`).
 For an old card without that register, assemble `picovga.asm` with
