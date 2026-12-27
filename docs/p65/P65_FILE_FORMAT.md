@@ -15,7 +15,7 @@ never by physical bank number.
 | Version | Where | Current | Meaning |
 |---|---|---:|---|
 | Format version | header `$04` | 2 | layout of the file and header |
-| Kernel ABI version | header `$0F`, `P65_KERNEL_ABI` | 2 | oldest kernel the program runs on |
+| Kernel ABI version | header `$0F`, `P65_KERNEL_ABI` | 3 | oldest kernel the program runs on |
 | Module interface version | header `$39` | 1 | contract between the kernel and a module of that type |
 
 A loader refuses a format it does not know, a minimum ABI newer than its own
@@ -33,18 +33,19 @@ and an interface version other than the one it implements.
 | `$08` | 4 | Image size | Includes header; 65–524288 bytes |
 | `$0C` | 1 | Entry bank | Logical bank, below the bank count |
 | `$0D` | 2 | Entry address | Address in `$8000-$BFFF` |
-| `$0F` | 1 | Minimum kernel ABI | At most 2 |
+| `$0F` | 1 | Minimum kernel ABI | At most 3 |
 | `$10` | 4 | Image CRC32 | CRC-32/ISO-HDLC over the image |
 | `$14` | 4 | Required hardware | Bit mask below; other bits are invalid |
 | `$18` | 32 | Application name | Printable ASCII, NUL-terminated and zero-padded |
-| `$38` | 1 | Module type | `1` APP |
+| `$38` | 1 | Module type | `1` APP, `2` DRIVER, `3` LIBRARY, `5` SERVICE (`4` BASIC_EXT is reserved and refused) |
 | `$39` | 1 | Module interface version | `1` |
-| `$3A` | 2 | Initialization entry | Reserved, zero |
-| `$3C` | 2 | Shutdown entry | Reserved, zero |
-| `$3E` | 2 | Extension table | Reserved, zero; future exported services and dependencies |
+| `$3A` | 2 | Initialization entry | Bank 0 address, 0 = none |
+| `$3C` | 2 | Shutdown entry | Bank 0 address, 0 = none |
+| `$3E` | 2 | Extension table | Bank 0 address of the [interface table](P65_MODULE_GUIDE.md#extension-table), 0 = none |
 
-[Module types](P65_APPLICATION_ABI.md#future-module-types) 2–5 are reserved. The
-loader refuses any value of `$38-$3F` other than `01 01 00 00 00 00 00 00`.
+Non-zero addresses at `$3A-$3F` and the entry point must lie in the image, at or
+after byte 64. The firmware checks them after the image has been received and
+removes it when they are wrong.
 
 The entry point resolves to
 `entry_bank * $4000 + (entry_address - $8000)` in the image. It must be at or
@@ -110,7 +111,10 @@ python .\tools\p65pack.py `
   .\HELLO.P65 .\build\bank00.bin
 ```
 
-The tool checks the bank layout, metadata, entry point and CRC before writing.
-The minimum kernel ABI defaults to 2.
+The tool checks the bank layout, metadata, entry point, extension table and CRC
+before writing. Modules take `--type driver|library|service`,
+`--init-address`, `--shutdown-address` and `--extension-table`; see the
+[module guide](P65_MODULE_GUIDE.md#writing-a-module). The minimum kernel ABI
+defaults to 2 for a plain application and 3 otherwise.
 See the [game development guide](P65_GAME_DEVELOPMENT.md) for assembling
 individual banks and running the result.

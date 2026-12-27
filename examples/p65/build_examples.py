@@ -11,7 +11,7 @@ ROOT = SOURCE.parents[1]
 FIRMWARE = ROOT / "Firmware"
 sys.path.insert(0, str(ROOT / "tools"))
 from ihex_gen import bin_to_ihex
-from p65_format import BANK_SIZE, build_image
+from p65_format import BANK_SIZE, MODULE_TYPES, build_image
 
 
 def build(output):
@@ -19,37 +19,56 @@ def build(output):
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
 
-        def assemble(name, first, config=None):
+        def assemble(name, first, config=None, flags=()):
             obj, raw = work / (name + ".o"), work / (name + ".bin")
             subprocess.run(["ca65", "-I", str(FIRMWARE / "src"), "--bin-include-dir", str(work),
-                            str(SOURCE / (name + ".asm")), "-o", str(obj)], check=True)
+                            *flags, str(SOURCE / (name + ".asm")), "-o", str(obj)], check=True)
             cfg = FIRMWARE / "config" / (config or ("p65_bank0.cfg" if first else "p65_bank.cfg"))
             subprocess.run(["ld65", "-C", str(cfg), str(obj), "-o", str(raw)], check=True)
             return raw.read_bytes()
 
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
-        fdc_loader = assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg")
-        (output / "FDC.hex").write_text("\n".join(bin_to_ihex(fdc_loader, 0x1800)) + "\n",
+        loader = assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg")
+        (output / "FDC.hex").write_text("\n".join(bin_to_ihex(loader, 0x1800)) + "\n",
                                         encoding="ascii")
-        fdc = assemble("p65_fdc_boot", True)
+        (work / "p65_fdcload.bin").write_bytes(
+            assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg", ["-D", "FDC_USE_BLOCK=1"]))
+        fdcload = assemble("p65_fdc_boot", True)
+        fdc = assemble("fdc", True)
+        fdctest = assemble("fdctest", True)
+        testlib = assemble("testlib", True)
+        modclient = assemble("modclient", True)
+        testdrv = assemble("testdrv", True)
         exramtest = assemble("exramtest", True)
         counter = assemble("counter", True)
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
-        for name, banks, hardware in (
-            ("HELLO", [hello], 0),
-            ("FDC", [fdc], 1),
-            ("HWTEST", [hwtest], 1),
-            ("EXRTEST", [exramtest], 1),
-            ("COUNTER", [counter], 0),
-            ("BANKDEMO", [bankdemo, assemble("bank1", False)], 0),
-            ("VGADEMO", [vgademo, assemble("vga1", False)], 2),
+        for name, banks, hardware, kind in (
+            ("HELLO", [hello], 0, "app"),
+            ("FDC", [fdc], 1, "driver"),
+            ("FDCTEST", [fdctest], 1, "app"),
+            ("FDCLOAD", [fdcload], 1, "app"),
+            ("TESTLIB", [testlib], 0, "library"),
+            ("MODCLIENT", [modclient], 0, "app"),
+            ("TESTDRV", [testdrv], 0, "driver"),
+            ("HWTEST", [hwtest], 1, "app"),
+            ("EXRTEST", [exramtest], 1, "app"),
+            ("COUNTER", [counter], 0, "app"),
+            ("BANKDEMO", [bankdemo, assemble("bank1", False)], 0, "app"),
+            ("VGADEMO", [vgademo, assemble("vga1", False)], 2, "app"),
             ("FULL512", [hello.ljust(BANK_SIZE, b"\0")] + [bytes(BANK_SIZE)] * 30
-             + [bytes(BANK_SIZE - 1) + b"\xA5"], 0),
+             + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
-            (output / (name + ".P65")).write_bytes(build_image(banks, name, 0, 0x8040,
-                                                            required_hardware=hardware))
+            options = {}
+            if name in ("FDC", "TESTLIB", "TESTDRV"):     # init, shutdown, table
+                options = {"init_address": 0x8043, "shutdown_address": 0x8046,
+                           "extension_address": 0x8049}
+            elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT"):
+                options = {"extension_address": 0x8043}
+            (output / (name + ".P65")).write_bytes(build_image(
+                banks, name, 0, 0x8040, required_hardware=hardware,
+                module_type=MODULE_TYPES[kind], **options))
 
 
 if __name__ == "__main__":

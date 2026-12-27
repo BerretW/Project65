@@ -3,6 +3,8 @@
 ; R5: loads through the kernel module manager (OS_P65_LOAD), so it validates
 ; images like XLOAD and never touches other modules' banks. Needs kernel ABI 2.
 ; Linked at $1800. No disk writes. Public entry: loader_entry=$1800.
+; Two builds: standalone FDC.hex (own 82077AA code) and FDCLOAD.P65, which
+; reads sectors through the FDC.P65 driver (kernel ABI 3).
 .setcpu "65C02"
 .segment "CODE"
 
@@ -41,8 +43,24 @@ RETRY_ORIGINAL_LBA     = $2A3B
 RETRY_FAT2             = $2A3C
 SRC_CHUNK              = $2A3D
 SRC_LEN                = $2A3E
+IMAGE_TYPE             = $2A3F          ; P65 header byte $38
 MENU_TABLE             = $2B00
 FAT_CACHE              = $3000
+; -D FDC_USE_BLOCK=1 builds the FDCLOAD.P65 client of the FDC.P65 driver.
+.ifdef FDC_USE_BLOCK
+OS_IFACE_CALL          = $FFA8
+IFACE_FLOPPY           = $10
+BLK_INFO               = 0
+BLK_READ               = 1
+BLK_STATUS             = 3
+BLK_ST_MEDIA           = 2
+BLK_F_KEEP             = 1
+BLK_ERR_NO_MEDIA       = 3
+BLK_ERR_READ           = 5
+BLK_REQ_STATUS         = 1
+BLK_REQ_LBA            = 2
+BLK_REQ_FLAGS          = 9
+.endif
 FDC_DOR                = $C0E2
 FDC_MSR                = $C0E4
 FDC_FIFO               = $C0E5
@@ -59,6 +77,7 @@ OS_P65_LOAD            = $FF9F
 loader_entry:
     jmp  loader_start
 
+.ifndef FDC_USE_BLOCK
 ; Reset the 82077AA, motor on, 500 kbps; drain IRQ status and set non-DMA mode.
 fdc_initialize:
     lda  #$FF
@@ -140,6 +159,7 @@ L_1899:
     sta  SEEK_PCN
     beq  read_boot_sector
     jmp  seek_error
+.endif
 
 ; Read boot sector; only standard 1.44 MB FAT12 geometry is accepted.
 read_boot_sector:
@@ -354,6 +374,15 @@ report_error:
     jsr  ROM_PUTS
     lda  ERROR_CODE
     jsr  ROM_PRTBYTE
+.ifdef FDC_USE_BLOCK
+    jsr  ROM_PUTNL
+finish:
+    stz  request+BLK_REQ_FLAGS  ; a request without KEEP stops the motor
+    ldx  #BLK_INFO
+    jsr  block_call
+    plp
+    rts
+.else
     jsr  ROM_PUTNL
     lda  #<msg_status
     ldx  #>msg_status
@@ -375,6 +404,7 @@ finish:
     sta  FDC_DOR
     plp
     rts
+.endif
 print_entry:
     lda  MENU_COUNT
     clc
@@ -446,6 +476,19 @@ emit_char:
 read_sector:
     jmp  retry_read
 
+.ifdef FDC_USE_BLOCK
+; A = low LBA byte; one sector into SECTOR_BUF through the block interface.
+read_sector_once_after_lda:
+    sta  request+BLK_REQ_LBA
+    lda  LBA_HI
+    sta  request+BLK_REQ_LBA+1
+    ldx  #BLK_READ
+    jsr  block_call
+    bcc  :+
+    jmp  block_error
+:
+    rts
+.else
 ; Single-sector reader. A already contains the low LBA byte.
 read_sector_once_after_lda:
     sta  DIV_LO
@@ -606,102 +649,10 @@ read_error:
     sta  ERROR_CODE
     sec
     rts
+.endif
 
-; Send one command byte; carry set on timeout. X preserved.
-fdc_send:
-    pha
-    stz  TIMEOUT_HI
-    ldy  #$00
-wait_send:
-    lda  FDC_MSR
-    and  #$C0
-    cmp  #$80
-    beq  send_ready
-    dey
-    bne  wait_send
-    dec  TIMEOUT_HI
-    bne  wait_send
-    pla
-    sec
-    rts
-send_ready:
-    pla
-    sta  FDC_FIFO
-    clc
-    rts
-
-; Read result-phase byte, not execution data.
-fdc_result:
-    stz  TIMEOUT_HI
-    ldy  #$00
-wait_result:
-    lda  FDC_MSR
-    and  #$E0
-    cmp  #$C0
-    beq  result_ready
-    dey
-    bne  wait_result
-    dec  TIMEOUT_HI
-    bne  wait_result
-    sec
-    rts
-result_ready:
-    lda  FDC_FIFO
-    clc
-    rts
-
-; Read execution-phase byte. Do not consume result if execution ended.
-fdc_data:
-    stz  TIMEOUT_HI
-    ldy  #$00
-wait_data:
-    lda  FDC_MSR
-    and  #$E0
-    cmp  #$E0
-    beq  data_ready
-    cmp  #$C0
-    beq  data_timeout
-    dey
-    bne  wait_data
-    dec  TIMEOUT_HI
-    bne  wait_data
-data_timeout:
-    sec
-    rts
-data_ready:
-    lda  FDC_FIFO
-    clc
-    rts
-fdc_results:
-    ldx  #$00
-result_loop:
-    jsr  fdc_result
-    bcs  L_1C7C
-    sta  FDC_ST0,x
-    inx
-    cpx  #$07
-    bne  result_loop
-    clc
-L_1C7C:
-    rts
-
-; Approx. 82 ms per A unit at 4 MHz.
-delay:
-    ldx  #$00
-delay_middle:
-    ldy  #$00
-delay_inner:
-    dey
-    bne  delay_inner
-    dex
-    bne  delay_middle
-    dec  a
-    bne  delay
-    rts
-
-; CONFIGURE followed by SPECIFY: FIFO and non-DMA mode.
-fdc_config_bytes:
-    .byte $13,$00,$17,$00,$03,$DF,$03
+.ifndef FDC_USE_BLOCK
+.include "fdc_core.inc65"
 
 ; READ DATA command template, patched by CHS conversion.
 read_command:
@@ -718,6 +669,7 @@ cmd_size:
     .byte $02
 cmd_eot:
     .byte $01,$1B,$FF
+.endif
 msg_heading:
     .byte "P65 FLOPPY LOADER",$0D,$0A," # NAME          SIZE (HEX)",$0D,$0A,$00
 msg_old_end:
@@ -726,8 +678,10 @@ msg_dir:
     .byte "<DIR>",$00
 msg_error:
     .byte "FDC ERROR: ",$00
+.ifndef FDC_USE_BLOCK
 msg_status:
     .byte "ST0 ST1 ST2 C H R N: ",$00
+.endif
 
 ; Store cluster and 32-bit file size in an 8-byte menu slot.
 remember_file:
@@ -927,12 +881,70 @@ retry_restore_lba:
     plp
     rts
 
+.ifdef FDC_USE_BLOCK
+; The driver masks interrupts only for the data transfer itself.
+loader_start:
+    php
+    cld
+    jmp  block_start
+
+block_start:
+    stz  ERROR_CODE
+    lda  #BLK_F_KEEP        ; the motor runs until finish
+    sta  request+BLK_REQ_FLAGS
+    ldx  #BLK_STATUS
+    jsr  block_call
+    bcc  :+
+    jsr  block_error
+    jmp  report_error
+:
+    lda  request+BLK_REQ_STATUS
+    and  #BLK_ST_MEDIA
+    bne  :+
+    lda  #$10+BLK_ERR_NO_MEDIA
+    sta  ERROR_CODE
+    jmp  report_error
+:
+    jmp  read_boot_sector
+
+; X = function. Calls the floppy driver with the request below.
+block_call:
+    lda  #<request
+    ldy  #>request
+    jsr  OS_IFACE_CALL
+    .byte IFACE_FLOPPY, 1
+    rts
+
+; A = failure. ERROR_CODE: $04 read/CRC (retried, FAT2 fallback), $10 + other
+; block errors, or MOD_ERR_* ($F0+) without a driver.
+block_error:
+    cmp  #$F0
+    bcs  :+
+    cmp  #BLK_ERR_READ
+    bne  other_error
+    lda  #$04
+    bra  :+
+other_error:
+    ora  #$10
+:
+    sta  ERROR_CODE
+    sec
+    rts
+
+request:
+    .byte 0, 0              ; unit 0, status
+    .dword 0                ; LBA
+    .byte 1                 ; sectors
+    .word SECTOR_BUF
+    .byte 0                 ; flags
+.else
 ; Interrupts stay off: the FDC polling must not be delayed.
 loader_start:
     php
     cld
     sei
     jmp  fdc_initialize
+.endif
 
 ; A = OS_P65_LOAD result. FDC failures also set ERROR_CODE.
 load_failed:
@@ -954,6 +966,15 @@ load_complete:
     lda  #<msg_loaded
     ldx  #>msg_loaded
     jsr  ROM_PUTS
+    lda  #<msg_xrun
+    ldx  #>msg_xrun
+    ldy  IMAGE_TYPE
+    cpy  #$01               ; only applications can be started
+    beq  :+
+    lda  #<msg_module
+    ldx  #>msg_module
+:
+    jsr  ROM_PUTS
     pla
     ora  #'0'               ; module IDs are 1-8
     jsr  ROM_PUTC
@@ -962,7 +983,11 @@ load_complete:
 msg_p65_error:
     .byte "P65 ERROR: ",$00
 msg_loaded:
-    .byte "CRC OK - LOADED. XRUN ",$00
+    .byte "CRC OK - LOADED. ",$00
+msg_xrun:
+    .byte "XRUN ",$00
+msg_module:
+    .byte "MODULE ",$00
 
 ; OS_P65_LOAD source for the selected file, read sector by sector along the
 ; FAT chain. The kernel validates the image and allocates its banks.
@@ -972,7 +997,12 @@ fdc_source:
 
 src_open:
     stz  SRC_CHUNK
-    jmp  cluster_read
+    jsr  cluster_read
+    bcs  :+
+    lda  SECTOR_BUF+$38
+    sta  IMAGE_TYPE
+:
+    rts
 
 ; Returns up to 128 bytes of the current sector; A=0 after the file size.
 src_read:

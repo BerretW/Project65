@@ -42,6 +42,7 @@
 MOD_SLOTS     = 8
 MOD_OWNER     = $08
 P65_ERR_IMAGE = 1
+MOD_ERR_SHUTDOWN = $F6
 
 XS_NONE      = 0            ; xs_arg results
 XS_ALL       = 1
@@ -359,12 +360,11 @@ _cmd_xload:
 @failed:
     CMP #P65_ERR_IMAGE
     jeq _shell_x_error
-    ASL A                   ; codes 2-4 have their own message
+    ASL A                   ; codes 2-7 have their own message
     TAY
     LDA xs_load_errors-4,Y
     LDX xs_load_errors-3,Y
-    JSR _acia_print_nl
-    JMP _shell_loop
+    BRA xs_print
 @serial:
     .byte "/SERIAL",0       ; _path_arg has added the slash
 
@@ -389,13 +389,24 @@ _cmd_xdel:
     jeq _shell_bad_args
     CMP #XS_ALL
     BNE xs_report
-    JSR _mod_unload_all
+    JSR _mod_unload_all     ; C=1 when a shutdown refused
+    LDA #MOD_ERR_SHUTDOWN
     BRA @done
 @one:
-    JSR _mod_delete
+    JSR _mod_unload
 @done:
-    CLC
+    BCS @failed
     JMP _shell_x_result
+@failed:
+    CMP #MOD_ERR_SHUTDOWN
+    BEQ @refused
+    LDA #<str_p65_inuse     ; active or required by another module
+    LDX #>str_p65_inuse
+    BRA xs_print
+@refused:
+    LDA #<str_p65_refused
+    LDX #>str_p65_refused
+    BRA xs_print
 
 ; A = XS_* error from xs_arg.
 xs_report:
@@ -404,10 +415,10 @@ xs_report:
     BNE :+
     LDA #<str_p65_ambiguous
     LDX #>str_p65_ambiguous
-    BRA @print
+    BRA xs_print
 :
     LDA #<str_p65_missing
-@print:
+xs_print:
     JSR _acia_print_nl
     JMP _shell_loop
 
@@ -430,7 +441,6 @@ _cmd_xtest:
     BNE _cmd_xtest
     JMP _shell_cancelled
 @confirm:
-    JSR _mod_unload_all
     JSR _ex_test
     JMP _shell_x_result
 @used:
@@ -506,6 +516,8 @@ _cmd_xinfo:
     BRA @bank
 @end:
     JSR _acia_put_newline
+    LDX os_arg1
+    JSR _mod_info           ; exported and required interfaces
     JMP _shell_loop
 
 xs_field:
@@ -545,14 +557,20 @@ xs_line:
     CLC
     ADC #'1'
     JSR _acia_putc
-    LDY #0
-@type:
-    LDA xs_app,Y
-    BEQ @banks
+    LDA #' '
+    JSR _acia_putc
+    LDA mod_type,X
+    DEC A
+    ASL A
+    ASL A
+    TAY
+@type:                      ; four characters per type
+    LDA xs_types,Y
     JSR _acia_putc
     INY
-    BRA @type
-@banks:
+    TYA
+    AND #3
+    BNE @type
     LDA mod_banks,X
     JSR _print_byte
     LDA #' '
@@ -1130,8 +1148,14 @@ str_p65_slots:    .byte "?NO FREE SLOT",0
 str_p65_banks:    .byte "?NOT ENOUGH BANKS",0
 str_p65_missing:  .byte "?NO SUCH P65",0
 str_p65_ambiguous: .byte "?AMBIGUOUS NAME",0
+str_p65_conflict: .byte "?IFACE IN USE",0
+str_p65_depend:   .byte "?MISSING IFACE",0
+str_p65_init:     .byte "?INIT FAILED",0
+str_p65_inuse:    .byte "?IN USE",0
+str_p65_refused:  .byte "?REFUSED",0
 xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
-xs_app:     .byte " APP ",0
+                  .word str_p65_conflict, str_p65_depend, str_p65_init
+xs_types:   .byte "APP DRV LIB     SVC "
 xs_all:     .byte "ALL",0
 xm_text:
 xm_exram:   .byte "EXRAM: ",0

@@ -56,7 +56,8 @@ int main(int argc, char** argv) {
             done = true; success = ok; result = text;
         });
         QByteArray sent;
-        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, BasicFull, Binary, P65 } device = Device::Hex;
+        enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, BasicFull, Binary, P65,
+                            P65Refused } device = Device::Hex;
         bool basicStarted = false;
         int frames = 0;
         bool holdP65 = false;
@@ -86,6 +87,10 @@ int main(int argc, char** argv) {
                     if (++frames == 1) firstFrame = data;
                     if (!holdP65) response = frames == 1 ? "\x15" : "\x06";
                 }
+            } else if (device == Device::P65Refused) {
+                if (data == "XLOAD SERIAL\r") response = "XLOAD SERIAL\r\nC";
+                else if (data == QByteArray(1, '\x04')) response = "\x06" "?MISSING IFACE\r\n> ";
+                else if (data.size() == 133) response = "\x06";
             } else if (device == Device::Basic) {
                 if (data == "\r") {
                     response = "\r\nBASIC> ";
@@ -115,6 +120,10 @@ int main(int argc, char** argv) {
         cancel->click();
         require(done && !success && result.contains("cancelled") && sent.endsWith("\x18\x18"),
                 "P65 cancellation sends two CAN bytes");
+        done = false; sent.clear(); holdP65 = false; device = Device::P65Refused;
+        require(uploader.startUpload(p65Path), "start refused P65");
+        require(waitFor([&] { return done; }) && !success && result.contains("?MISSING IFACE"),
+                "P65 load error after the transfer is reported");
         done = false; sent.clear(); device = Device::Hex;
         const auto hex = fixture(directory, "program.hex", ":01300000606F\n:00000001FF\n");
         require(uploader.startUpload(hex), "start HEX");

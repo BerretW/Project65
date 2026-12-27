@@ -54,9 +54,9 @@ profile and `0` in the EXRAM profile. Disabling VFS preserves its fixed
 jump-table addresses; its calls return carry set rather than shifting later
 entries. Disabling `PACK` removes that shell command and its compaction code.
 
-All options fit together in the standard profile. With EXRAM, the resident
-module manager leaves no room for `RENUM` together with `AUTO`, VFS and `PACK`,
-so profile D builds without `RENUM`; it still fits if VFS or `PACK` is off.
+All options fit together in the standard profile. With EXRAM, the module
+manager leaves no room for `RENUM` at all, and `AUTO` fits only when VFS or
+`PACK` is off, so profile D builds without both.
 Free ROM of each build is measured with [rom_report.py](../tools/rom_report.py);
 current numbers are in the
 [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
@@ -97,7 +97,7 @@ read-enable and data bus in the schematic; do not populate both devices together
 The default firmware is unchanged. The EXRAM profile retains BASIC,
 Intel HEX, RAMDisk and BASIC SD commands. Optional `AUTO`, `PACK`, VFS and
 `RENUM` are off unless requested; `build_appartus.bat D` enables all of them
-except `RENUM`. From the repository root, run in PowerShell:
+except `AUTO` and `RENUM`. From the repository root, run in PowerShell:
 
 ```powershell
 $env:P65_ENABLE_EXRAM = '1'
@@ -110,15 +110,17 @@ In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
 filename. All firmware profiles use the Rockwell R6551 at 19200 baud,
 8N1. The driver polls TDRE before writing each byte.
 
-Up to eight P65 version 2 programs stay resident, each in its own banks:
+Up to eight P65 version 2 modules stay resident, each in its own banks:
+applications, and [drivers, libraries and services](../docs/p65/P65_MODULE_GUIDE.md)
+with interfaces and dependencies:
 
 | Command | Effect |
 |---|---|
-| `XLOAD filename.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot |
+| `XLOAD filename.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot and run init |
 | `XLIST` | ID, type, bank count and name of every module |
-| `XRUN [id\|name]` | run a module (default: the last loaded); it stays resident |
-| `XDEL id\|name\|ALL` | remove one or all modules |
-| `XINFO [id\|name]` | current and detected bank count, then the list or one module in detail |
+| `XRUN [id\|name]` | run an application (default: the last loaded); it stays resident |
+| `XDEL id\|name\|ALL` | shut down and remove one or all modules; `?IN USE` while another module needs it |
+| `XINFO [id\|name]` | current and detected bank count, then the list or one module in detail with its interfaces |
 | `XMAP` | capacity, current bank, free and used counts and the [owner of every bank](../docs/p65/EXRAM_KERNEL_API.md#bank-map-xmap) |
 | `XBANK n` | select a bank (decimal, 0–7 or 0–31) |
 | `XTEST` | erase and test all banks; refused with `?EXRAM IN USE` while any bank is owned |
@@ -139,8 +141,8 @@ them. See the [EXRAM API](../docs/p65/EXRAM_KERNEL_API.md),
 
 At 4 MHz, all AppartusOS images are 16 KiB. The standard build leaves 5459
 bytes between the end of RODATA and the jump table at `$FF00`. The compact
-EXRAM build leaves 2268 bytes there and profile D 811. The EXRAM jump table
-ends at `$FFA4`. EXRAM profile BSS ends at `$1534` (compact) or `$158B`
+EXRAM build leaves 1237 bytes there and profile D 90. The EXRAM jump table
+ends at `$FFAD`. EXRAM profile BSS ends at `$154C` (compact) or `$1596`
 (profile D), below application working RAM at `$1800`. No new zero-page
 locations are reserved; the loader borrows shell pointers while it owns the
 command. Calls into modules use the page-1 stack, not the software stack. Bank

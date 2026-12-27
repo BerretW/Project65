@@ -28,7 +28,7 @@ echo Profily AppartusOS:
 echo   A - Standardni AppartusOS
 echo   B - EXRAM / P65 (kompaktni)
 echo   C - EXRAM / P65 + VFS (HW test)
-echo   D - EXRAM / P65 (vsechny volitelne funkce krome RENUM)
+echo   D - EXRAM / P65 (vsechny volitelne funkce krome AUTO a RENUM)
 choice /c ABCD /n /m "Vyberte profil [A-D]: "
 if errorlevel 4 goto :profile_choice_d
 if errorlevel 3 goto :profile_choice_c
@@ -84,9 +84,9 @@ set "P65_ENABLE_RENUM=0"
 goto :profile_selected
 
 :profile_exram_full
-set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce krome RENUM)"
+set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce krome AUTO a RENUM)"
 set "P65_ENABLE_EXRAM=1"
-set "P65_ENABLE_AUTO=1"
+set "P65_ENABLE_AUTO=0"
 set "P65_ENABLE_VFS=1"
 set "P65_ENABLE_PACK=1"
 set "P65_ENABLE_RENUM=0"
@@ -108,9 +108,9 @@ if not "%P65_CPU_MHZ%"=="2" if not "%P65_CPU_MHZ%"=="4" if not "%P65_CPU_MHZ%"==
     exit /b 1
 )
 REM ROM feature switches: EXRAM and RENUM are off in the default image. The
-REM EXRAM image leaves AUTO, VFS and PACK out unless they are requested; all three
-REM fit together with EXRAM, but RENUM no longer does. ld65 stops the build if
-REM the ROM ever overflows.
+REM EXRAM image leaves AUTO, VFS and PACK out unless they are requested. RENUM
+REM no longer fits with EXRAM, and AUTO only without VFS or PACK. ld65 stops the
+REM build if the ROM ever overflows.
 if not defined P65_ENABLE_RENUM set P65_ENABLE_RENUM=0
 if not defined P65_ENABLE_EXRAM set P65_ENABLE_EXRAM=0
 if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (
@@ -120,7 +120,7 @@ if not "%P65_ENABLE_EXRAM%"=="0" if not "%P65_ENABLE_EXRAM%"=="1" (
 set "EXRAM_OBJECTS="
 set "OPTIONAL_DEFAULT=1"
 if "%P65_ENABLE_EXRAM%"=="1" (
-    set "EXRAM_OBJECTS=appartus_exram.o appartus_p65.o"
+    set "EXRAM_OBJECTS=appartus_exram.o appartus_p65.o appartus_modsys.o"
     set "OPTIONAL_DEFAULT=0"
 )
 if not defined P65_ENABLE_AUTO set "P65_ENABLE_AUTO=%OPTIONAL_DEFAULT%"
@@ -251,6 +251,8 @@ if "%P65_ENABLE_EXRAM%"=="1" (
     if errorlevel 1 ( echo CHYBA: ca65 appartus_exram.asm & goto :build_failed )
     ca65 --cpu 65c02 os\appartus_p65.asm -o "%WORK%\appartus_p65.o" -l "%WORK%\appartus_p65.lst"
     if errorlevel 1 ( echo CHYBA: ca65 appartus_p65.asm & goto :build_failed )
+    ca65 --cpu 65c02 os\appartus_modsys.asm -o "%WORK%\appartus_modsys.o" -l "%WORK%\appartus_modsys.lst"
+    if errorlevel 1 ( echo CHYBA: ca65 appartus_modsys.asm & goto :build_failed )
 )
 
 cd /d "%WORK%" || goto :build_failed

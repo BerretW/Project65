@@ -4,24 +4,29 @@ Version 2 bank numbers are logical: the loader places the banks anywhere in
 EXRAM. See docs/p65/P65_FILE_FORMAT.md.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import struct
 import zlib
 
 MAGIC = b"P65C"
 FORMAT_VERSION = 2
-KERNEL_ABI_VERSION = 2
+KERNEL_ABI_VERSION = 3
+PLAIN_APP_ABI_VERSION = 2  # an APP without module fields also runs on ABI 2
 HEADER_SIZE = 64
 BANK_SIZE = 0x4000
 BANK_COUNT_MAX = 32
 IMAGE_SIZE_MAX = BANK_SIZE * BANK_COUNT_MAX
 FLAGS_MASK = 0
 HARDWARE_MASK = 0x3F
-MODULE_APP = 1  # reserved: 2 DRIVER, 3 LIBRARY, 4 BASIC_EXT, 5 SERVICE
+MODULE_APP = 1
+MODULE_DRIVER = 2
+MODULE_LIBRARY = 3
+MODULE_SERVICE = 5  # 4 is reserved for BASIC_EXT
+MODULE_TYPES = {"app": MODULE_APP, "driver": MODULE_DRIVER,
+                "library": MODULE_LIBRARY, "service": MODULE_SERVICE}
 MODULE_INTERFACE_VERSION = 1
-# Header $38-$3F: type, interface version, init, shutdown, extension table.
-# Only plain applications exist so far, so the addresses must be zero.
-MODULE_FIELDS = bytes((MODULE_APP, MODULE_INTERFACE_VERSION)) + bytes(6)
+EXTENSION_TABLE_VERSION = 1
+INTERFACES_MAX = 8
 
 
 @dataclass(frozen=True)
@@ -35,6 +40,52 @@ class P65Header:
     image_crc32: int
     required_hardware: int
     name: str
+    module_type: int = MODULE_APP
+    init_address: int = 0
+    shutdown_address: int = 0
+    extension_address: int = 0
+    exports: tuple = ()  # (id, version, bank, address)
+    requires: tuple = ()  # (id, minimum version)
+
+
+def _inside(bank, address, image_size):
+    offset = bank * BANK_SIZE + address - 0x8000
+    return 0x8000 <= address <= 0xBFFF and HEADER_SIZE <= offset < image_size
+
+
+def _decode_table(image, address):
+    """Decode the extension table at a bank 0 address; 0 means there is none."""
+    if not address:
+        return (), ()
+    offset = address - 0x8000
+    error = ValueError("Invalid P65 module extension table.")
+    if offset + 3 > min(len(image), BANK_SIZE):
+        raise error
+    version, export_count, require_count = image[offset:offset + 3]
+    end = offset + 3 + 5 * export_count + 2 * require_count
+    if (version != EXTENSION_TABLE_VERSION or export_count > INTERFACES_MAX
+            or require_count > INTERFACES_MAX or end > min(len(image), BANK_SIZE)):
+        raise error
+    position = offset + 3
+    exports = []
+    for _ in range(export_count):
+        exports.append(struct.unpack_from("<BBBH", image, position))
+        position += 5
+    requires = []
+    for _ in range(require_count):
+        requires.append(struct.unpack_from("<BB", image, position))
+        position += 2
+    for entries in (exports, requires):
+        previous = 0
+        for entry in entries:
+            if not previous < entry[0] < 0xFF or not entry[1]:
+                raise ValueError("P65 interface IDs must be 1-254, ascending, "
+                                 "with non-zero versions.")
+            previous = entry[0]
+    for _, _, bank, target in exports:
+        if bank >= BANK_COUNT_MAX or not _inside(bank, target, len(image)):
+            raise ValueError("P65 exported routine is outside the image.")
+    return tuple(exports), tuple(requires)
 
 
 def _crc32_image(image):
@@ -89,11 +140,16 @@ def _decode_header(image):
         raise ValueError("P65 application name is not printable ASCII.") from error
     if any(not 32 <= ord(ch) < 127 for ch in name):
         raise ValueError("P65 application name is not printable ASCII.")
-    if image[0x38:HEADER_SIZE] != MODULE_FIELDS:
-        raise ValueError("Unsupported P65 module type, interface or reserved fields.")
+    module_type, interface_version, init, shutdown, table = struct.unpack_from(
+        "<BBHHH", image, 0x38)
+    if module_type not in MODULE_TYPES.values() or interface_version != MODULE_INTERFACE_VERSION:
+        raise ValueError("Unsupported P65 module type or interface version.")
+    if any(value and not _inside(0, value, image_size) for value in (init, shutdown, table)):
+        raise ValueError("P65 init, shutdown or extension table address is outside bank 0.")
 
     return P65Header(flags, bank_count, image_size, entry_bank, entry_address,
-                     minimum_abi, image_crc32, required_hardware, name)
+                     minimum_abi, image_crc32, required_hardware, name,
+                     module_type, init, shutdown, table)
 
 
 def parse_image(image):
@@ -104,12 +160,19 @@ def parse_image(image):
         raise ValueError("P65 file length does not match the declared image size.")
     if _crc32_image(image) != header.image_crc32:
         raise ValueError("P65 image CRC32 mismatch.")
-    return header
+    exports, requires = _decode_table(image, header.extension_address)
+    return replace(header, exports=exports, requires=requires)
 
 
 def build_image(banks, name, entry_bank, entry_address,
-                minimum_abi=KERNEL_ABI_VERSION, required_hardware=0, flags=0):
-    """Build a P65 v2 image from ordered bank files with 64 bytes reserved in bank 0."""
+                minimum_abi=None, required_hardware=0, flags=0,
+                module_type=MODULE_APP, init_address=0, shutdown_address=0,
+                extension_address=0):
+    """Build a P65 v2 image from ordered bank files with 64 bytes reserved in bank 0.
+
+    The extension table (interfaces and dependencies) is part of bank 0;
+    extension_address points at it.
+    """
     banks = [bytes(bank) for bank in banks]
     if not banks or len(banks) > BANK_COUNT_MAX:
         raise ValueError("Provide between 1 and 32 bank files.")
@@ -123,6 +186,15 @@ def build_image(banks, name, entry_bank, entry_address,
         raise ValueError("P65 v2 does not define any flags.")
     if not 0 <= required_hardware <= 0xFFFFFFFF or required_hardware & ~HARDWARE_MASK:
         raise ValueError("Required hardware contains undefined bits.")
+    if module_type not in MODULE_TYPES.values():
+        raise ValueError("Unsupported P65 module type.")
+    if any(not 0 <= value <= 0xFFFF for value in (init_address, shutdown_address,
+                                                  extension_address)):
+        raise ValueError("Module addresses must fit in 16 bits.")
+    if minimum_abi is None:
+        plain = module_type == MODULE_APP and not (init_address or shutdown_address
+                                                   or extension_address)
+        minimum_abi = PLAIN_APP_ABI_VERSION if plain else KERNEL_ABI_VERSION
     if not 0 <= minimum_abi <= 0xFF:
         raise ValueError("Minimum ABI version must fit in one byte.")
     if not 0 <= entry_bank < BANK_COUNT_MAX:
@@ -152,7 +224,8 @@ def build_image(banks, name, entry_bank, entry_address,
     if any(not 32 <= byte < 127 for byte in encoded_name) or len(encoded_name) > 31:
         raise ValueError("Application name must fit in 31 printable ASCII bytes.")
     image[0x18:0x38] = encoded_name.ljust(32, b"\0")
-    image[0x38:HEADER_SIZE] = MODULE_FIELDS
+    struct.pack_into("<BBHHH", image, 0x38, module_type, MODULE_INTERFACE_VERSION,
+                     init_address, shutdown_address, extension_address)
 
     checksum = _crc32_image(image)
     struct.pack_into("<I", image, 0x10, checksum)

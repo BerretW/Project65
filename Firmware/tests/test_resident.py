@@ -509,31 +509,31 @@ def test_invalid_images(machine, apps):
         (patched(good, 4, 3), b"?EXRAM"),
         (patched(good, 6, 1), b"?EXRAM"),
         (patched(good, 7, 2), b"?EXRAM"),
-        (patched(good, 12, 3), b"?EXRAM"),
-        (patched(good, 13, 0, 0x80), b"?EXRAM"),        # entry inside the header
-        (patched(good, 13, 0, 0x70), b"?EXRAM"),
-        (patched(good, 12, 2, 200, 0x80), b"?EXRAM"),   # past the image end
-        (patched(good, 15, 3), b"?EXRAM"),
+        (patched(good, 15, 4), b"?EXRAM"),              # newer kernel ABI
         (patched(good, 20, 0x04), b"?EXRAM"),           # no audio hardware
         (patched(good, 24, 0x1B), b"?EXRAM"),
-        (patched(good, 56, 2), b"?EXRAM"),              # DRIVER: not implemented
+        (patched(good, 56, 4), b"?EXRAM"),              # BASIC_EXT: reserved
         (patched(good, 57, 2), b"?EXRAM"),
-        (patched(good, 58, 0x40), b"?EXRAM"),
-        (patched(good, 63, 1), b"?EXRAM"),
     ]
     for data, message in cases:
         machine.rejected(data, message)
         assert machine.snapshot(1, 2) == before, data[:64]
     assert machine.peek(machine.bank_address) == [9]
-    # A wrong CRC deep in the last bank releases only the new banks.
-    bad = good[:-1] + bytes((good[-1] ^ 1,))
-    start(machine.studio)
-    for i in range(0, len(bad), 128):
-        assert machine.send(frame((i // 128 + 1) & 255, bad[i:i + 128])) == b"\x06", i
-    result = machine.finish(machine.send(b"\x04"))
-    assert result.startswith(b"\x18\x18") and b"?EXRAM" in result, result
-    assert machine.snapshot(1, 2) == before
-    assert machine.peek(machine.bank_address) == [9]
+    # Entry, init and table addresses and the CRC are checked after loading;
+    # a bad one releases only the new banks.
+    for bad in (good[:-1] + bytes((good[-1] ^ 1,)),
+                patched(good, 12, 3),                   # bank outside the image
+                patched(good, 13, 0, 0x80),             # entry inside the header
+                patched(good, 13, 0, 0x70),
+                patched(good, 12, 2, 200, 0x80),        # past the image end
+                patched(good, 58, 0x40), patched(good, 63, 1)):
+        start(machine.studio)
+        for i in range(0, len(bad), 128):
+            assert machine.send(frame((i // 128 + 1) & 255, bad[i:i + 128])) == b"\x06", i
+        result = machine.finish(machine.send(b"\x04"))
+        assert b"\x18\x18?EXRAM" in result, result
+        assert machine.snapshot(1, 2) == before, bad[:64]
+        assert machine.peek(machine.bank_address) == [9]
     machine.command("XRUN KEEP", b"K1EXRAM OK")
     machine.command("XDEL ALL")
 

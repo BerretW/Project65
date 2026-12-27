@@ -186,11 +186,16 @@ BANK_OWNER_BASIC   = $03  ; reserved for BankBASIC
 BANK_OWNER_RAMDISK = $04
 BANK_OWNER_APP     = $10  ; first of $10-$FF, free for applications
 
-; Resident modules (EXRAM build only). See docs/p65/P65_APPLICATION_ABI.md.
-P65_KERNEL_ABI     = 2
+; Resident modules (EXRAM build only). See docs/p65/P65_APPLICATION_ABI.md and
+; docs/p65/P65_MODULE_GUIDE.md.
+P65_KERNEL_ABI     = 3
 MOD_SLOTS          = 8    ; module IDs are 1-8
 MOD_OWNER          = $08  ; module ID n owns its banks as $08+n-1
-P65_TYPE_APP       = 1    ; reserved: 2 DRIVER, 3 LIBRARY, 4 BASIC_EXT, 5 SERVICE
+P65_TYPE_APP       = 1
+P65_TYPE_DRIVER    = 2
+P65_TYPE_LIBRARY   = 3
+P65_TYPE_BASIC_EXT = 4    ; reserved, refused by the loader
+P65_TYPE_SERVICE   = 5
 
 ; JSR OS_MOD_CALL / .byte module (0 = current), logical bank / .addr target
 ; A, X, Y and flags pass to the target and back; OS_ZP_OSPTR is clobbered.
@@ -201,16 +206,65 @@ OS_MOD_BANK        = $FF9C
 ; A/X=source table (flags, open, read, close) -> A=module ID, C=1 A=P65_ERR_*.
 OS_P65_LOAD        = $FF9F
 OS_MOD_CURRENT     = $FFA2  ; A=running module ID, 0 = none
+; A=interface ID, Y=minimum version -> C=0, X=module ID, A=version of the one
+; resident provider; C=1, A=MOD_ERR_IFACE. Clobbers Y, OS_ZP_OSPTR.
+OS_IFACE_FIND      = $FFA5
+; JSR OS_IFACE_CALL / .byte interface ID, minimum version
+; Like OS_MOD_CALL, with the provider resolved anew on every call. A missing
+; provider returns C=1, A=MOD_ERR_IFACE; X and Y unchanged.
+OS_IFACE_CALL      = $FFA8
+; X=module ID: run its shutdown and remove it. C=0 done; C=1, A=MOD_ERR_*.
+OS_MOD_UNLOAD      = $FFAB
+
+; Block device interface, version 1 (IDs $10-$1F; $10 = floppy drive 0).
+; X = function, A/Y = request address. C=0, A=0 done; C=1, A = BLK_ERR_*.
+; Request and buffer must be in fixed RAM $0200-$7FFF.
+IFACE_FLOPPY       = $10
+BLK_INFO           = 0    ; buffer: sector size .word, sectors .dword, flags, 0
+BLK_READ           = 1
+BLK_WRITE          = 2
+BLK_STATUS         = 3    ; sets request status byte
+BLK_RESET          = 4    ; reset and recalibrate
+BLK_REQ_UNIT       = 0
+BLK_REQ_STATUS     = 1
+BLK_REQ_LBA        = 2    ; .dword
+BLK_REQ_COUNT      = 6
+BLK_REQ_BUFFER     = 7    ; .word
+BLK_REQ_FLAGS      = 9
+BLK_REQ_SIZE       = 10
+BLK_F_KEEP         = $01  ; flags: keep the motor on for a following request
+BLK_ST_READY       = $01
+BLK_ST_MEDIA       = $02
+BLK_ST_WP          = $04
+BLK_INFO_RO        = $01
+BLK_INFO_REMOVABLE = $02
+BLK_ERR_REQUEST    = 1    ; bad function, count or address
+BLK_ERR_UNSUPPORTED = 2
+BLK_ERR_NO_MEDIA   = 3
+BLK_ERR_TIMEOUT    = 4
+BLK_ERR_READ       = 5    ; CRC or missing sector
+BLK_ERR_RANGE      = 6
+BLK_ERR_PROTECTED  = 7
+BLK_ERR_ABSENT     = 8    ; no such unit
 
 MOD_ERR_ID         = $F0  ; no such module
 MOD_ERR_BANK       = $F1  ; logical bank outside the module
 MOD_ERR_ENTRY      = $F2  ; target outside $8000-$BFFF
+MOD_ERR_IFACE      = $F3  ; no provider for the interface and version
+MOD_ERR_INUSE      = $F4  ; module is on the call chain
+MOD_ERR_DEPEND     = $F5  ; another module requires it
+MOD_ERR_SHUTDOWN   = $F6  ; its shutdown refused
+MOD_ERR_BUSY       = $F7  ; called from init, shutdown or a loader source
 
 P65_SOURCE_PADDED  = $80  ; flags: ignore bytes past the declared size
 P65_ERR_IMAGE      = 1    ; invalid image, hardware or source error
 P65_ERR_LEGACY     = 2    ; version 1 image
 P65_ERR_SLOTS      = 3    ; all slots used
 P65_ERR_BANKS      = 4    ; not enough free banks
+P65_ERR_CONFLICT   = 5    ; an exported interface is already provided
+P65_ERR_DEPEND     = 6    ; a required interface is missing
+P65_ERR_INIT       = 7    ; init returned C=1
+P65_ERR_BUSY       = 8    ; loading or shutting down a module already
 
 ; ============================================================
 ; Part 3 – OS zero page variable addresses

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "p65/fdc.hpp"
 #include "p65/gal.hpp"
 #include "p65/pga_sd_service.hpp"
 #include "p65/w65c02.hpp"
@@ -216,6 +217,8 @@ public:
     std::span<const std::uint8_t> exram() const { return exram_; }
     bool loadExram(std::span<const std::uint8_t> bytes);
     void resetExramBank() { exramBank_ = 0; }
+    // Optional floppy controller at $C0E0 (V11 boards); disconnected by default.
+    Fdc82077& fdc() { return fdc_; }
     const IoDeviceMap& ioDeviceMap() const { return ioDeviceMap_; }
     std::optional<std::uint8_t> picoVgaSlot() const { return ioDeviceMap_.picoVgaSlot; }
     std::optional<std::uint16_t> ioBase() const;
@@ -260,6 +263,7 @@ private:
     BoardAcia acia_;
     BoardVia via1_, via2_;
     BoardPicoVga pico_;
+    Fdc82077 fdc_;
     GalConfiguration gal_;
     std::optional<std::uint16_t> ioBase_;
     std::array<GalSelects, 512> galDecodeTable_{};
@@ -277,6 +281,9 @@ private:
     void updateGalTable();
     void updateIoBase();
     bool picoVgaSelected(std::uint16_t address, bool ioSelected) const;
+    bool fdcSelected(std::uint16_t address) const {
+        return fdc_.connected() && (address & 0xfff8) == 0xc0e0;
+    }
     std::size_t exramOffset(std::uint16_t address) const {
         return (std::size_t(exramBank_) * exramBankSize + (address - 0x8000)) % exram_.size();
     }

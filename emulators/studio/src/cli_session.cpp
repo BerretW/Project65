@@ -222,6 +222,27 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
             throw std::invalid_argument("Expected a root FAT path such as /GAME.P65.");
         machine.addVolatileSdFile(target, bytes);
         out << ",\"bytes_written\":" << image.size;
+    } else if (name == "fdc") {
+        const auto action = token(in);
+        if (action == "on" || action == "off") {
+            endArguments(in);
+            machine.fdc().connect(action == "on");
+        } else if (action == "insert") {
+            auto image = readFile(remainingPath(in), p65::Fdc82077::imageSize);
+            machine.fdc().insert(std::move(image));
+        } else if (action == "eject") {
+            endArguments(in);
+            machine.fdc().insert({});
+        } else if (action == "wp") {
+            const auto value = number(token(in), 10, 1);
+            endArguments(in);
+            machine.fdc().setWriteProtected(value != 0);
+        } else if (action == "fail") {
+            const auto lba = number(token(in), 10, 2879);
+            const auto count = number(token(in), 10, 255);
+            endArguments(in);
+            machine.fdc().failReads(static_cast<std::uint32_t>(lba), static_cast<unsigned>(count));
+        } else throw std::invalid_argument("Expected fdc on|off|insert PATH|eject|wp 0|1|fail LBA COUNT");
     } else if (name == "read-bank") {
         if (!machine.exramEnabled()) throw std::invalid_argument("EXRAM is not enabled.");
         const auto bank = number(token(in), 10, p65::Board::exramBankCount - 1);

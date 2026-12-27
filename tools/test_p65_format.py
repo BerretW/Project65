@@ -37,7 +37,7 @@ class P65FormatTests(unittest.TestCase):
         image = one_bank()
         for offset, value in ((0, ord("X")), (4, 3), (5, 63), (6, 1),
                               (7, 2), (0x0C, 1), (0x0D, 0x00),
-                              (0x14, 0x40), (0x38, 2), (0x39, 2), (0x3A, 1),
+                              (0x14, 0x40), (0x38, 4), (0x39, 2), (0x3A, 1),
                               (0x3F, 1)):
             damaged = bytearray(image)
             damaged[offset] = value
@@ -58,6 +58,30 @@ class P65FormatTests(unittest.TestCase):
         legacy[4] = 1
         with self.assertRaisesRegex(ValueError, "version 1"):
             parse_image(legacy)
+
+    def test_module_type_and_extension_table(self):
+        def build(table, **kwargs):
+            bank = bytes(HEADER_SIZE) + b"\x18\x60" + table  # CLC; RTS, table at $8042
+            return build_image([bank], "DRV", 0, 0x8040, module_type=2,
+                               init_address=0x8040, extension_address=0x8042, **kwargs)
+
+        table = bytes((1, 2, 1, 0x10, 1, 0, 0x40, 0x80, 0x1F, 2, 0, 0x41, 0x80, 0x40, 1))
+        header = parse_image(build(table))
+        self.assertEqual((header.module_type, header.init_address, header.minimum_abi),
+                         (2, 0x8040, 3))
+        self.assertEqual(header.exports, ((0x10, 1, 0, 0x8040), (0x1F, 2, 0, 0x8041)))
+        self.assertEqual(header.requires, ((0x40, 1),))
+        for damaged in (bytes((2, 0, 0)),                           # table version
+                        bytes((1, 9, 0)) + bytes(45),               # too many exports
+                        bytes((1, 1, 0, 0x10, 0, 0, 0x40, 0x80)),   # version 0
+                        bytes((1, 0, 2, 0x40, 1, 0x40, 1)),         # duplicate ID
+                        bytes((1, 1, 0, 0x10, 1, 1, 0x40, 0x80)),   # target outside
+                        bytes((1, 1, 0, 0x10, 1, 0, 0x10, 0x80)),   # header as code
+                        bytes((1, 1, 0, 0x10, 1))):                 # truncated
+            with self.subTest(table=damaged), self.assertRaises(ValueError):
+                build(damaged)
+        with self.assertRaisesRegex(ValueError, "outside bank 0"):
+            build_image([bytes(HEADER_SIZE) + b"x"], "DRV", 0, 0x8040, shutdown_address=0x9000)
 
     def test_transport_padding_is_not_part_of_image(self):
         with self.assertRaisesRegex(ValueError, "file length"):

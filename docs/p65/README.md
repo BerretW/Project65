@@ -2,7 +2,8 @@
 
 - [Vývoj bankovaných her](P65_GAME_DEVELOPMENT.md) – ukázky, linker a spuštění.
 - [Formát souboru `.P65`](P65_FILE_FORMAT.md) – hlavička verze 2 s logickými bankami a packer.
-- [Aplikační ABI](P65_APPLICATION_ABI.md) – rezidentní moduly, životní cyklus, volání mezi bankami, zdroje nahrávání a plán dalších typů modulů.
+- [Aplikační ABI](P65_APPLICATION_ABI.md) – rezidentní moduly, životní cyklus, volání mezi bankami, zdroje nahrávání a typy modulů.
+- [Systémové moduly](P65_MODULE_GUIDE.md) – ovladače, knihovny a služby: rozhraní, závislosti, init/shutdown, blokové zařízení a disketový ovladač `FDC.P65`.
 - [EXRAM kernel API](EXRAM_KERNEL_API.md) – registry a služby firmware.
 - [Správa paměti EXRAM](EXRAM_MEMORY_MANAGEMENT.md) – vlastnictví bank; alokátor, kopírování, až 8 rezidentních programů (`XLIST`, `XDEL`), mapa bank (`XMAP`) a RAMDisk v EXRAM jsou hotové, BankBASIC zatím ne.
 - [Sériové nahrávání](P65_SERIAL_UPLOAD.md) – Studio, XMODEM a hardwarové požadavky.

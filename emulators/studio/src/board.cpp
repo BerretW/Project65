@@ -979,6 +979,7 @@ std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) return acia_.peek(offset);
         if (slotSelected(ioDeviceMap_.viaSlot, a)) return via2_.peek(offset);
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return irqEncoded();
+        if (fdcSelected(a)) return fdc_.peek(offset);
         if (picoVgaSelected(a, true)) return pico_.peek(a);
         return std::nullopt;
     }
@@ -1010,6 +1011,7 @@ std::uint8_t Board::read(std::uint16_t a) {
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) return acia_.read(offset);
         if (slotSelected(ioDeviceMap_.viaSlot, a)) return via2_.read(offset);
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return irqEncoded();
+        if (fdcSelected(a)) return fdc_.read(offset);
         if (picoVgaSelected(a, true)) return pico_.read(a);
         return 0xff;
     }
@@ -1042,6 +1044,7 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) { acia_.write(offset, v); return; }
         if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); return; }
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return;
+        if (fdcSelected(a)) { fdc_.write(offset, v); return; }
         if (!picoVgaSelected(a, true)) return;
         pico_.write(a, v);
         auto event = pico_.takeSpriteEvent();
