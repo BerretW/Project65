@@ -47,7 +47,7 @@ probe SD just to open a legacy RAM name. XLOAD SERIAL remains special;
 the existing SD path shorthand can be retained during migration. The
 canonical path is the common interface for all new operations.
 
-### 2.1 Filename target: 12.3 (approved, not implemented)
+### 2.1 Filename target: 12.3 (RAMDisk implemented; SD and FAT12 pending)
 
 The next migration replaces the earlier 8.3 RAMDisk plan. VFS clients use
 a basename of 1–12 ASCII characters and an optional extension of 1–3
@@ -58,14 +58,22 @@ request ABI. Backend-specific limitations must return an explicit error
 until implemented. P65 module identities (as distinct from filenames) are
 not enlarged by this change.
 
-- **RAMDisk:** retain sixteen entries, version the format and account for
-  four additional base characters and three extension characters per entry
-  (112 bytes of additional metadata if using a side table). Recalculate
-  the data/metadata boundary and `mem_top` for both banked and internal disks.
-  Validate length and dot placement before find, save, delete, run or pack;
-  ensure the old eight-character prefix cannot match a longer filename.
-  Never autoformat an old recognized layout: report incompatibility, and
-  require an explicit FORMAT after a backup or a tested conversion.
+- **RAMDisk (external BASIC kernel):** sixteen entries, AP3S/AP3X format,
+  128-byte suffix table at $7E70–$7EEF (eight name bytes per entry, stored
+  as eight columns of sixteen slots). The original header, directory and
+  entry offsets are unchanged. The internal disk has 7792 bytes of data
+  ($6000–$7E6F); EXRAM capacity and the $7E00 GO/BASIC high-water mark are
+  unchanged. RUN must end at or below $7E70 in banked mode. Names use
+  printable FAT short-name-safe ASCII (including tilde aliases, no spaces),
+  normalized to uppercase.
+  Bare and qualified VFS paths, shell SAVE/DEL/RUN, DIR and BASIC binary
+  RAM SAVE/LOAD support the same names. OS_RD_FIND gives the original
+  directory entry, not a contiguous 16-byte name; use VFS READDIR for the
+  full name. AP2 and APOS recognized on boot are refused without formatting.
+  Back up before upgrading and explicitly FORMAT after upgrade; EXRAM's
+  volatile ownership/map still cannot survive a hardware reset. Downgrading
+  to AP2 is not a supported conversion. Legacy ROM profiles keep AP2/APOS
+  and their eight-character behavior unchanged.
 - **SD:** the PicoVGA service and the Studio2 equivalent currently enforce
   short names. Implement and verify VFAT long filename support at both
   ends, including the FatFs configuration, protocol path validation,

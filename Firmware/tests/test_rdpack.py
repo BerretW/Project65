@@ -50,7 +50,7 @@ class Pack:
         """Directory entries by slot, without the storage page."""
         image = self.disk.header()
         entries = [image[0x10 + 16 * i:0x20 + 16 * i] for i in range(16)]
-        return image[:5], [e[:13] + e[15:] for e in entries]
+        return image[:5], [e[:13] + e[15:] for e in entries], (self.disk.read(0x7e70,128) if self.disk.ap3 else b"")
 
     def delete(self, files, *names):
         for name in names:

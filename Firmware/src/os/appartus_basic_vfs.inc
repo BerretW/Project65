@@ -1,5 +1,5 @@
 ; Native BASIC text files use the common VFS. Bare and RAM:/ names retain
-; the old binary RAMDisk format until native RAM VFS writes/12.3 migration.
+; the binary RAMDisk program format; AP3 allows 12.3 filenames.
 ; All mutable state belongs to this foreground application.
 .segment "BSS"
 host_io_pos: .res 1
@@ -47,6 +47,14 @@ _bas_native_file_name:
     LDA #>bas_name
     STA os_ptr+1
 @validate:
+    ; The AP3 kernel validates complete 12.3 names itself. Retain the AP2
+    ; limit when this same BASIC.P65 runs against an older kernel.
+    LDA RD_EXRAM_HDR+2
+    CMP #'3'
+    BNE :+
+    CLC
+    RTS
+:
     LDY #0
 @ram_char:
     LDA (os_ptr),Y

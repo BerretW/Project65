@@ -20,7 +20,7 @@
 .import _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live, _fgetc
 .import _sd_open, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
-.import _rdw_open, _rdw_write, _rd_dir_next, _rd_check
+.import _rdw_open, _rdw_write, _rd_dir_next, _rd_check, _rd_name_valid
 .import _sd_readdir
 .import _sd_create, _sd_replace, _sd_close, _sd_write_block, sd_written, _fd_abort
 .endif
@@ -598,6 +598,9 @@ _vfs_path:
 .else
     BEQ @invalid
 .endif
+.if P65_EXTERNAL_BASIC
+    BRA @legacy_length
+.else
 @char:                          ; flat directory, names without extension
     DEY
     BMI @legacy_length
@@ -607,6 +610,7 @@ _vfs_path:
     CMP #'.'
     BEQ @invalid
     BRA @char
+.endif
 @legacy:
     LDA vfs_colon
     BEQ @legacy_length
@@ -614,10 +618,15 @@ _vfs_path:
     SEC
     RTS
 @legacy_length:
+.if P65_EXTERNAL_BASIC
+    JSR _rd_name_valid
+    BCS @invalid
+.else
     LDA vfs_len
     BEQ @invalid
     CMP #9                      ; never truncate to the eight stored bytes
     BCS @invalid
+.endif
     LDA #VOL_RAM
 @done:
     LDX vfs_len
