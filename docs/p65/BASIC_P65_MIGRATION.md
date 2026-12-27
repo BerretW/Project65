@@ -1,0 +1,149 @@
+# BASIC as a P65 module — experimental firmware
+
+The interpreter can now run as a foreground P65 application, with no private
+ROM link addresses. The standard and legacy EXRAM builds are unchanged.
+The experimental EXRAM kernel does not contain BASIC and enables both native
+VFS and the RDPACK maintenance ABI. It is not the final release profile yet:
+the bank-safe dynamic BASIC extension bridge remains to be implemented.
+
+## Build and try
+
+Use the usual cc65 toolchain on PATH. On Windows, from the repository root:
+
+```powershell
+$env:P65_EXTERNAL_BASIC = "1"
+.\build_appartus.bat C
+Remove-Item Env:P65_EXTERNAL_BASIC
+.\build_p65_examples.bat
+```
+
+The ROM is `output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_BASIC.bin` (16 KiB).
+It does not overwrite the standard or existing EXRAM ROM. Its map is
+`appartus_os_exram_external_basic.map`. The interpreter is
+`output/examples/p65/BASIC.P65`.
+
+On hardware with EXRAM, optionally with a PicoVGA SD card:
+
+```
+> XLOAD SERIAL
+# send BASIC.P65 using XMODEM-CRC
+> XLIST
+> XRUN BASIC
+BASIC> AUTO 10,10
+10 PRINT "EXTERNAL BASIC"
+20 END
+30
+# press ESC
+BASIC> RENUM 100,20
+BASIC> RUN
+BASIC> SAVE "RAM:/TEST"
+BASIC> NEW
+BASIC> LOAD "RAM:/TEST"
+BASIC> RUN
+BASIC> BYE
+> XMAP
+```
+
+With a working SD card, copy BASIC.P65 onto it and use
+`XLOAD SD:/BASIC.P65`. The shell's `BASIC` command is an alias for
+`XRUN BASIC`; without a resident interpreter it reports `?NO SUCH P65`.
+The module starts with an empty program each time. Save work before BYE.
+The experimental shell's BASIC-specific SDRUN, SDLOAD and SDSAVE commands
+are removed; SD directory listing and P65 loading remain in the kernel.
+Inside BASIC:
+
+```basic
+SAVE "SD:/TEST.BAS"
+NEW
+LOAD "SD:/TEST.BAS"
+RUN
+```
+
+Legacy BASIC `SAVE NAME` and `LOAD NAME` work for RAMDisk; `SDLOAD "/TEST.BAS"`
+and `SDSAVE "/TEST.BAS"` remain aliases for text source on SD. The RAMDisk
+still uses the existing binary BASIC program format and 1–8 character names
+(no extension); SD source uses text. SD overwrite confirmation is retained.
+FD0:/ and IDE0:/ are not implemented yet.
+
+## Memory and ABI
+
+The shared implementation lives in `Firmware/src/os/appartus_basic.asm`.
+ROM-host imports are explicit in `appartus_basic_host.inc`, and the P65 host
+uses only the public jump table and the application's own helpers.
+AUTO and RENUM share `basic_edit_tools.inc` with the legacy BASICEXT package;
+the latter remains byte-identical to the old build.
+
+| Address | Purpose |
+| --- | --- |
+| $0080–$00FF | foreground zero page, not persistent |
+| $1800–$27FF | interpreter BSS / host workspace |
+| $2800–$3FFF | BASIC program (6144 bytes including sentinel) |
+| $4100–$4EFF | arrays and strings |
+| $5000–$6800 | file staging, up to 6144 bytes plus overrun check |
+| $8000–$BFFF | interpreter's resident bank, including P65 header |
+
+The application requires a real EXRAM card. Its fixed RAM workspace is
+cooperative and initialized on every entry; no persistent state is promised
+between runs. A read is staged and its file descriptor closed before the parser
+sees data, so failed VFS reads cannot replace the old program. RAM binary LOAD
+also validates the whole program's format before modifying it. Like legacy
+SDLOAD, a malformed text source can leave a partly imported program; a
+bank-aware transactional source store is future work. The current staging
+capacity deliberately limits source size rather than overwriting kernel data.
+
+PEEK is still available. POKE rejects writes into the mapped EXRAM window and
+the bank-select register range ($C080–$C09F) to prevent the interpreter
+unmapping or overwriting its own code. Native code is not sandboxed.
+
+VFS version 1 provides read operations. For SD source writes the experimental
+kernel exposes a versioned native SD write stream at $FFB8–$FFC7 (see
+`kernel_api.inc`). This is a transitional public interface to existing
+kernel routines, not the future universal writable VFS. The same BASIC.P65
+runs on profile C with no new write ABI and reports a clear unsupported
+operation for SDSAVE. On native SD ROM the caller owns the session from
+CREATE through FINISH/CANCEL; only the fixed-RAM path is passed across ABI
+calls. Terminal-only operation needs no PicoVGA to start or use RAMDisk.
+
+## Local verification
+
+With one cc65 toolchain, profiles A/B/C were byte-identical before and after;
+D uses the same feature flags as C. Also assembled the entire P65 example
+suite and compared the existing BASICEXT payload byte for byte.
+
+| Metric | Legacy EXRAM+VFS (C) | Experimental external BASIC |
+| --- | ---: | ---: |
+| Free ROM bytes | 13 | 5132 |
+| Kernel BSS | 4508 | 824 |
+| Kernel zero-page usage (incl. OS) | 75 | 53 |
+
+BASIC.P65 fits in one bank (approximately 7.3 KiB including header). The
+kernel's saved BSS does not mean BASIC requires no workspace: when running it
+uses the foreground area above.
+
+The emulator acceptance suite covers serial and SD module loads,
+integer arithmetic, errors, AUTO/RENUM and GOTO references, bank-latch guard,
+RAM and multi-packet SD round trips, SD overwrite/cancel, error paths,
+repeat XRUN/BYE, module and RAMDisk integrity and no-card boot.
+CI has a separate experimental build and regression step.
+
+## Remaining work before replacing the known-good EXRAM ROM
+
+- Implement bank-safe dynamic BASIC_EXT registration/dispatch. The
+  experimental kernel rejects legacy BASIC_EXT images while no active host
+  bridge exists; the old OS_BASIC_EXT slot returns C=1.
+  The legacy ROM-based implementation remains functional in profiles A/B/C.
+  Its direct bank switch would unmap the external interpreter. The new
+  gateway must run outside $8000–$BFFF, validate the active interpreter,
+  support nested callbacks and restore caller bank/owner even on BASIC
+  syntax/math errors. Do not reset the stack past a live kernel gate.
+  Transfer pointers must be staged in fixed RAM; unloading must invalidate
+  registrations safely.
+- Keep graphics in dynamically installable BASIC extensions instead of
+  duplicating graphics statements in the core. AUTO/RENUM now belong to
+  the interpreter.
+- Integrate generic write VFS and wider RAMDisk name format.
+- Expand source capacity / banked program storage independently of the
+  interpreter footprint, including BankBASIC if desired.
+- Run the new CI and repeat acceptance on actual hardware. Once green,
+  replace the temporary legacy EXRAM profiles with the final two release
+  variants: standard ROM BASIC and EXRAM kernel plus BASIC.P65.

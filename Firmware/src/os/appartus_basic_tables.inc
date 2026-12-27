@@ -12,6 +12,10 @@
 ; cmd_statements; both end at the first zero offset.
 commands:
 cmd_direct:
+.if P65_BASIC_APP
+    command kw_auto, _bas_cmd_auto
+    command kw_renum, _bas_cmd_renum
+.endif
     command kw_new, _bas_cmd_new
     command kw_list, _bas_cmd_list
     command kw_load, _bas_cmd_load
@@ -59,6 +63,10 @@ cmd_functions:
 ; Keywords share endings where possible. Offset 0 is reserved as the end marker
 ; of a command table section.
 keywords:   .byte 0
+.if P65_BASIC_APP
+kw_auto:    .byte "AUTO",0
+kw_renum:   .byte "RENUM",0
+.endif
 kw_bye:     .byte "BYE",0
 kw_new:     .byte "NEW",0
 kw_list:    .byte "LIST",0
@@ -133,7 +141,11 @@ str_div0:       .byte "?DIV/0",0
 str_full:       .byte "?PROG FULL",0
 .assert *-bas_msgs <= 256, error, "Message offsets must fit in X"
 
+.if P65_BASIC_APP
+str_banner:     .byte "P65 BASIC v1.5 (P65)",0
+.else
 str_banner:     .byte "P65 BASIC v1.5",0
+.endif
 str_sd_overwrite: .byte "File exists. Replace? (Y/N): ",0
 
 .segment "CODE"

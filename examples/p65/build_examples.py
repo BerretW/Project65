@@ -50,6 +50,7 @@ def build(output):
         counter = assemble("counter", True)
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
+        basic = assemble("basic", True, "p65_basic.cfg")
         basicext = assemble("basicext", True)
         picovga = assemble("picovga", True)
         rdpack = assemble("rdpack", True)
@@ -58,6 +59,7 @@ def build(output):
             + "\n", encoding="ascii")
         for name, banks, hardware, kind in (
             ("HELLO", [hello], 0, "app"),
+            ("BASIC", [basic], 0, "app"),
             ("BASICEXT", [basicext], 0, "basic_ext"),
             ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),

@@ -13,3 +13,11 @@ P65_ENABLE_EXRAM = 0
 ; PACK is a shell command of the standard ROM only. An EXRAM ROM with
 ; P65_ENABLE_PACK has OS_RD_MAINT instead, and RDPACK.P65 does the compaction.
 P65_SHELL_PACK = P65_ENABLE_PACK .and (.not P65_ENABLE_EXRAM)
+
+; Experimental kernel with BASIC exclusively as a P65 foreground application.
+.ifndef P65_EXTERNAL_BASIC
+P65_EXTERNAL_BASIC = 0
+.endif
+.if P65_EXTERNAL_BASIC
+.assert P65_ENABLE_EXRAM = 1, error, "External BASIC requires EXRAM firmware"
+.endif

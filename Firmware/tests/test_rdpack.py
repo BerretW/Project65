@@ -21,6 +21,7 @@ class Pack:
     def __init__(self, cli, rom, map_path, listing, examples, **options):
         self.disk = Disk(cli, rom, map_path, listing, **options)
         self.examples = examples
+        self.external_basic = rom.read_bytes()[0xFFB8 - 0xC000:0xFFBA - 0xC000] == b"\x01\x4c"
 
     def image(self, name="RDPACK"):
         return (self.examples / f"{name}.P65").read_bytes()
@@ -136,7 +137,7 @@ def test_compaction(pack):
 def test_resident(pack):
     """Loaded applications, a driver and BASICEXT are neither moved nor changed."""
     disk = pack.disk
-    for name in ("COUNTER", "TESTDRV", "BASICEXT"):
+    for name in ("COUNTER", "TESTDRV", "BASIC" if pack.external_basic else "BASICEXT"):
         disk.serial(pack.image(name))
     pack.load()
     files = fragmented(pack)
@@ -278,13 +279,16 @@ def test_no_card(pack):
     disk.load(0x2000, bytes(len(body)))
     disk.shell("RUN KEEP", "Done.")             # loaded from the RAMDisk
     assert disk.peek(0x3000) == [0x42]
-    disk.shell("BASIC", "BASIC>")
-    disk.type_line("10 PRINT 6*7")
-    disk.shell("SAVE PRG", "Saved.")
-    disk.shell("NEW", "BASIC>")
-    disk.shell("LOAD PRG", "Loaded.")
-    disk.shell("RUN", "42")
-    disk.shell("BYE", "> ")
+    if pack.external_basic:
+        disk.shell("BASIC", "?NO SUCH P65")
+    else:
+        disk.shell("BASIC", "BASIC>")
+        disk.type_line("10 PRINT 6*7")
+        disk.shell("SAVE PRG", "Saved.")
+        disk.shell("NEW", "BASIC>")
+        disk.shell("LOAD PRG", "Loaded.")
+        disk.shell("RUN", "42")
+        disk.shell("BYE", "> ")
     disk.shell("DEL KEEP", "Deleted.")
     disk.format()
     disk.shell("DIR", "empty")
