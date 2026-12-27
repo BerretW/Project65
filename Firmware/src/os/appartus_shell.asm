@@ -55,7 +55,10 @@ XS_AMBIGUOUS = 3
 .importzp   parse_idx, rd_src, rd_size_lo, rd_size_hi
 .importzp   MSG_ARGS, MSG_SAVED, MSG_NOTFOUND, MSG_DELETED, MSG_DONE, MSG_CANCEL
 .importzp   MSG_LONG, MSG_HEXOK, MSG_DUMP, MSG_BUSY
-.importzp   MSG_PACKED, MSG_XOK, MSG_XERR, MSG_XNONE, MSG_UNKNOWN, MSG_PROMPT
+.importzp   MSG_XOK, MSG_XERR, MSG_XNONE, MSG_UNKNOWN, MSG_PROMPT
+.if P65_SHELL_PACK
+.importzp   MSG_PACKED
+.endif
 
 .export _os_main
 .export _IRQ_Event, _NMI_Event
@@ -200,7 +203,7 @@ commands:
     shell_entry "VER", _cmd_ver
     shell_entry "DIR", _cmd_dir
     shell_entry "FREE", _cmd_free
-.if P65_ENABLE_PACK
+.if P65_SHELL_PACK
     shell_entry "PACK", _cmd_pack
 .endif
     shell_entry "DUMP", _cmd_dump
@@ -761,7 +764,7 @@ _cmd_free:
     JSR _rd_free
     JMP _shell_loop
 
-.if P65_ENABLE_PACK
+.if P65_SHELL_PACK
 _cmd_pack:
     JSR _tok_next
     LDX #MSG_ARGS
@@ -1173,7 +1176,7 @@ str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
     .byte "HELP VER DIR SDDIR SDRUN SDLOAD SDSAVE FREE "
-.if P65_ENABLE_PACK
+.if P65_SHELL_PACK
     .byte "PACK "
 .endif
     .byte "DUMP FORMAT LOAD",13,10

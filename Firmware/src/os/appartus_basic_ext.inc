@@ -267,11 +267,13 @@ _bas_ext_api:
     PLA
     SEC
     RTS
+.segment "RODATA"               ; ROMTAIL has to leave OS_RD_MAINT its slot
 bx_table:
     .addr _bas_skip_spaces, _bas_next_char, bx_number, bx_expr, bx_hook
     .addr bx_edit, bx_store, bx_print
 .assert (*-bx_table) / 2 = BX_COUNT, error, "OS_BASIC_EXT table"
 
+.segment "ROMTAIL"
 bx_number:
     JSR _bas_skip_spaces
     JSR _bas_parse_num          ; C=1: found

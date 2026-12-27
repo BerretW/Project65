@@ -12,7 +12,8 @@ RAMDisk (`FORMAT`, or the RESET button).
    `output/firmware/APPARTUS_OS_EXRAM.bin`. Flash it as usual. Profile B (compact
    EXRAM) also runs everything except `HWTEST.P65`, which needs VFS (C or D).
 2. Run `build_p65_examples.bat`. It writes `COUNTER.P65`, `BANKDEMO.P65`,
-   `HELLO.P65`, `EXRTEST.P65`, `HWTEST.P65`, `FULL512.P65`, `BASICEXT.P65` and
+   `HELLO.P65`, `EXRTEST.P65`, `HWTEST.P65`, `FULL512.P65`, `BASICEXT.P65`,
+   `RDPACK.P65`, `RDPACK.hex` and
    the module examples to `output/examples/p65`. Images from before kernel ABI 2
    are refused with `?OLD P65 (V1)`. System modules (sections 10 and 11) need
    kernel ABI 3, and BASIC extensions (section 12) a Phase 5C ROM.
@@ -246,12 +247,13 @@ or expect every bank free: use `FORMAT` first.
 | 6 | `XTEST` | `?EXRAM IN USE`, no question |
 | 7 | serial load `FULL512.P65` | `?NOT ENOUGH BANKS` |
 | 8 | serial load `EXRTEST.P65`, `XDEL ALL`, `DIR` | `EXRAM OK`, the same six files |
-| 9 | `DEL B`, `PACK` (profile D), `FREE` | `Deleted.`, `RAMDisk packed.`, `FREE` grows by `$4000` after `PACK` |
+| 9 | profile D only: `DEL B`, `XLOAD SERIAL` (send `RDPACK.P65`), `XRUN RDPACK`, `FREE`, `XDEL RDPACK`, `FREE` | `Deleted.`, `RAMDisk packed.`, `Free: $06C000` (one bank is held by `RDPACK`), after `XDEL` `Free: $070000` |
 | 10 | `FORMAT`, `Y`, `FREE`, `XMAP` | `Free: $080000`, every bank `:00` |
 | 11 | `SAVE F 1800 100 DATA`, press the RESET button, `DIR`, `XMAP` | disk empty, every bank free |
 
 On a 128 KiB card `FREE` shows `$020000` empty and `$00C100` after step 3, with
-banks `03`-`07` owned by `04`. The other steps are the same.
+banks `03`-`07` owned by `04`; step 9 shows `$00C000` and then `$010000`. The
+other steps are the same.
 
 ## 9. Reclaimed internal RAM (Phase 4B)
 
@@ -418,8 +420,71 @@ behaviour.
 `XINFO BASICEXT` after step 3 shows `00/20` (or `00/08`), the module line and a
 line ending `00 60 80 03 00 @ 00`; the size bytes before it depend on the build.
 
+## 13. RDPACK (Phase 5E-B0)
+
+Needs a 512 KiB card, the profile D ROM and `RDPACK.P65` and `RDPACK.hex` from
+`build_p65_examples.bat`. **Erases the RAMDisk.** "Paste" means: send the three
+lines after `LOAD` and wait for `iHEX OK.`.
+
+The signature records (first `LOAD`):
+
+```text
+:10210000605041434B2D5349474E41545552452150
+:102200005345434F4E442D504147452D4F4B2121BF
+:00000001FF
+```
+
+The clearing records (second `LOAD`):
+
+```text
+:1021000000000000000000000000000000000000CF
+:1022000000000000000000000000000000000000CE
+:00000001FF
+```
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | press the RESET button, `FORMAT`, `Y`, `XDEL ALL` | `Done.`, `EXRAM OK` |
+| 2 | `LOAD`, paste the signature records | `iHEX OK.` |
+| 3 | `SAVE GAP 1800 100 DATA`, `SAVE KEEP 1800 3E00 DATA`, `SAVE SIG 2100 200`, `SAVE BIG 1800 4000 DATA` | `Saved.` four times; `SIG` crosses a bank boundary |
+| 4 | `BASIC`, `10 PRINT "PACK OK"`, `SAVE PROG`, `BYE` | `Saved.` |
+| 5 | `SAVE GAP2 1800 4000 DATA`, `SAVE LAST 1800 100 DATA` | `Saved.` twice |
+| 6 | `DUMP 2100 210F`, `DUMP 2200 220F` | `PACK-SIGNATURE!` (after `` ` ``), `SECOND-PAGE-OK!!` |
+| 7 | `DIR`, `FREE`, `XMAP` | 7 files, `Free: $073D00`, banks `1C`-`1F` are `:04` |
+| 8 | `DEL GAP`, `DEL GAP2`, `FREE` | `Deleted.` twice, still `Free: $073D00` |
+| 9 | `XLOAD SERIAL` (send `RDPACK.P65`), `FREE` | `1 APP 01 RDPACK`, `EXRAM OK`, `Free: $06FD00` |
+| 10 | `XRUN RDPACK`, `FREE`, `XMAP` | `RAMDisk packed.`, `Free: $073E00`, bank `00:08`, `1C:00`, `1D`-`1F` `:04` |
+| 11 | `XRUN RDPACK`, `XDEL RDPACK`, `FREE` | `RAMDisk packed.`, `EXRAM OK`, `Free: $077E00` |
+| 12 | `DIR` | `KEEP`, `SIG`, `BIG`, `PROG`, `LAST` with the same sizes, load addresses and types as in step 7 |
+| 13 | `LOAD`, paste the clearing records; `RUN SIG`, `DUMP 2100 210F`, `DUMP 2200 220F` | `Done.`, the same bytes as in step 6 |
+| 14 | `BASIC`, `LOAD PROG`, `LIST`, `RUN`, `BYE` | `10 PRINT "PACK OK"`, `PACK OK` |
+| 15 | `DEL KEEP`, `LOAD` (send `RDPACK.hex`), `GO 1800`, `FREE`, `DIR` | `RAMDisk packed.`, `Done.`, `Free: $07BC00`, four files |
+| 16 | SD card: copy `RDPACK.P65` to `/TOOLS`, `XLOAD /TOOLS/RDPACK.P65`, `XRUN RDPACK`, `XDEL RDPACK` | `EXRAM OK`, `RAMDisk packed.`, `EXRAM OK` |
+| 17 | `PACK` | `?Cmd: PACK` |
+
+Without the card (power off first), with the same ROM:
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | `XLOAD SERIAL`, send `RDPACK.P65` | the transfer is cancelled with `?EXRAM/P65 ERROR` |
+| 2 | `LOAD` (send `RDPACK.hex`), `GO 1800` | `?NO PACK SERVICE`, `Done.` |
+| 3 | `FORMAT`, `Y`; `SAVE A 1800 100 DATA`, `DIR`, `DEL A` | the internal RAMDisk works as before |
+| 4 | section 1 | passes |
+
+On a standard ROM (profile A), for the built-in `PACK`:
+
+| Step | Command | Expected |
+|---|---|---|
+| 1 | `FORMAT`, `Y`; `LOAD`, paste the signature records | `Done.`, `iHEX OK.` |
+| 2 | `SAVE GAP 1800 100 DATA`, `SAVE KEEP 1800 800 DATA`, `SAVE SIG 2100 200`, `SAVE GAP2 1800 800 DATA`, `SAVE LAST 1800 100 DATA` | `Saved.` five times |
+| 3 | `DEL GAP`, `DEL GAP2`, `FREE` | `Free: $0AF0` |
+| 4 | `PACK`, `FREE`, `DIR` | `RAMDisk packed.`, `Free: $13F0`, `KEEP`, `SIG`, `LAST` |
+| 5 | `LOAD`, paste the clearing records; `RUN SIG`, `DUMP 2100 210F`, `DUMP 2200 220F` | `Done.`, the signature bytes again |
+
 ## Known limitations
 
+- **`RDPACK` is not power-fail safe.** A reset while it moves a file can corrupt
+  that file, and the directory cannot tell.
 - **Ownership is cooperative and code is not sandboxed.** Nothing in hardware
   protects a bank. `POKE` and `PEEK`, the monitor, or any code writing
   `$8000–$BFFF` or the bank register `$C080–$C09F` directly bypasses the table.

@@ -151,6 +151,7 @@ is physical bank *n*.
 | `OS_IFACE_CALL` (`$FFA8`) | `JSR` + `.byte id, minimum version`; like `OS_MOD_CALL` into the current provider |
 | `OS_MOD_UNLOAD` (`$FFAB`) | X = module ID; shutdown and remove → C=0, or C=1 and A = `MOD_ERR_*` |
 | `OS_BASIC_EXT` (`$FFAE`) | interpreter services for the running [BASIC extension](BASIC_EXTENSION_ABI.md) |
+| `OS_RD_MAINT` (`$FFB1`) | [RAMDisk maintenance](EXRAM_KERNEL_API.md#ramdisk-maintenance) for `RDPACK.P65` |
 
 Details and examples are in the [module guide](P65_MODULE_GUIDE.md).
 

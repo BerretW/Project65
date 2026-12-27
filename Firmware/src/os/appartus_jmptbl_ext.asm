@@ -91,6 +91,14 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     JMP _iface_call                ; $FFA8
     JMP _mod_unload_id             ; $FFAB
     JMP _bas_ext_api               ; $FFAE
+    .assert * = $FFB1, lderror, "OS_RD_MAINT moved"
+.if P65_ENABLE_PACK
+    JMP _rd_maint                  ; $FFB1
+.else
+    SEC                            ; $FFB1: CHECK reports RD_MAINT_ERR_NONE
+    RTS
+    NOP
+.endif
 .endif
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND

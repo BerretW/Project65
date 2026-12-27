@@ -1,6 +1,7 @@
 """EXRAM-banked RAMDisk: every check reads the stored bytes out of the banks.
 
-Needs an EXRAM ROM. PACK and file descriptor cases run when the ROM has them.
+Needs an EXRAM ROM. File descriptor cases run when the ROM has them; PACK
+(RDPACK.P65) is covered by test_rdpack.py.
 BASIC, GO and RUN memory limits are checked with and without a card; the rest of
 the fallback without a card is covered by test_ramdisk.py.
 """
@@ -153,9 +154,6 @@ class Disk(Lifecycle):
         value = available * BANK - self.free_page() * 256
         self.shell("FREE", f"{value:06X}\r\n")
 
-    def has_pack(self):
-        return b"?Cmd" not in self.finish(self.send("PACK\r", 2000000))
-
     def selected(self, bank):
         assert self.studio.command("status")["exram_bank"] == bank
         assert self.peek(self._ex_bank) == [bank]
@@ -199,15 +197,6 @@ def test_storage(disk):
         disk.check(files)
     disk.check_free()
     disk.selected(5)
-
-    if disk.has_pack():
-        disk.check(files)
-        ends = sum((len(data) + 255) // 256 for data in files.values())
-        assert disk.free_page() == ends
-        files["AFTER"] = pattern(5000, 99)
-        disk.save("AFTER", files["AFTER"])
-        disk.check(files)
-        disk.selected(5)
 
     for name in list(files):
         disk.shell(f"DEL {name}", "Deleted.")

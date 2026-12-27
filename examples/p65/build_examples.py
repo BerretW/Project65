@@ -46,6 +46,10 @@ def build(output):
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basicext = assemble("basicext", True)
         picovga = assemble("picovga", True)
+        rdpack = assemble("rdpack", True)
+        (output / "RDPACK.hex").write_text("\n".join(bin_to_ihex(
+            assemble("rdpack", False, "p65_fdc_loader.cfg", ["-D", "RDPACK_HEX=1"]), 0x1800))
+            + "\n", encoding="ascii")
         for name, banks, hardware, kind in (
             ("HELLO", [hello], 0, "app"),
             ("BASICEXT", [basicext], 0, "basic_ext"),
@@ -59,6 +63,7 @@ def build(output):
             ("HWTEST", [hwtest], 1, "app"),
             ("EXRTEST", [exramtest], 1, "app"),
             ("COUNTER", [counter], 0, "app"),
+            ("RDPACK", [rdpack], 1, "app"),
             ("BANKDEMO", [bankdemo, assemble("bank1", False)], 0, "app"),
             ("VGADEMO", [vgademo, assemble("vga1", False)], 2, "app"),
             ("FULL512", [hello.ljust(BANK_SIZE, b"\0")] + [bytes(BANK_SIZE)] * 30

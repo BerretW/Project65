@@ -5,6 +5,7 @@
 ; it, and XMODEM/Intel HEX transfers bypass it, so binary data is never edited.
 
 .setcpu "65C02"
+.include "appartus_features.inc"
 
 .importzp os_ptr
 .import _acia_getc, _acia_putc, _acia_put_newline
@@ -15,7 +16,10 @@
 .exportzp MSG_ARGS, MSG_SAVED, MSG_FULL, MSG_CORRUPT, MSG_BUSY, MSG_NOTFOUND
 .exportzp MSG_DELETED, MSG_RUNERR, MSG_DONE, MSG_CANCEL, MSG_LONG
 .exportzp MSG_SDERR, MSG_NODEV, MSG_HEXOK, MSG_DUMP
-.exportzp MSG_PACKED, MSG_XOK, MSG_XERR, MSG_XNONE, MSG_UNKNOWN, MSG_PROMPT
+.exportzp MSG_XOK, MSG_XERR, MSG_XNONE, MSG_UNKNOWN, MSG_PROMPT
+.if P65_SHELL_PACK
+.exportzp MSG_PACKED
+.endif
 
 .segment "BSS"
 ; Output route of _con_putc: 0=serial, $40=PicoVGA, $80=open SD file.
@@ -144,7 +148,9 @@ m_sderr:    .byte "?SD ERROR",0
 m_nodev:    .byte "?NO DEVICE",0
 m_hexok:    .byte "iHEX OK.",0
 m_dump:     .byte "?DUMP RANGE",0
+.if P65_SHELL_PACK
 m_packed:   .byte "RAMDisk packed.",0
+.endif
 m_unknown:  .byte "?Cmd: ",0
 m_prompt:   .byte "> ",0
 m_xok:      .byte "EXRAM OK",0
@@ -167,7 +173,9 @@ MSG_SDERR    = <(m_sderr-messages)
 MSG_NODEV    = <(m_nodev-messages)
 MSG_HEXOK    = <(m_hexok-messages)
 MSG_DUMP     = <(m_dump-messages)
+.if P65_SHELL_PACK
 MSG_PACKED   = <(m_packed-messages)
+.endif
 MSG_UNKNOWN  = <(m_unknown-messages)
 MSG_PROMPT   = <(m_prompt-messages)
 MSG_XOK      = <(m_xok-messages)

@@ -36,7 +36,8 @@
 ;   _rd_del     - Delete entry by rd_idx
 ;   _rd_run     - Copy+run file by rd_idx
 ;   _rd_free    - Print free/total space to ACIA
-;   _rd_pack    - Validate and compact RAMDisk data
+;   _rd_pack    - Validate and compact RAMDisk data (standard ROM)
+;   _rd_maint   - OS_RD_MAINT for RDPACK.P65 (EXRAM ROM, appartus_rdbank.inc)
 ;
 ; Errors are returned as C=1 with X = MSG_* offset for _msg_print. This module
 ; is the only code that reads or writes RAMDisk metadata.
@@ -62,8 +63,11 @@
 
 .export _rd_init, _rd_check, _rd_find, _rd_open
 .export _rd_list, _rd_save, _rd_del, _rd_run, _rd_free
-.if P65_ENABLE_PACK
+.if P65_SHELL_PACK
 .export _rd_pack
+.endif
+.if P65_ENABLE_EXRAM && P65_ENABLE_PACK
+.export _rd_maint
 .endif
 
 .segment "BSS"
@@ -72,7 +76,7 @@ save_src:     .res 2            ; _rd_save arguments; same order as rd_src,
 save_base:    .res 2            ; rd_dst and rd_size in the OS zero page
 save_size:    .res 2
 save_inplace: .res 1            ; nonzero: the free pointer must not move
-.if P65_ENABLE_PACK
+.if P65_SHELL_PACK
 pack_cursor:  .res 2
 pack_dest:    .res 2
 pack_best:    .res 2
@@ -81,12 +85,6 @@ pack_index:   .res 1
 pack_done:    .res 1
 pack_total:   .res 1
 pack_pass:    .res 1
-; What _rd_pack adds to storage addresses: the file size in storage units.
-.if P65_ENABLE_EXRAM
-PACK_UNITS := rd_units
-.else
-PACK_UNITS := pack_size
-.endif
 .endif
 
 ; ---------------------------------------------------------------------------
@@ -794,14 +792,10 @@ _rd_free:
 
 ; Validate all extents before moving files in ascending storage order.
 ; C=1 means the header or directory is inconsistent; no data was moved.
-.if P65_ENABLE_PACK
+.if P65_SHELL_PACK
 _rd_pack:
     JSR _rd_check
     jcs @error
-.if P65_ENABLE_EXRAM
-    BIT rd_mode
-    jmi @start              ; _rd_check has validated the free pointer
-.endif
     LDA RD_FREE_HI
     CMP #>RD_DATA
     jcc @error
@@ -810,20 +804,12 @@ _rd_pack:
     CMP #<RD_DATA
     jcc @error
 @check_upper:
-.if P65_ENABLE_EXRAM
-    LDA #<RD_DATA_END
-    CMP RD_FREE_LO
-    LDA #>RD_DATA_END
-    SBC RD_FREE_HI
-    jcc @error
-.else
     LDA RD_FREE_HI
     CMP #>RD_END_EXCL
     BCC @start
     jne @error
     LDA RD_FREE_LO
     jne @error
-.endif
 @start:
     STZ pack_pass
 @pass:
@@ -833,15 +819,6 @@ _rd_pack:
     LDA #>RD_DATA
     STA pack_cursor+1
     STA pack_dest+1
-.if P65_ENABLE_EXRAM
-    BIT rd_mode
-    BPL :+
-    STZ pack_cursor
-    STZ pack_dest
-    STZ pack_cursor+1
-    STZ pack_dest+1
-:
-.endif
     STZ pack_done
 @find:
     LDA #$FF
@@ -904,26 +881,14 @@ _rd_pack:
     STA pack_size+1
     ORA pack_size
     jeq @error
-.if P65_ENABLE_EXRAM
-    LDA pack_size
-    STA rd_size_lo
-    LDA pack_size+1
-    STA rd_size_hi
-    JSR _rd_units
-    jcs @error
-.endif
     CLC
     LDA pack_best
-    ADC PACK_UNITS
+    ADC pack_size
     STA pack_cursor
     LDA pack_best+1
-    ADC PACK_UNITS+1
+    ADC pack_size+1
     STA pack_cursor+1
-.if P65_ENABLE_EXRAM
-    jcs @error
-.else
     BCS @error
-.endif
     CMP RD_FREE_HI
     BCC @extent_ok
     BNE @error
@@ -952,18 +917,14 @@ _rd_pack:
     STA rd_size_lo
     LDA pack_size+1
     STA rd_size_hi
-.if P65_ENABLE_EXRAM
-    JSR _rd_move
-.else
     JSR _mem_move
-.endif
 @advance:
     CLC
     LDA pack_dest
-    ADC PACK_UNITS
+    ADC pack_size
     STA pack_dest
     LDA pack_dest+1
-    ADC PACK_UNITS+1
+    ADC pack_size+1
     STA pack_dest+1
     INC pack_done
     JMP @find
@@ -980,12 +941,6 @@ _rd_pack:
     STA RD_FREE_LO
     LDA pack_dest+1
     STA RD_FREE_HI
-.if P65_ENABLE_EXRAM
-    BIT rd_mode
-    BPL :+
-    JSR _rd_trim
-:
-.endif
     CLC
     RTS
 @error:
