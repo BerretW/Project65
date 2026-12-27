@@ -23,9 +23,14 @@
 .importzp os_ptr
 .importzp MSG_SDERR, MSG_NODEV
 .import _acia_putc, _acia_put_newline, _msg_puts, _msg_print
+.import _con_space
 .export _sd_command, _sd_list, _sd_open, _sd_io, _sd_close
 .export _sd_getc, _sd_putc, _sd_create, _sd_replace, _sd_finish, _sd_cleanup
 .export _sd_present, _sd_error
+.include "appartus_features.inc"
+.if P65_ENABLE_VFS
+.export sd_mounted, sd_owner, sd_fat
+.endif
 
 PICO_DATA = $C0F0
 PICO_RESPONSE = $C0FE
@@ -41,6 +46,10 @@ sd_path_len: .res 1
 sd_param: .res 2
 sd_remaining: .res 1
 sd_mounted: .res 1
+.if P65_ENABLE_VFS
+sd_owner: .res 1                ; descriptor that holds the session, or stale
+sd_fat: .res 1                  ; diagnostic of the last failed operation
+.endif
 sd_open_op: .res 1
 sd_count: .res 1                ; valid bytes in sd_buffer
 sd_index: .res 1                ; next byte for _sd_getc
@@ -75,8 +84,7 @@ _sd_error:
     PLA
     CMP #1
     BNE @end
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDX #MSG_NODEV
     JSR _msg_puts
 @end:
@@ -96,16 +104,12 @@ _sd_command:
     BCC @control
     CMP #16
     jcc @bad_arg
-    LDA #4
-    STA PICO_RESPONSE
-    LDA PICO_RESPONSE
+    JSR sd_state
     AND #$83
     BNE @bad_state
     BRA @send
 @control:
-    LDA #4
-    STA PICO_RESPONSE
-    LDA PICO_RESPONSE
+    JSR sd_state
     AND #3
     CMP #2
     BCC @bad_state
@@ -190,11 +194,19 @@ _sd_empty:
 ; Read the data register of response bank 6.
 _sd_data:
     LDA #6
+sd_register:                    ; select response bank A and read it; keeps C
     STA PICO_RESPONSE
     LDA PICO_RESPONSE
     RTS
+sd_state:                       ; response bank 4: busy/terminal state
+    LDA #4
+    BRA sd_register
 
-; Point os_ptr at sd_param.
+; Point os_ptr at sd_param, after storing the byte or zero-extended word A.
+sd_word:
+    STZ sd_param+1
+sd_byte:
+    STA sd_param
 _sd_param_ptr:
     LDA #<sd_param
     STA os_ptr
@@ -204,8 +216,7 @@ _sd_param_ptr:
 
 ; Read metadata byte A of the pending result.
 _sd_meta:
-    STA sd_param
-    JSR _sd_param_ptr
+    JSR sd_byte
     LDA #3
     LDX #1
     JSR _sd_command
@@ -216,9 +227,7 @@ _sd_meta:
 
 ; Move the read cursor of the pending result to byte A.
 _sd_cursor:
-    STA sd_param
-    STZ sd_param+1
-    JSR _sd_param_ptr
+    JSR sd_word
     LDA #1
     LDX #2
     JMP _sd_command
@@ -226,14 +235,17 @@ _sd_cursor:
 ; Release the card after an error. Do not acknowledge an operation that is
 ; still busy or release a mount owned by somebody else.
 _sd_cleanup:
-    LDA #4
-    STA PICO_RESPONSE
-    LDA PICO_RESPONSE
+    JSR sd_state
     AND #3
     CMP #1
     BEQ _sd_fail
     CMP #2
     BCC @idle
+.if P65_ENABLE_VFS
+    LDA #5                      ; FatFs result of the failed operation
+    JSR _sd_meta
+    STA sd_fat
+.endif
     JSR _sd_ack
     BCS _sd_fail
 @idle:
@@ -261,12 +273,13 @@ _sd_fail:
 _sd_mount:
     JSR _sd_present
     BCS @done
-    LDA #4
-    STA PICO_RESPONSE
-    LDA PICO_RESPONSE
+    JSR sd_state
     ORA sd_mounted
     BNE @busy
     INC sd_mounted
+.if P65_ENABLE_VFS
+    STZ sd_owner
+.endif
     LDA #32
     JSR _sd_simple
     BCS _sd_cleanup
@@ -345,9 +358,7 @@ _sd_fill:
     LDA #128
     SEC
     SBC sd_count
-    STA sd_param
-    STZ sd_param+1
-    JSR _sd_param_ptr
+    JSR sd_word
     LDA #37
     LDX #2
     JSR _sd_command
@@ -492,9 +503,7 @@ sd_flush:
     JSR _sd_do
     BCS @failed
     LDA sd_count
-    STA sd_param
-    STZ sd_param+1
-    JSR _sd_param_ptr
+    JSR sd_word
     LDX #2
     LDA #38                 ; write the uploaded bytes
     JSR _sd_do
@@ -555,8 +564,7 @@ _sd_list:
     LDA #'F'
 @type:
     JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDA #5
     JSR _sd_cursor
     BCS @failed

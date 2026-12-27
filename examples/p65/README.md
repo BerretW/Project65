@@ -88,6 +88,28 @@ is not affected.
 Do not reset or power off the board while it runs: a file that is being moved
 could be damaged. See the [hardware test](../../docs/p65/EXRAM_ACCEPTANCE.md#13-rdpack-phase-5e-b0).
 
+## VFSTEST.P65: native VFS reading
+
+[`vfstest.asm`](vfstest.asm) builds `VFSTEST.P65`, the hardware acceptance test
+of [`OS_VFS`](../../docs/p65/VFS_ABI.md). It needs an EXRAM ROM with VFS
+(profile C or D) and an SD card in a PicoVGA. On the PC, print the expected
+values of the card file:
+
+```powershell
+python -c "d=open('output/examples/p65/VFSTEST.P65','rb').read(); print(f'SIZE {len(d):04X} SUM {sum(d)&0xFFFF:04X}')"
+```
+
+1. Copy `VFSTEST.P65` to the SD card root and reset the board.
+2. `SAVE VFSTEST 1800 0300 DATA` creates the RAMDisk file.
+3. `XLOAD SD:/VFSTEST.P65`, then `XRUN`. Expect `RAM SIZE 0300 SUM xxxx`,
+   `SD SIZE … SUM …` equal to the PC values, and `VFSTEST PASS`.
+4. Repeat `XRUN` (descriptors and the card were released), then `SDDIR`.
+5. `XLOAD FD0:/X.P65` and `XLOAD SD:/MISSING.P65` must report an error and the
+   shell must stay usable.
+6. Remove the card, reset and `XRUN` after loading with `XLOAD SERIAL`: the SD
+   part prints `?VFS 03` or `?VFS 09` and `VFSTEST FAIL`; the RAM part passes.
+7. Without PicoVGA, the same run prints `?VFS 02` for the SD part.
+
 ## Prepare the board
 
 Match `P65_CPU_MHZ` to the physical clock jumper (2, 4 or 8 MHz), connect a

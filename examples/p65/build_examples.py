@@ -29,6 +29,7 @@ def build(output):
 
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
+        vfstest = assemble("vfstest", True)
         loader = assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg")
         (output / "FDC.hex").write_text("\n".join(bin_to_ihex(loader, 0x1800)) + "\n",
                                         encoding="ascii")
@@ -61,6 +62,7 @@ def build(output):
             ("MODCLIENT", [modclient], 0, "app"),
             ("TESTDRV", [testdrv], 0, "driver"),
             ("HWTEST", [hwtest], 1, "app"),
+            ("VFSTEST", [vfstest], 0, "app"),
             ("EXRTEST", [exramtest], 1, "app"),
             ("COUNTER", [counter], 0, "app"),
             ("RDPACK", [rdpack], 1, "app"),

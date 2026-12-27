@@ -192,6 +192,10 @@ _rd_next_entry:
     LDA rd_idx
     CMP #RD_MAX_FILES
     BCS _rd_ptr_done
+    BCC _rd_ptr_from_idx
+; rd_idx = 0 and point rd_ptr at it.
+_rd_first:
+    STZ rd_idx
 ; Set rd_ptr = &RD_DIR[rd_idx]. C=0 on return. Modifies A only.
 _rd_ptr_from_idx:
     LDA rd_idx
@@ -327,8 +331,7 @@ _rd_check:
 ; Modifies: A, X, Y, rd_ptr, rd_idx
 ; ---------------------------------------------------------------------------
 _rd_find:
-    STZ rd_idx
-    JSR _rd_ptr_from_idx
+    JSR _rd_first
 @scan:
     ; Skip invalid entries
     LDY #RDE_FLAGS
@@ -385,8 +388,7 @@ _rd_list:
     LDX #>str_dir_hdr
     JSR _acia_puts
     STZ rd_tmp              ; number of files printed
-    STZ rd_idx
-    JSR _rd_ptr_from_idx
+    JSR _rd_first
 @entry:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
@@ -397,8 +399,7 @@ _rd_list:
     CLC
     ADC #'0'
     JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDY #0
 @name:
     LDA (rd_ptr),Y
@@ -409,12 +410,10 @@ _rd_list:
     INY
     CPY #RD_NAME_LEN
     BNE @name
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDY #RDE_SIZE_HI
     JSR @word
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDA #'@'
     JSR _acia_putc
     LDY #RDE_LOAD_HI
@@ -532,8 +531,7 @@ _rd_save:
     RTS
 
 @new:
-    STZ rd_idx
-    JSR _rd_ptr_from_idx
+    JSR _rd_first
 @slot:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
@@ -824,8 +822,7 @@ _rd_pack:
     LDA #$FF
     STA pack_index
     STZ pack_total
-    STZ rd_idx
-    JSR _rd_ptr_from_idx
+    JSR _rd_first
 @scan:
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y

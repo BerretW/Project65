@@ -43,7 +43,9 @@ vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 `P65_ENABLE_VFS` and `P65_ENABLE_PACK` accept `0` or `1`. They default to `1`
 in the standard profile and `0` in the EXRAM profile. Disabling VFS preserves
 its fixed jump-table addresses; its calls return carry set rather than shifting
-later entries. `P65_ENABLE_PACK` adds the `PACK` shell command in the standard
+later entries. VFS covers the `OS_FOPEN` descriptor calls and the
+[`OS_VFS`](../docs/p65/VFS_ABI.md) read API for `SD:/` and `RAM:/` paths.
+`XLOAD SD:/…` works with or without it. `P65_ENABLE_PACK` adds the `PACK` shell command in the standard
 profile. In the EXRAM profile there is no command; instead the ROM exports the
 [`OS_RD_MAINT`](../docs/p65/EXRAM_KERNEL_API.md#ramdisk-maintenance) service
 used by [`RDPACK.P65`](../examples/p65/README.md#rdpackp65-compact-the-ramdisk).
@@ -58,7 +60,8 @@ All options fit together in every profile.
 Free ROM is measured with [rom_report.py](../tools/rom_report.py). CI reports
 single-build budgets for A/B/C/D (main and jump-table tail gaps separately).
 Historical numbers are in the [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
-See the [VFS 2.0 design](../docs/p65/VFS_ABI.md) for the next storage phase.
+See the [VFS 2.0 ABI and rollout](../docs/p65/VFS_ABI.md) for what is
+implemented and the next storage phases.
 
 The PicoVGA card is detected through its API ID register (`$C0FF` = `$A4`-`$A6`).
 For an old card without that register, assemble `picovga.asm` with
@@ -115,7 +118,7 @@ with interfaces and dependencies:
 
 | Command | Effect |
 |---|---|
-| `XLOAD filename.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot and run init |
+| `XLOAD filename.P65`, `XLOAD SD:/dir/file.P65`, `XLOAD SERIAL` | load from the A5/A6 SD service or XMODEM-CRC into a free slot and run init |
 | `XLIST` | ID, type, bank count and name of every module |
 | `XRUN [id\|name]` | run an application (default: the last loaded); it stays resident |
 | `XDEL id\|name\|ALL` | shut down and remove one or all modules; `?IN USE` while another module needs it |

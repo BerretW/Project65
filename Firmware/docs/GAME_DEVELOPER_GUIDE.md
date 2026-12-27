@@ -224,7 +224,7 @@ AppartusOS.
 | `$FF51` | `OS_FIO_INIT` | Inicializovat tabulku file descriptorů |
 | `$FF54` | `OS_FOPEN` | `A/X` = ukazatel na název zařízení/souboru; výstup `A=FD`, `C=1` chyba |
 | `$FF57` | `OS_FCLOSE` | `X=FD`; zavřít FD 3–5, FD 0–2 jsou chráněné |
-| `$FF5A` | `OS_FGETC` | `X=FD`; výstup byte v `A`, `C=1` EOF/chyba |
+| `$FF5A` | `OS_FGETC` | `X=FD`; výstup byte v `A`, `C=1` EOF/chyba; čte i SD deskriptor z `OS_VFS` (mění `OS_ZP_OSPTR`) |
 | `$FF5D` | `OS_FPUTC` | `A=byte`, `X=FD`; `C=1` chyba; soubory jsou jen pro čtení |
 | `$FF60` | `PICO_PUTC` | `A=znak/řídicí kód` |
 | `$FF63` | `PICO_CLEAR` | Vymazat PicoVGA textovou obrazovku |
@@ -234,6 +234,7 @@ AppartusOS.
 | `$FF6F` | `OS_SD_COMMAND` | SD příkaz; `A=opcode`, `X=délka`, payload přes `OS_ZP_OSPTR` |
 | `$FF72` | `OS_SD_OPEN` | Otevřít SD soubor/adresář; `A=34/43`, `X=délka cesty`, cesta přes `OS_ZP_OSPTR` |
 | `$FF75` | `OS_SD_IO` | `A=0` číst až 128 bajtů, `A=1` zavřít SD relaci |
+| `$FFB4` | `OS_VFS` | Čtení ze SD a RAMDisku přes `SD:/…`, `RAM:/…`; `X=operace`, `A/Y=request` ([VFS ABI](../../docs/p65/VFS_ABI.md)); verze na `$FFB7` |
 
 U OS volání, kde je popsán příznak `C`, ho testujte ihned po návratu. OS
 zero-page ABI `$40-$53` nepoužívejte pro vlastní proměnné. SD funkce jsou

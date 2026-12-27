@@ -101,6 +101,15 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
 .endif
 .endif
 
+; $FFB4 - OS_VFS, fixed in every build; the standard ROM leaves a gap below it
+.segment "VFSTBL"
+    JMP _vfs                       ; $FFB4
+.if P65_ENABLE_VFS
+    .byte 1                        ; $FFB7: VFS_ABI_VERSION
+.else
+    .byte 0
+.endif
+
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND
 .export _JOS_RD_SAVE, _JOS_RD_DEL, _JOS_RD_RUN, _JOS_RD_FREE
 .export _JOS_RD_CPY

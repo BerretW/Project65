@@ -137,7 +137,6 @@ _shell_loop:
 
     STZ parse_idx
     JSR _tok_next
-    LDA cmd_token
     BEQ _shell_loop
 
     ; One entry = exact NUL-terminated token followed by a handler address.
@@ -276,8 +275,7 @@ _cmd_xmap:
     BEQ @done
     BRA @bank
 @space:
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
 @bank:
     TYA
     JSR _print_byte
@@ -302,9 +300,8 @@ xm_puts:
 
 _cmd_xbank:
     JSR _tok_next
-    LDY #0
-    LDA cmd_token
     BEQ @error
+    LDY #0
     LDA #0
 @digit:
     STA os_arg0
@@ -330,7 +327,6 @@ _cmd_xbank:
     BRA @digit
 @end:
     JSR _tok_next
-    LDA cmd_token
     BNE @error
     LDA os_arg0
     JSR _ex_select
@@ -352,6 +348,22 @@ _cmd_xload:
     JSR _p65_serial
     BRA @loaded
 @file:
+    LDY #0
+@colon:
+    LDA (os_ptr),Y
+    BEQ @sd                 ; no device prefix: an SD path
+    INY
+    CMP #':'
+    BNE @colon
+    INC os_ptr              ; drop the slash added by _path_arg
+    BNE :+
+    INC os_ptr+1
+:
+    JSR _vfs_path           ; A = volume, 1 = SD
+    jcs _shell_x_error
+    CMP #1
+    jne _shell_x_error
+@sd:
     JSR _p65_sd
 @loaded:
     BCS @failed
@@ -497,8 +509,7 @@ _cmd_xinfo:
     BNE @fields
     LDA block+20            ; hardware
     JSR xs_field
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDA #'@'
     JSR _acia_putc
     LDA os_arg1
@@ -524,8 +535,7 @@ _cmd_xinfo:
 
 xs_field:
     PHA
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     PLA
     JMP _print_byte
 
@@ -559,8 +569,7 @@ xs_line:
     CLC
     ADC #'1'
     JSR _acia_putc
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDA mod_type,X
     DEC A
     ASL A
@@ -575,8 +584,7 @@ xs_line:
     BNE @type
     LDA mod_banks,X
     JSR _print_byte
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     JSR _mod_header
     BCS @end
     LDY #24
@@ -768,7 +776,7 @@ _cmd_free:
 _cmd_pack:
     JSR _tok_next
     LDX #MSG_ARGS
-    LDA cmd_token
+    TAY
     BNE @reply
     JSR _fio_files_open
     LDX #MSG_BUSY
@@ -791,7 +799,6 @@ _cmd_dump:
     STA dump_end
     STX dump_end+1
     JSR _tok_next
-    LDA cmd_token
     BNE @bad
     LDA dump_end
     CMP rd_src
@@ -815,8 +822,7 @@ _cmd_dump:
     JSR _acia_putc
     LDY #0
 @byte:
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDA (rd_src),Y
     JSR _print_byte
     TYA                     ; C=1 after the last requested byte
@@ -838,8 +844,7 @@ _cmd_dump:
 @ascii:
     PHP
     STY dump_last
-    LDA #' '
-    JSR _acia_putc
+    JSR _con_space
     LDA #'|'
     JSR _acia_putc
     LDY #0
@@ -982,7 +987,6 @@ _cmd_go:
     STA rd_src
     STX rd_src+1
     JSR _tok_next
-    LDA cmd_token
     BNE _shell_args
     LDA #<str_start
     LDX #>str_start
@@ -1017,7 +1021,7 @@ _cmd_basic:
 _find_arg:
     JSR _tok_next
     LDX #MSG_ARGS
-    LDA cmd_token
+    TAY
     SEC
     BEQ @done
     LDA #<cmd_token
@@ -1096,6 +1100,7 @@ _tok_next:
     LDA #0
     STA cmd_token,Y
     STX parse_idx
+    LDA cmd_token           ; Z=1 when there is no token
     RTS
 
 ; Parse the next token as 1-4 hex digits: A=low, X=high, C=1 on error.

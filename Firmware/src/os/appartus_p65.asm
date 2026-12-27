@@ -12,7 +12,7 @@
 .macpack longbranch
 .include "../kernel_api.inc"
 .import _ex_probe, _ex_select, _ex_bank, _ex_count, _ex_nth
-.import _ex_release, _ex_owners, _sd_open, _sd_io
+.import _ex_release, _ex_owners, _sd_open, _sd_io, _sd_close
 .import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
 .importzp os_ptr, rd_src, rd_dst
 .import activate, intact, map_module, restore_bank
@@ -598,11 +598,9 @@ sd_read:
 
 sd_close:
     BCS @abort
-    LDA #1
-    JMP _sd_io
+    JMP _sd_close
 @abort:
-    LDA #1
-    JSR _sd_io
+    JSR _sd_close
     SEC
     RTS
 
