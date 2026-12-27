@@ -204,8 +204,8 @@ and two OPEN modes for SD only:
   A READ on a write descriptor or WRITE on a read descriptor fails with
   error 11 and done=0. Descriptor 0–2 are not accepted.
 - Legacy `OS_FCLOSE` finishes a VFS write descriptor; `OS_FPUTC` on
-  a file descriptor is not supported. BASIC.P65 still uses its existing
-  native SD write ABI until migration to unified VFS write is complete.
+  a file descriptor is not supported. BASIC.P65 now uses common VFS block
+  writes; the transitional native SD write ABI remains for compatibility.
 
 Hardware smoke test: copy VFSWRITE.P65 to SD, load it with XLOAD SD:/VFSWRITE.P65
 and XRUN VFSWRITE. It creates SD:/VFSWR.BIN (must not exist), verifies
@@ -390,7 +390,8 @@ external descriptor remains accessible for retry and continues to pin the
 module; a hardware reset clears all volatile state. Native RAM/SD behaviour
 is unchanged.
 
-Shell DIR and BASIC SAVE/LOAD are not yet routed to external providers.
+Shell DIR is not yet routed to external providers. BASIC.P65 LOAD/SAVE
+now use the generic VFS for qualified paths other than legacy RAM.
 Qualified XLOAD now uses the common VFS source (section 4.2). MOCKFS.P65 is a volatile diagnostic. FAT12.P65 now provides read-only FD0:; see §4.1. IDE/IEC remain future providers.
 
 ### Acceptance and budget
@@ -460,7 +461,7 @@ the disk or RAMDisk; it uses ordinary foreground working RAM. Test with
 empty drive as well (error $03, not PASS), then reinsert and rerun. Unload
 FAT12 before FDC. Hardware acceptance passed: two repeated FATTEST runs
 returned exact size and CRC, and no-media/missing-file errors were confirmed.
-BASIC LOAD FD0: is not yet routed through external providers.
+BASIC.P65 can now LOAD a text BASIC program from FD0:; SAVE returns $07.
 
 The emulator regression builds a fragmented 1.44 MB image, tests an entry
 crossing a FAT sector boundary, actual nested FDC I/O, errors, driver
@@ -503,8 +504,7 @@ BANKDEMO.P65 in the root. Load FDC.P65 and FAT12.P65 from serial or SD.
 Run XLOAD FD0:/HELLO.P65 then XRUN HELLO (HELLO FROM P65).
 Repeat after XDEL HELLO. Test missing file (05), missing media (03) and
 reinsertion. BANKDEMO checks bank-to-bank execution; run XRUN BANKDEMO and
-expect RETURNED TO BANK 0. No writes to the floppy. DIR or BASIC LOAD FD0:
-remain separate future work.
+expect RETURNED TO BANK 0. No writes to the floppy. Generic DIR remains separate future work.
 
 Emulator regression covers fragmented data, correct execution, corrupt,
 truncated and overlong images, mid-read I/O error, busy source,
@@ -515,17 +515,30 @@ added relative to the preceding modular kernel).
 
 ## 5. Clients and migration
 
-BASIC has one generic SAVE/LOAD, not device-specific SDLOAD/SDSAVE parsers.
-Reuse the kernel VFS; optional BASIC file commands remain in BASICEXT.P65.
-SAVE must preserve the current program and execution state when used in
-a stored BASIC program. LOAD initially remains direct-only. Both use a
-common textual BASIC representation for qualified files, with checked
-line lengths, input validation and explicit replacement semantics; retain
-legacy RAMDisk program format only during a documented migration.
+BASIC.P65 uses common VFS OPEN, READ, WRITE, CLOSE and ABORT for
+qualified text files. For example:
+
+    LOAD "FD0:/PROGRAM.BAS"
+    SAVE "SD:/PROGRAM.BAS"
+    LOAD "SD:/PROGRAM.BAS"
+
+SDLOAD and SDSAVE remain compatibility aliases to the same VFS path.
+SAVE may execute inside a stored program and preserves execution state.
+Existing files are replaced only after explicit direct-mode confirmation;
+during RUN an existing destination returns $06 without prompting.
+LOAD is direct-only. It streams text in bounded 128-byte chunks, accepting
+CR, LF and a final line without newline. Nonempty lines must start with
+strictly increasing nonzero 16-bit decimal line numbers and contain
+statement text. Invalid or oversized input leaves the previous program
+unchanged. A successful CLOSE precedes committing the staged program.
+For text paths the filesystem provider determines read/write support.
+FAT12 is read-only ($07 on SAVE); IDE/IEC remain future providers.
+
+Bare names and RAM:/ names still use the legacy binary BASIC format and
+1–8 character filename limit. Native RAM VFS writes and wider filename
+layout remain future work; do not assume RAM and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
-Shell DIR/XLOAD must accept the same path grammar; optional COPY/RENAME
-utilities can be modules. Shell-only SD BASIC aliases should not keep
-duplicate BASIC implementation in ROM.
+Generic COPY/DIR and other file utilities remain independent of BASIC.
 
 ## 6. Implementation and acceptance gates
 

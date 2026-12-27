@@ -66,8 +66,10 @@ P65_BASIC_APP = 0
 .include "appartus_basic_host.inc"
 .endif
 
-.export     _basic_main, _basic_sd_run, _basic_sd_load, _basic_sd_save
-.export     _basic_sd_repl
+.export     _basic_main, _basic_sd_repl
+.if !P65_BASIC_APP
+.export _basic_sd_run, _basic_sd_load, _basic_sd_save
+.endif
 .if P65_ENABLE_EXRAM
 .export     _bas_ext_check, _bas_ext_api
 .endif
@@ -199,6 +201,7 @@ _bas_init:
     STA bas_rng+1
     JMP _bas_new
 
+.if !P65_BASIC_APP
 ; os_ptr/X = path. Returns after BYE with C=0, or C=1 and an SD error code.
 _basic_sd_run:
     JSR _bas_load_sd
@@ -332,6 +335,8 @@ _basic_sd_save:
     SEC
     RTS
 .endif
+
+.endif ; legacy ROM SD routines
 
 ; ============================================================
 ; REPL and program loop
@@ -962,7 +967,7 @@ _bas_cmd_save:
 .if P65_BASIC_APP
     JSR _bas_native_file_name
     BCC @ram
-    JMP _bas_native_sd_save
+    JMP native_vfs_save
 @ram:
 .else
     JSR _bas_file_name
@@ -984,13 +989,20 @@ _bas_cmd_save:
     BCS @reply
     LDX #MSG_SAVED
 @reply:
+.if P65_BASIC_APP
+    BCS :+
+    JSR _msg_print
+    CLC
+    RTS
+:
+.endif
     JMP _bas_kernel_reply
 
 _bas_cmd_load:
 .if P65_BASIC_APP
     JSR _bas_native_file_name
     BCC @ram
-    JMP _bas_native_sd_load
+    JMP native_vfs_load
 @ram:
 .else
     JSR _bas_file_name
@@ -1130,6 +1142,9 @@ _bas_check_program:
 @compared:
     RTS
 
+.if P65_BASIC_APP
+.include "appartus_basic_vfs.inc"
+.else
 _bas_cmd_sdload:
     JSR _bas_path
     JSR _basic_sd_load
@@ -1151,98 +1166,7 @@ _bas_path:
     JSR _bas_parse_name
     LDA bas_name
     CMP #'/'
-.if P65_BASIC_APP
-    jne _bas_name_error
-.else
     BNE _bas_name_error
-.endif
-    RTS
-.if P65_BASIC_APP
-_bas_native_sd_load:
-    JSR _basic_sd_load
-    BRA _bas_sd_result
-_bas_native_sd_save:
-    JSR _basic_sd_save
-    BRA _bas_sd_result
-
-; C=0 RAMDisk (bare NAME or RAM:/NAME), C=1 SD (SD:/path).
-; X is the actual backend path length, os_ptr points to the backend path.
-_bas_native_file_name:
-    LDY #(str_file_name-bas_msgs)
-    LDA #BAS_NAME_MAX
-    JSR _bas_parse_name
-    LDA bas_name
-    CMP #'S'
-    BNE @ram_prefix
-    LDA bas_name+1
-    CMP #'D'
-    BNE @ram_prefix
-    LDA bas_name+2
-    CMP #':'
-    BNE @ram_prefix
-    LDA bas_name+3
-    CMP #'/'
-    jne _bas_name_error
-    CPX #5
-    jcc _bas_name_error
-    TXA
-    SEC
-    SBC #3
-    TAX
-    LDY #3
-    JSR @offset
-    SEC
-    RTS
-@ram_prefix:
-    LDA bas_name
-    CMP #'R'
-    BNE @bare
-    LDA bas_name+1
-    CMP #'A'
-    BNE @bare
-    LDA bas_name+2
-    CMP #'M'
-    BNE @bare
-    LDA bas_name+3
-    CMP #':'
-    BNE @bare
-    LDA bas_name+4
-    CMP #'/'
-    jne _bas_name_error
-    TXA
-    SEC
-    SBC #5
-    TAX
-    LDY #5
-    JSR @offset
-@bare:
-    CPX #1
-    jcc _bas_name_error
-    CPX #9
-    jcs _bas_name_error
-    LDY #0
-@char:
-    LDA (os_ptr),Y
-    BEQ @done
-    CMP #':'
-    jeq _bas_name_error
-    CMP #'/'
-    jeq _bas_name_error
-    CMP #'.'
-    jeq _bas_name_error
-    INY
-    BRA @char
-@done:
-    CLC
-    RTS
-@offset:
-    TYA
-    CLC
-    ADC #<bas_name
-    STA os_ptr
-    LDA #>bas_name
-    ADC #0
-    STA os_ptr+1
     RTS
 .endif
 

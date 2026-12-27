@@ -48,7 +48,7 @@ def serial_test(cli, rom, examples, external):
         command(m, "RUN", b"\r\nAUTO\r\nReady.")
         command(m, "LOAD MISSING", b"?FILE ERROR")
         command(m, "LIST", b"120 GOTO 160")
-        command(m, 'SAVE "FD0:/BAD"', b"?FILE NAME")
+        command(m, 'SAVE "FD0:/BAD"', b"?VFS 02" if external else b"?VFS OPERATION NOT SUPPORTED")
         command(m, 'LOAD "SD:/MISSING.BAS"', b"?SD ERROR")
         if not external:
             command(m, 'SDSAVE "/A.BAS"', b"?VFS OPERATION NOT SUPPORTED")

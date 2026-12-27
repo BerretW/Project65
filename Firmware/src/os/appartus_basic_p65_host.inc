@@ -19,10 +19,8 @@ _acia_put_newline = ROM_PUTNL
 _acia_scan = ROM_SCAN
 _tick_read = OS_TICK_READ
 _mem_move = OS_RD_CPY
-_sd_create = OS_SD_CREATE
-_sd_replace = OS_SD_REPLACE
-_sd_finish = OS_SD_FINISH
 
+HOST_IO = $4000               ; reserved 256-byte gap before arrays
 HOST_STAGE = $5000
 HOST_STAGE_SIZE = $1800
 ; One extra byte detects inputs that exceed the staging buffer.
@@ -52,13 +50,13 @@ basic_p65_entry:
     JSR _basic_main
     RTS
 
-; LIST and PRINT share the native output route. SD writes are buffered in ROM.
+; LIST and PRINT share the native output route. VFS writes are buffered locally.
 _con_putc:
     BIT con_out
     BMI @sd
     JMP ROM_PUTC
 @sd:
-    JMP OS_SD_PUTC
+    JMP host_putc
 _con_newline:
     LDA #13
     JSR _con_putc
@@ -273,86 +271,6 @@ _rd_open:
     CLC
 @done:
     RTS
-
-; SDLOAD takes an absolute path and passes it through the public VFS.
-; The complete source is staged and the descriptor closed before parsing.
-_sd_open:
-    CPX #VFS_PATH_MAX-2        ; 3-byte SD: prefix, plus NUL
-    BCS @invalid
-    LDA #'S'
-    STA host_path
-    LDA #'D'
-    STA host_path+1
-    LDA #':'
-    STA host_path+2
-    LDY #0
-@path:
-    LDA (os_ptr),Y
-    STA host_path+3,Y
-    BEQ @fetch
-    INY
-    BRA @path
-@fetch:
-    LDA #<host_path
-    STA os_ptr
-    LDA #>host_path
-    STA os_ptr+1
-    JSR host_fetch
-    BCS @done
-    LDA #<HOST_STAGE
-    STA host_cursor
-    LDA #>HOST_STAGE
-    STA host_cursor+1
-    LDA host_size
-    STA host_left
-    LDA host_size+1
-    STA host_left+1
-    CLC
-@done:
-    RTS
-@invalid:
-    LDA #VFS_ERR_INVALID
-    SEC
-    RTS
-
-_sd_getc:
-    LDA host_left
-    ORA host_left+1
-    BEQ @eof
-    LDA (host_cursor)
-    INC host_cursor
-    BNE :+
-    INC host_cursor+1
-:
-    LDX host_left
-    BNE :+
-    DEC host_left+1
-:
-    DEC host_left
-    CLC
-    RTS
-@eof:
-    SEC                         ; A=0 distinguishes EOF
-    RTS
-
-_sd_close:
-    CLC
-    RTS
-_sd_cleanup:
-    LDA #VFS_ERR_INVALID
-    SEC
-    RTS
-_sd_error:
-    CMP #VFS_ERR_UNSUPPORTED
-    BNE @other
-    LDA #<host_unsupported
-    LDX #>host_unsupported
-    BRA @print
-@other:
-    LDA #<host_sd_error
-    LDX #>host_sd_error
-@print:
-    JMP ROM_PRINTNL
 
 .segment "RODATA"
 host_long: .asciiz "?LINE TOO LONG"
