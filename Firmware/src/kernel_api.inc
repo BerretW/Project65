@@ -260,6 +260,7 @@ VFS_ERR_BUSY        = 4   ; SD session in use, or no free descriptor
 VFS_ERR_NOT_FOUND   = 5
 VFS_ERR_EXISTS      = 6
 VFS_ERR_READ_ONLY  = 7
+VFS_ERR_FULL       = 8
 VFS_ERR_IO          = 9
 VFS_ERR_UNSUPPORTED = 10
 VFS_ERR_BADF        = 11
@@ -466,6 +467,7 @@ RDE_STOR_HI   = 14      ; Storage address hi (EXRAM disk: page number hi)
 ; Flag bits for RDE_FLAGS
 RDF_VALID     = $01     ; Entry is in use
 RDF_RUN       = $02     ; Entry is an executable program
+RDF_EMPTY     = $04     ; Valid empty VFS file reserves one unit
 
 ; ============================================================
 ; Part 5 – Hardware I/O addresses (for direct access)

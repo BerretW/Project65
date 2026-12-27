@@ -1,4 +1,4 @@
-; VFSWRITE.P65: non-overwriting SD WRITE smoke test.
+; VFSWRITE.P65 / VFSRAM.P65: non-overwriting VFS WRITE smoke test.
 ; Creates SD:/VFSWR.BIN (must not already exist), writes a deterministic
 ; 600-byte payload and reads it back through OS_VFS. Leaves the file on SD.
 .setcpu "65C02"
@@ -190,7 +190,14 @@ call:
     JMP OS_VFS
 
 .segment "RODATA"
+.if .defined(VFS_RAM_TEST)
+path: .asciiz "RAM:/VFSRAM"
+path_end:
+pass: .asciiz "VFSRAM PASS: 600 BYTES VERIFIED"
+fail_msg: .asciiz "VFSRAM FAIL: "
+.else
 path: .asciiz "SD:/VFSWR.BIN"
 path_end:
 pass: .asciiz "VFSWRITE PASS: 600 BYTES VERIFIED"
 fail_msg: .asciiz "VFSWRITE FAIL: "
+.endif

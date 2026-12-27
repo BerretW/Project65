@@ -72,6 +72,15 @@ _rd_mount:
 ; rd_units = units needed for rd_size bytes. C=1 when that does not fit a byte
 ; count of pages.
 _rd_units:
+.if P65_EXTERNAL_BASIC
+    LDA rd_size_lo
+    ORA rd_size_hi
+    BNE :+
+    LDA #1
+    LDX #0
+    BRA @store
+:
+.endif
     LDA rd_size_lo
     LDX rd_size_hi
     BIT rd_mode
@@ -103,6 +112,13 @@ _rd_add_units:
 _rd_bank_extent:
     LDA rd_size_lo
     ORA rd_size_hi
+.if P65_EXTERNAL_BASIC
+    BNE :+
+    LDY #RDE_FLAGS
+    LDA (rd_ptr),Y
+    AND #RDF_EMPTY
+:
+.endif
     BEQ @bad
     JSR _rd_units
     BCS @done

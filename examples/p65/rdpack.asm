@@ -110,11 +110,19 @@ skip:
 
     LDA RD_EXRAM_DIR+RDE_SIZE_LO,Y
     ORA RD_EXRAM_DIR+RDE_SIZE_HI,Y
-    jeq bad
+    BNE :+
+    LDA RD_EXRAM_DIR+RDE_FLAGS,Y
+    AND #RDF_EMPTY
+    jeq bad                  ; a zero size without marker is corrupt
+    LDA #1                  ; empty file reserves one page
+    CLC
+    BRA @units
+:
     LDA RD_EXRAM_DIR+RDE_SIZE_LO,Y
     CMP #1                  ; units = size in pages, rounded up
     LDA RD_EXRAM_DIR+RDE_SIZE_HI,Y
     ADC #0
+@units:
     STA units
     LDA #0
     ROL A

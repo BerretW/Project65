@@ -137,6 +137,7 @@ RDE_STOR_HI  = 14
 ; Flag bits
 RDF_VALID    = $01
 RDF_RUN      = $02
+RDF_EMPTY    = $04          ; intentionally empty VFS file (one unit)
 
 .segment "CODE"
 
@@ -240,6 +241,23 @@ _rd_extent:
     JMP _rd_bank_extent
 :
     LDX #rd_src
+.if P65_EXTERNAL_BASIC
+    LDA rd_size_lo
+    ORA rd_size_hi
+    BNE :+
+    LDY #RDE_FLAGS
+    LDA (rd_ptr),Y
+    AND #RDF_EMPTY
+    BEQ @empty_bad
+    INC rd_size_lo
+    JSR _rd_check_area
+    STZ rd_size_lo
+    RTS
+@empty_bad:
+    SEC
+    RTS
+:
+.endif
     JMP _rd_check_area
 .else
     LDX #rd_src
@@ -251,6 +269,9 @@ _rd_extent:
 ; Modifies: A, X, Y, rd_dst, rd_size
 ; ---------------------------------------------------------------------------
 _rd_init:
+.if P65_EXTERNAL_BASIC
+    STZ ramw_active
+.endif
     LDX #RD_HDR_SIZE-1
 @header:
     LDA rd_blank_header,X
@@ -462,6 +483,14 @@ _rd_list:
 ;   3. the free space behind the last file
 ; ---------------------------------------------------------------------------
 _rd_save:
+.if P65_EXTERNAL_BASIC
+    LDA ramw_active
+    BEQ :+
+    LDX #MSG_BUSY
+    SEC
+    RTS
+:
+.endif
     JSR _rd_check
     BCS @fail
     LDA (os_ptr)
@@ -638,6 +667,14 @@ _rd_is_last:
 ; Modifies: A, X, Y, rd_ptr, rd_src, rd_size
 ; ---------------------------------------------------------------------------
 _rd_del:
+.if P65_EXTERNAL_BASIC
+    LDA ramw_active
+    BEQ :+
+    LDX #MSG_BUSY
+    SEC
+    RTS
+:
+.endif
 .if P65_ENABLE_EXRAM
     JSR _rd_check_banked    ; releasing banks needs an intact map
     BCS @done
@@ -966,4 +1003,8 @@ rd_blank_header:
 
 .if P65_ENABLE_EXRAM
 .include "appartus_rdbank.inc"
+.endif
+
+.if P65_EXTERNAL_BASIC
+.include "appartus_rdwrite.inc"
 .endif
