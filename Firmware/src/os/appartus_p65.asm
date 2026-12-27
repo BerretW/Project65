@@ -15,7 +15,8 @@
 P65_EXTERNAL_BASIC = 0
 .endif
 .if P65_EXTERNAL_BASIC
-.import _provider_forget, _provider_reset_files
+.import _provider_forget, _provider_reset_files, _vfs
+.export _p65_vfs, xload_vfs_error, xload_vfs_req
 .endif
 .import _ex_probe, _ex_select, _ex_bank, _ex_count, _ex_nth
 .import _ex_release, _ex_owners, _sd_open, _sd_io, _sd_close
@@ -79,6 +80,11 @@ reply:      .res 1
 received_any: .res 1
 tick:       .res 1
 sd_path:    .res 3              ; pointer, length
+.if P65_EXTERNAL_BASIC
+xload_vfs_req: .res VFS_REQ_SIZE
+xload_vfs_error: .res 1
+xload_filled: .res 1
+.endif
 
 mod_active: .res MOD_SLOTS      ; gate entries currently on the stack
 mod_busy:   .res 1              ; nonzero while loading or shutting down
@@ -92,6 +98,11 @@ serial_source:
 sd_source:
     .byte 0
     .word sd_open, sd_read, sd_close
+.if P65_EXTERNAL_BASIC
+vfs_source:
+    .byte 0
+    .word xload_open, xload_read, xload_close
+.endif
 
 .segment "CODE"
 ; Soft and hardware reset: resident modules stay, an unfinished load is
@@ -615,6 +626,113 @@ sd_close:
     JSR _sd_close
     SEC
     RTS
+
+.if P65_EXTERNAL_BASIC
+; Qualified XLOAD source: any VFS filesystem (including native RAM/SD).
+; The existing serial and unqualified SD sources remain unchanged.
+; os_ptr = full device-qualified, NUL-terminated fixed-RAM path.
+_p65_vfs:
+    LDX #VFS_REQ_SIZE-1
+@clear:
+    STZ xload_vfs_req,X
+    DEX
+    BPL @clear
+    STZ xload_vfs_error
+    LDA os_ptr
+    STA xload_vfs_req+VFS_REQ_PATH
+    LDA os_ptr+1
+    STA xload_vfs_req+VFS_REQ_PATH+1
+    LDA #VFS_OPEN_READ
+    STA xload_vfs_req+VFS_REQ_FLAGS
+    LDA #<vfs_source
+    LDX #>vfs_source
+    JMP _mod_load
+
+xload_open:
+    LDX #VFS_OP_OPEN
+    BRA xload_call
+
+; Coalesce legal short reads so the image header is always contiguous.
+; VFS uses OS scratch zero page and may switch banks: the loader's
+; persistent destination must survive each callback. Never buffer in EXRAM.
+xload_read:
+    LDA rd_dst
+    PHA
+    LDA rd_dst+1
+    PHA
+    STZ xload_filled
+@next:
+    LDA #128
+    SEC
+    SBC xload_filled
+    STA xload_vfs_req+VFS_REQ_COUNT
+    CLC
+    LDA #<block
+    ADC xload_filled
+    STA xload_vfs_req+VFS_REQ_BUFFER
+    LDA #>block
+    ADC #0
+    STA xload_vfs_req+VFS_REQ_BUFFER+1
+    LDX #VFS_OP_READ
+    JSR xload_call
+    BCS @restore
+    LDA xload_vfs_req+VFS_REQ_DONE
+    BEQ @eof
+    CLC
+    ADC xload_filled
+    STA xload_filled
+    CMP #128
+    BNE @next
+@eof:
+    CLC
+@restore:
+    PLA
+    STA rd_dst+1
+    PLA
+    STA rd_dst
+    LDA #<block
+    STA rd_src
+    LDA #>block
+    STA rd_src+1
+    LDA xload_filled
+    RTS
+
+; A successful CLOSE is required before activation. If CLOSE refuses, try
+; ABORT but still fail the load. Loader may call abort again after activation
+; failed; fd=0 after successful cleanup makes that path idempotent.
+; If the provider refuses both, preserve the pin and expose the fd to shell.
+xload_close:
+    BCS @abort
+    LDA xload_vfs_req+VFS_REQ_FD
+    BEQ @ok
+    LDX #VFS_OP_CLOSE
+    JSR xload_call
+    BCC @closed
+@abort:
+    LDA xload_vfs_req+VFS_REQ_FD
+    BEQ @failed
+    LDX #VFS_OP_ABORT
+    JSR xload_call
+    BCS @failed
+    STZ xload_vfs_req+VFS_REQ_FD
+@failed:
+    SEC
+    RTS
+@closed:
+    STZ xload_vfs_req+VFS_REQ_FD
+@ok:
+    CLC
+    RTS
+
+xload_call:
+    LDA #<xload_vfs_req
+    LDY #>xload_vfs_req
+    JSR _vfs
+    BCC :+
+    STA xload_vfs_error
+:
+    RTS
+.endif
 
 ; ---------------------------------------------------------------------------
 ; Serial XMODEM-CRC source

@@ -368,10 +368,40 @@ _cmd_xload:
     BNE :+
     INC os_ptr+1
 :
+ .if P65_EXTERNAL_BASIC
+    JSR _p65_vfs
+    BCC @loaded
+    PHA
+    LDA xload_vfs_error
+    BEQ @vfs_result
+    PHA
+    LDA #<str_xload_vfs
+    LDX #>str_xload_vfs
+    JSR _acia_puts
+    PLA
+    JSR _print_byte
+    LDA xload_vfs_req       ; retained only if provider refused cleanup
+    BEQ @vfs_nl
+    PHA
+    LDA #<str_xload_fd
+    LDX #>str_xload_fd
+    JSR _acia_puts
+    PLA
+    JSR _print_byte
+@vfs_nl:
+    JSR _acia_put_newline
+    PLA
+    JMP _shell_loop
+@vfs_result:
+    PLA
+    SEC
+    BRA @loaded
+ .else
     JSR _vfs_path           ; A = volume, 1 = SD
     jcs _shell_x_error
     CMP #1
     jne _shell_x_error
+ .endif
 @sd:
     JSR _p65_sd
 @loaded:
@@ -1179,6 +1209,10 @@ str_p65_depend:   .byte "?MISSING IFACE",0
 str_p65_init:     .byte "?INIT FAILED",0
 str_p65_inuse:    .byte "?IN USE",0
 str_p65_refused:  .byte "?REFUSED",0
+.if P65_EXTERNAL_BASIC
+str_xload_vfs: .asciiz "?VFS "
+str_xload_fd:  .asciiz " OPEN FD "
+.endif
 xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
                   .word str_p65_conflict, str_p65_depend, str_p65_init
 xs_types:   .byte "APP DRV LIB EXT SVC "
