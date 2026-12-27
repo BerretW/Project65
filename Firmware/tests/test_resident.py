@@ -292,6 +292,7 @@ class Resident(Machine):
         text = map_path.read_text(encoding="utf-8")
         self.state_address = int(re.search(r"\bmod_state\s+([0-9A-F]{6})", text)[1], 16)
         self.bank_address = int(re.search(r"\b_ex_bank\s+([0-9A-F]{6})", text)[1], 16)
+        self.mod_run_address = int(re.search(r"\b_mod_run\s+([0-9A-F]{6})", text)[1], 16)
         bss = int(re.search(r"^BSS\s+([0-9A-F]{6})", text, re.MULTILINE)[1], 16)
         offset = re.search(r"^appartus_p65\.o:\n(?:    .*\n)*?    BSS +Offs=([0-9A-F]+)",
                            text, re.MULTILINE)
@@ -819,7 +820,20 @@ def test_lifecycle_and_reset(machine, apps):
 
     # Foreground scratch banks are freed; the program's flags are not kept.
     machine.command("XRUN SCRATCH")
-    assert not machine.studio.command("status")["registers"]["p"] & 0x0C     # I and D
+    # Do not sample P asynchronously: the emulator can stop inside the 100 Hz
+    # IRQ handler, where I is legitimately set until RTI. PHP executes in
+    # foreground code, so it captures the shell's real I/D state after XRUN.
+    machine.poke(RESULTS + 2, 0xFF)
+    machine.go(bytes((0x08, 0x68, 0x8D, (RESULTS + 2) & 255,
+                      (RESULTS + 2) >> 8, 0x60)))  # PHP / PLA / STA / RTS
+    flags = machine.results(2, 1)[0]
+    assert not flags & 0x0C, f"XRUN left I/D set: P={flags:#04x}"
+    assert machine.results(0, 2) == [31, 1]
+    assert machine.table() == owners
+    # Also sample the exact return from _mod_run, before any shell processing.
+    carry, _, _, _ = machine.call(machine.mod_run_address, x=1)
+    flags = machine.peek(0x3202)[0]  # Machine.call captures P immediately after JSR
+    assert not carry and not flags & 0x0C, (carry, flags)
     assert machine.results(0, 2) == [31, 1]
     assert machine.table() == owners
     assert b"AppartusOS" in machine.finish(machine.send("XRUN LEAVE\r", 1000000))
