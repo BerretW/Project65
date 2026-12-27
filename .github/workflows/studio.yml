@@ -31,6 +31,8 @@ jobs:
         run: ctest --test-dir output/studio-ci -C Debug --output-on-failure
       - name: P65 format tests
         run: python tools/test_p65_format.py
+      - name: ROM budget report tests
+        run: python tools/test_rom_report.py
       - name: Check out cc65
         if: runner.os == 'Windows'
         uses: actions/checkout@v4
@@ -62,6 +64,9 @@ jobs:
       - name: Build standard firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_appartus.bat
+      - name: ROM budget (A)
+        if: runner.os == 'Windows'
+        run: python tools/rom_report.py output/firmware/appartus_os.map --image output/firmware/APPARTUS_OS.bin --profile A
       - name: P65 examples
         if: runner.os == 'Windows'
         run: python examples/p65/build_examples.py
@@ -81,7 +86,13 @@ jobs:
       - name: Check IRQ tick at 4 MHz (standard)
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
-      # Both EXRAM profiles build to the same file names, so each one is tested
+      - name: Build and measure EXRAM + VFS (C)
+        if: runner.os == 'Windows'
+        run: |
+          cmd /d /c build_appartus.bat C
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/rom_report.py output/firmware/appartus_os_exram.map --image output/firmware/APPARTUS_OS_EXRAM.bin --profile C
+      # Both EXRAM regression profiles build to the same file names, so each one is tested
       # before the next build replaces it.
       - name: EXRAM regressions (default and full profiles)
         if: runner.os == 'Windows'
@@ -100,6 +111,8 @@ jobs:
             }
             cmd /d /c build_appartus.bat
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $profile = if ($name -eq 'full') { 'D' } else { 'B' }
+            Invoke-Test tools/rom_report.py $map --image $rom --profile $profile
             Invoke-Test Firmware/tests/test_ramdisk.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_ramdisk_banked.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
             Invoke-Test Firmware/tests/test_kernel.py --cli $cli --rom $rom
