@@ -209,6 +209,9 @@ commands:
     shell_entry "VER", _cmd_ver
     shell_entry "DIR", _cmd_dir
     shell_entry "FREE", _cmd_free
+.if P65_EXTERNAL_BASIC
+    shell_entry "COPY", _cmd_copy
+.endif
 .if P65_SHELL_PACK
     shell_entry "PACK", _cmd_pack
 .endif
@@ -1238,6 +1241,9 @@ str_help:
     .byte "SDRUN SDLOAD SDSAVE "
 .endif
     .byte "FREE "
+.if P65_EXTERNAL_BASIC
+    .byte "COPY <src> <dst>",13,10
+.endif
 .if P65_SHELL_PACK
     .byte "PACK "
 .endif
@@ -1263,3 +1269,7 @@ str_load_warn:
     .byte "?iHEX record or address.",0
 str_start:
     .byte "Starting RAM.",0
+
+.if P65_EXTERNAL_BASIC
+.include "appartus_copy.inc"
+.endif
