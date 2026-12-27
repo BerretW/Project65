@@ -220,6 +220,15 @@ VFS_OP_OPEN       = 0
 VFS_OP_CLOSE      = 1
 VFS_OP_READ       = 2
 VFS_OP_WRITE      = 3
+VFS_OP_OPENDIR    = 5
+VFS_OP_READDIR    = 6
+VFS_DIRENT_SIZE   = 102
+VFS_DIRENT_ATTR   = 0
+VFS_DIRENT_LEN    = 1
+VFS_DIRENT_BYTES  = 2
+VFS_DIRENT_NAME   = 6
+VFS_ATTR_DIR      = 1
+VFS_ATTR_READONLY = 2
 VFS_OP_ABORT      = 12
 ; External BASIC kernel: module-only register/unregister. A/Y points to a
 ; 10-byte record in the current bank ($8040-$BFF6): interface, unit, name[8]

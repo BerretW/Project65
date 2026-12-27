@@ -36,6 +36,7 @@
 .export sd_mounted, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
 .export _sd_write_block, sd_written
+.importzp rd_dst
 .endif
 .endif
 
@@ -676,6 +677,44 @@ _sd_list:
     LDA #43
     JSR _sd_open
     BCS sd_list_return
+.if P65_EXTERNAL_BASIC
+    LDA #<sd_buffer
+    STA rd_dst
+    LDA #>sd_buffer
+    STA rd_dst+1
+@next:
+    JSR _sd_readdir
+    BCS sd_list_return
+    CMP #0
+    BEQ @end
+    LDA sd_buffer
+    AND #1
+    BEQ @file
+    LDA #'D'
+    BRA @type
+@file:
+    LDA #'F'
+@type:
+    JSR _con_putc_space
+    LDX #0
+@name:
+    LDA sd_buffer+6,X
+    CMP #32
+    BCC @unknown
+    CMP #127
+    BCC @print
+@unknown:
+    LDA #'?'
+@print:
+    JSR _acia_putc
+    INX
+    CPX sd_buffer+1
+    BNE @name
+    JSR _acia_put_newline
+    BRA @next
+@end:
+    JMP _sd_dir_close
+.else
 @next:
     LDA #44
     JSR _sd_empty
@@ -742,3 +781,88 @@ _sd_list:
     JMP _sd_close
 @failed:
     JMP _sd_cleanup
+.endif
+
+.if P65_EXTERNAL_BASIC
+.export _sd_readdir, _sd_dir_close
+_sd_dir_close:
+    LDA #45
+    JSR _sd_simple
+    BCS :+
+    JMP _sd_close
+:
+    JMP _sd_cleanup
+; rd_dst = cleared VFS dirent. A=0 EOF or 102 bytes, C=1 error.
+_sd_readdir:
+    LDA #44
+    JSR _sd_empty
+    BCS @failed
+    LDA #4
+    JSR _sd_meta
+    BCS @failed
+    AND #2
+    BNE @end
+    LDA #1
+    JSR _sd_meta
+    BCS @failed
+    BNE @failed
+    LDA #0
+    JSR _sd_meta
+    BCS @failed
+    SEC
+    SBC #5
+    BCC @failed
+    BEQ @failed
+    CMP #96
+    BCS @failed
+    LDY #1
+    STA (rd_dst),Y
+    CLC
+    ADC #5
+    STA sd_remaining
+    LDA #0
+    JSR _sd_cursor
+    BCS @failed
+    JSR _sd_data
+    BCS @failed
+    ; FatFs attributes: read-only=bit0, directory=bit4.
+    TAX
+    AND #1
+    ASL
+    STA (rd_dst)
+    TXA
+    AND #16
+    BEQ :+
+    LDA (rd_dst)
+    ORA #1
+    STA (rd_dst)
+:
+    LDA #2
+    STA sd_index
+@next:
+    DEC sd_remaining
+    BEQ @record
+    LDA #2
+    JSR _sd_empty
+    BCS @failed
+    JSR _sd_data
+    BCS @failed
+    LDY sd_index
+    STA (rd_dst),Y
+    INC sd_index
+    BRA @next
+@record:
+    JSR _sd_ack
+    BCS @failed
+    LDA #102
+    CLC
+    RTS
+@end:
+    JSR _sd_ack
+    BCS @failed
+    LDA #0
+    CLC
+    RTS
+@failed:
+    JMP _sd_cleanup
+.endif

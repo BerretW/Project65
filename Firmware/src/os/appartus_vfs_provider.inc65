@@ -384,7 +384,8 @@ provider_open:
     INC pv_req+VFS_REQ_PATH+1
 :
     STZ pv_req+VFS_REQ_FD
-    STZ pv_op
+    LDA vfs_op
+    STA pv_op
     JSR pv_invoke
     PHP
     PHA
@@ -446,6 +447,18 @@ provider_transfer:
     JSR pv_select_fd
     LDA vfs_op
     STA pv_op
+    CMP #VFS_OP_READDIR
+    BNE :+
+    LDY #PV_FD_FLAGS
+    LDA (fio_ptr),Y
+    jne @badf
+    LDA pv_req+VFS_REQ_COUNT+1
+    BNE @span
+    LDA pv_req+VFS_REQ_COUNT
+    CMP #VFS_DIRENT_SIZE
+    jcc @range
+    BRA @span
+:
     CMP #VFS_OP_WRITE
     BEQ @write
     LDA #VFS_OPEN_READ
@@ -455,29 +468,30 @@ provider_transfer:
 @mode:
     LDY #PV_FD_FLAGS
     AND (fio_ptr),Y
-    BEQ @badf
+    jeq @badf
+@span:
     ; fixed RAM buffer and full span, including the zero-count case
     LDA pv_req+VFS_REQ_BUFFER+1
     CMP #2
-    BCC @range
+    jcc @range
     CMP #$80
-    BCS @range
+    jcs @range
     CLC
     LDA pv_req+VFS_REQ_BUFFER
     ADC pv_req+VFS_REQ_COUNT
     TAY
     LDA pv_req+VFS_REQ_BUFFER+1
     ADC pv_req+VFS_REQ_COUNT+1
-    BCS @range
+    jcs @range
     CMP #$80
     BCC @valid
-    BNE @range
+    jne @range
     CPY #0
-    BNE @range
+    jne @range
 @valid:
     LDA pv_req+VFS_REQ_COUNT
     ORA pv_req+VFS_REQ_COUNT+1
-    BEQ @report
+    jeq @report
     JSR pv_invoke
     STA pv_result
     ; Reject impossible counts. Do not copy a provider's bogus done to caller.
@@ -487,8 +501,39 @@ provider_transfer:
     SBC pv_req+VFS_REQ_DONE+1
     BCC @bad_count
     LDA pv_result
+    BEQ :+
+    LDX pv_op
+    CPX #VFS_OP_READDIR
     BNE @report
+    STZ pv_req+VFS_REQ_DONE
+    STZ pv_req+VFS_REQ_DONE+1
+    BRA @report
+:
     LDA pv_op
+    CMP #VFS_OP_READDIR
+    BNE :+
+    LDA pv_req+VFS_REQ_DONE+1
+    BNE @bad_count
+    LDA pv_req+VFS_REQ_DONE
+    BEQ @success
+    CMP #VFS_DIRENT_SIZE
+    BNE @bad_count
+    LDA vfs_hdr+VFS_REQ_BUFFER
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_BUFFER+1
+    STA os_ptr+1
+    LDY #VFS_DIRENT_LEN
+    LDA (os_ptr),Y
+    BEQ @bad_count
+    CMP #VFS_PATH_MAX+1
+    BCS @bad_count
+    CLC
+    ADC #VFS_DIRENT_NAME
+    TAY
+    LDA (os_ptr),Y
+    BNE @bad_count
+    BRA @success
+:
     CMP #VFS_OP_WRITE
     BNE @success
     LDA pv_req+VFS_REQ_DONE
