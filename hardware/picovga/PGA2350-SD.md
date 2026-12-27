@@ -27,6 +27,29 @@ The service error codes (bank 5) are 0 OK, 1 malformed/unknown packet, 2 wrong o
 
 SD codes: 0 OK; 1 not ready, 2 range, 3 timeout, 4 protocol, 5 unsupported, 6 rejected data, 7 cancelled, 8 bad argument. A bus reset suppresses the cancelled operation's entire reply. There is no asynchronous media-presence bit: a successful PROBE/CLAIM/MOUNT reports the capacity observed at that instant, not continuous card presence.
 
+## Ordering fence (required by Project65)
+
+Writes to `$C0F0`, `$C0FE` and `$C0FF` pass through a FIFO and reads of `$C0FE`
+come from a cache, so a read just after a write can return the previous value.
+Firmware API `$A6` with the fence (picovga branch `fix/sd-response-synchronization`)
+closes this race:
+
+1. After the writes, write `$F0` to `$C0FF`; alternate `$F0` and `$F1` on the
+   following fences.
+2. Read `$C0FF` until it returns the token just written, with a bounded timeout.
+   All earlier writes are then processed and the response cache is current.
+3. Write `$F2` to leave fence mode and wait until `$C0FF` reads `$A6` again.
+
+The fence does not wait for SD I/O: poll bank 4 for DONE/ERROR, each time behind
+a fence. Firmware without it never echoes the token. Values below 16 written to
+`$C0FF` still select a text palette. Never repeat a packet whose fence failed; a
+write may already have reached the card.
+
+AppartusOS fences inside `appartus_sd.asm` only, so `$C0FF` reads the API ID
+everywhere else. SD access fails closed (`?SD ERROR`) with older firmware, and
+boot sends `$F2` in case a reset left the card in fence mode. Code which uses
+`OS_SD_COMMAND` or the registers directly must fence on its own.
+
 ## Operations
 
 All unlisted payloads are empty; op numbers below are decimal. Operations not described as producing result bytes have length zero.

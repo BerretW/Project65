@@ -71,7 +71,7 @@ no-EXRAM RAMDisk useful and preserve its metadata/data boundary.
   `NAME.` are the same file. Everything else is rejected, never truncated.
 - **Affected code.** Find, save, delete, list, run, pack, `OS_RD_MAINT` and
   `RDPACK.P65`, VFS path checks, shell and BASIC parsing, tests.
-- **Prerequisite.** Profile D has 16 free ROM bytes after B1, so ROM has to be
+- **Prerequisite.** Profile D has 13 free ROM bytes, so ROM has to be
   freed before this can be built.
 
 For the first external providers use a compact fixed namespace proposal:
@@ -137,7 +137,7 @@ are the `VFS_*` names in [kernel_api.inc](../../Firmware/src/kernel_api.inc).
 | 3 | SD media not ready |
 | 4 | SD session in use, or no free descriptor |
 | 5 | file or directory not found |
-| 9 | any other SD failure, including a card that rejects the request |
+| 9 | any other SD failure, including a card that rejects the request and PicoVGA firmware without the [ordering fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65) |
 | 10 | write flags or unimplemented operation |
 | 12 | damaged RAMDisk metadata, or no FAT filesystem on the card |
 

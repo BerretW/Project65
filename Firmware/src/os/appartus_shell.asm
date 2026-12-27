@@ -93,6 +93,11 @@ _NMI_Event:
 ; ---------------------------------------------------------------------------
 
 _os_main:
+    BIT $C0FF               ; a CPU reset can leave PicoVGA in SD fence mode,
+    BPL @no_fence           ; where it has no API ID
+    LDA #$F2
+    STA $C0FF
+@no_fence:
     ; Check RAMDisk – format if no valid signature found
 .if P65_ENABLE_EXRAM
     JSR _p65_reset          ; probes EXRAM
@@ -434,8 +439,7 @@ xs_report:
 :
     LDA #<str_p65_missing
 xs_print:
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP shell_print
 
 _cmd_xtest:
     JSR _ex_used            ; the test would destroy the owner's data
@@ -509,9 +513,7 @@ _cmd_xinfo:
     BNE @fields
     LDA block+20            ; hardware
     JSR xs_field
-    JSR _con_space
-    LDA #'@'
-    JSR _acia_putc
+    JSR _con_at
     LDA os_arg1
     ORA #MOD_OWNER
     STA os_arg0
@@ -568,8 +570,7 @@ xs_line:
     TXA
     CLC
     ADC #'1'
-    JSR _acia_putc
-    JSR _con_space
+    JSR _con_putc_space
     LDA mod_type,X
     DEC A
     ASL A
@@ -761,6 +762,7 @@ _cmd_help:
 _cmd_ver:
     LDA #<str_banner
     LDX #>str_banner
+shell_print:
     JSR _acia_print_nl
     JMP _shell_loop
 
@@ -905,8 +907,7 @@ _cmd_load:
     BEQ @reply
     LDA #<str_load_warn
     LDX #>str_load_warn
-    JSR _acia_print_nl
-    JMP _shell_loop
+    JMP shell_print
 @reply:
     JMP _shell_reply
 

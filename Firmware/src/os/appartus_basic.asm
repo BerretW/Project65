@@ -1848,8 +1848,7 @@ _bas_input:
 @read_line:                     ; A = maximum length
     PHA
     LDA #'?'
-    JSR _acia_putc
-    JSR _con_space
+    JSR _con_putc_space
     PLA
     JMP _bas_getline
 

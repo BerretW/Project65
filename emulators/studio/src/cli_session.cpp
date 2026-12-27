@@ -211,17 +211,29 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         out << ",\"bytes_written\":" << image.size << ",\"name\":" << jsonString(image.name)
             << ",\"banks\":" << unsigned(image.banks) << ",\"entry_bank\":" << unsigned(image.entryBank)
             << ",\"entry\":" << image.entryAddress;
-    } else if (name == "sd-import-p65") {
+    } else if (name == "sd-fault") {
+        const auto action = token(in);
+        if (action != "reset" && action != "short") throw std::invalid_argument("Fault must be reset or short");
+        const auto opcode = number(token(in), 10, 255);
+        endArguments(in);
+        machine.injectSdFault(action == "reset", static_cast<std::uint8_t>(opcode));
+    } else if (name == "sd-import" || name == "sd-import-p65") {
         const auto target = token(in);
         const auto bytes = readFile(remainingPath(in), p65::Board::exramSize);
-        const auto image = p65::parseP65(bytes);
         const auto base = std::string_view(target).substr(target.starts_with('/') ? 1 : 0);
-        if (!target.starts_with('/') || !base.ends_with(".P65") || base.size() < 5
-            || base.size() > 12 || base.substr(0, base.size() - 4).find_first_not_of(
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string_view::npos)
+        if (name == "sd-import-p65") {
+            p65::parseP65(bytes);
+            if (!base.ends_with(".P65")) throw std::invalid_argument("Expected a .P65 name.");
+        }
+        const auto dot = base.find('.');
+        if (!target.starts_with('/') || dot == std::string_view::npos || dot < 1 || dot > 8
+            || base.size() - dot < 2 || base.size() - dot > 4
+            || std::string_view(base).find_first_not_of(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.") != std::string_view::npos
+            || base.find('.', dot + 1) != std::string_view::npos)
             throw std::invalid_argument("Expected a root FAT path such as /GAME.P65.");
         machine.addVolatileSdFile(target, bytes);
-        out << ",\"bytes_written\":" << image.size;
+        out << ",\"bytes_written\":" << bytes.size();
     } else if (name == "fdc") {
         const auto action = token(in);
         if (action == "on" || action == "off") {
@@ -290,8 +302,16 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
     } else if (name == "video-log") {
         const auto state = token(in);
         endArguments(in);
-        if (state != "on" && state != "off") throw std::invalid_argument("Video log state must be on or off");
-        machine.enableVideoLog(state == "on");
+        if (state == "fences") { // values written to the PicoVGA $C0FF register
+            std::vector<std::uint8_t> values;
+            for (const auto& write : machine.videoLog(p65::Machine::videoLogCapacity))
+                if ((write.address & 15) == 15) values.push_back(write.value);
+            out << ",\"hex\":" << jsonString(hexString(values));
+        } else {
+            if (state != "on" && state != "off")
+                throw std::invalid_argument("Video log state must be on, off, or fences");
+            machine.enableVideoLog(state == "on");
+        }
     } else if (name == "sprite-log") {
         const auto limit = number(token(in), 10, p65::Machine::spriteLogCapacity);
         endArguments(in);

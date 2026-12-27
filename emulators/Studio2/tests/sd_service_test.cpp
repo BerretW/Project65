@@ -365,23 +365,31 @@ void testBoardRegisters() {
     check(board.assignPicoVgaSlot(15), "could not assign PicoVGA");
     check(board.peek(0xc0ff) == 5, "legacy register mirroring changed");
     board.picoVga().enablePgaSd(131072);
-    check(board.read(0xc0ff) == 0xa5, "PGA API ID missing");
-    board.write(0xc0fe, 4);
+    check(board.read(0xc0ff) == 0xa6, "PGA API ID missing");
+    // Writes are queued and reads cached; a fence publishes both.
+    const auto fence = [&] {
+        board.write(0xc0ff, 0xf0);
+        board.write(0xc0ff, 0xf2);
+        board.write(0xc0f1, 0);
+    };
+    board.write(0xc0fe, 4); fence();
     check(board.read(0xc0fe) == 0, "SD not initially idle");
     for (auto byte : {27, 10, 17, 0}) board.write(0xc0f0, byte);
+    fence();
     check(board.read(0xc0fe) == 1, "SD did not expose BUSY before poll");
     board.tick(1);
+    fence();
     check(board.read(0xc0fe) == 6, "SD claim did not finish");
     for (auto byte : {27, 10, 3, 1, 0}) board.write(0xc0f0, byte);
-    board.write(0xc0fe, 6);
+    board.write(0xc0fe, 6); fence();
     check(board.read(0xc0fe) == 4, "SD metadata not readable");
     for (auto byte : {27, 10, 0, 0}) board.write(0xc0f0, byte);
-    board.write(0xc0fe, 4);
+    board.write(0xc0fe, 4); fence();
     check(board.peek(0xc0fe) == 4, "SD ACK lost RAW owner");
     board.resetVideo();
-    check(board.read(0xc0ff) == 0xa5 && board.read(0xc0fe) == 255,
+    check(board.read(0xc0ff) == 0xa6 && board.read(0xc0fe) == 255,
           "video reset lost PGA configuration");
-    board.write(0xc0fe, 4);
+    board.write(0xc0fe, 4); fence();
     check(board.read(0xc0fe) == 0, "video reset did not release SD owner");
 }
 
@@ -394,7 +402,7 @@ void testMachineConfiguration() {
     }
     machine.configureBoard(p65::BoardRevision::V11_2_1, 15);
     machine.enableVolatilePgaSd();
-    check(machine.peek(0xc0ff) == 0xa5, "machine does not expose PGA ID");
+    check(machine.peek(0xc0ff) == 0xa6, "machine does not expose PGA ID");
     try {
         machine.enableVolatilePgaSd();
         throw std::runtime_error("existing volatile SD card was replaced");

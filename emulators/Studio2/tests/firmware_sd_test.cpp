@@ -26,7 +26,7 @@ public:
     p65::PgaSdService sd{131072};
     std::uint8_t bank = 0;
     std::uint8_t sdOp = 0, sdLength = 0;
-    std::uint8_t apiId = 0xa5;
+    std::uint8_t apiId = 0xa6; // 0xA5 models firmware without the ordering fence
     unsigned state = 0;
     std::vector<std::uint8_t> sdPayload;
     bool failNextMount = false, loseOwnerOnRead = false;
@@ -83,6 +83,8 @@ public:
     void write(std::uint16_t offset, std::uint8_t value) {
         if (offset == 0) put(value);
         else if (offset == 14) bank = value;
+        else if (offset == 15 && (apiId == 0xa6 || apiId >= 0xf0) && value >= 0xf0 && value <= 0xf2)
+            apiId = value == 0xf2 ? 0xa6 : value;
     }
 };
 
@@ -214,7 +216,11 @@ int main(int argc, char** argv) {
         out = run(bus, cpu, "SDDIR /\r", 5000000);
         check(out.find("?SD ERROR") != std::string::npos &&
               (pico.sd.response(4) & 0x0f) == 0, "unsupported API accepted");
-        pico.apiId = 0xa5;
+        pico.apiId = 0xa5; // no ordering fence: SD must fail closed
+        out = run(bus, cpu, "SDDIR /\r", 5000000);
+        check(out.find("?SD ERROR") != std::string::npos &&
+              (pico.sd.response(4) & 0x0f) == 0, "unfenced firmware accepted");
+        pico.apiId = 0xa6;
         auto basicOut = runBasic(bus, cpu, "BASIC\r", 2000000);
         check(basicOut.find("P65 BASIC") != std::string::npos, "BASIC entry failed");
         basicOut = runBasic(bus, cpu, "SDLOAD /TEST.BAS\r", 20000000);

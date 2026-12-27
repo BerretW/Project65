@@ -24,6 +24,7 @@ void printUsage(std::ostream& out) {
            "  --exram               Enable the V11 EXRAM model\n"
            "  --exram-banks 8|32    Enable EXRAM with 128 KiB (mirrored) or 512 KiB\n"
            "  --pga-sd-volatile     Attach a blank volatile FAT SD image (requires --pico-slot)\n"
+           "  --pga-sd-legacy       Card firmware without the $C0FF ordering fence\n"
            "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n";
 }
 
@@ -63,6 +64,7 @@ std::string readGalConfig(std::string_view path) {
 struct Arguments {
     bool interactive = false;
     bool volatileSd = false;
+    bool legacySd = false;
     bool exram = false;
     std::size_t exramBanks = p65::Board::exramBankCount;
     p65::BoardRevision revision = p65::BoardRevision::V10_2_1;
@@ -99,6 +101,7 @@ Arguments parseArguments(int argc, char** argv) {
             else throw std::invalid_argument("Board must be v10, v11, or v11-2-1.");
         } else if (arg == "--pico-slot") result.picoSlot = parseSlot(next("--pico-slot"));
         else if (arg == "--pga-sd-volatile") result.volatileSd = true;
+        else if (arg == "--pga-sd-legacy") result.legacySd = true;
         else if (arg == "--gal-config") result.galConfig = next("--gal-config");
         else if (arg == "--help" || arg == "-h") {
             printUsage(std::cout);
@@ -138,6 +141,8 @@ int main(int argc, char** argv) {
             throw std::invalid_argument("EXRAM conflicts with the configured V11 I/O map.");
         if (args.volatileSd)
             machine.enableVolatilePgaSd();
+        if (args.legacySd)
+            machine.setSdFence(false);
         if (hasGalConfig)
             machine.loadGalConfig(readGalConfig(*args.galConfig));
         const auto rom = readRom(args.positional[0]);

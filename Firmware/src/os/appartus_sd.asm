@@ -16,6 +16,10 @@
 ; C=1 means failure with a code in A: 1 no SD-capable card, 2 bad argument,
 ; 3 busy or owned by someone else, 4 timeout, 5 operation failed, 6 rejected.
 ; After a failure the card has been released whenever that was possible.
+;
+; Writes to the card are queued and reads of $C0FE come from a cache, so every
+; packet and response bank switch is ordered by the $C0FF fence (sd_sync).
+; Firmware without the fence times out. A packet is never sent twice.
 .setcpu "65C02"
 .smart on
 .macpack longbranch
@@ -23,7 +27,7 @@
 .importzp os_ptr
 .importzp MSG_SDERR, MSG_NODEV
 .import _acia_putc, _acia_put_newline, _msg_puts, _msg_print
-.import _con_space
+.import _con_space, _con_putc_space
 .export _sd_command, _sd_list, _sd_open, _sd_io, _sd_close
 .export _sd_getc, _sd_putc, _sd_create, _sd_replace, _sd_finish, _sd_cleanup
 .export _sd_present, _sd_error
@@ -40,17 +44,17 @@ SD_EXISTS = 8                   ; FatFs FR_EXIST
 .segment "BSS"
 sd_opcode: .res 1
 sd_length: .res 1
-sd_timeout: .res 3
+sd_timeout: .res 2
 sd_path: .res 2                 ; path of the file being created
 sd_path_len: .res 1
 sd_param: .res 2
 sd_remaining: .res 1
 sd_mounted: .res 1
+sd_token: .res 1                ; low bit selects the next fence token
 .if P65_ENABLE_VFS
 sd_owner: .res 1                ; descriptor that holds the session, or stale
 sd_fat: .res 1                  ; diagnostic of the last failed operation
 .endif
-sd_open_op: .res 1
 sd_count: .res 1                ; valid bytes in sd_buffer
 sd_index: .res 1                ; next byte for _sd_getc
 sd_received: .res 1
@@ -92,27 +96,39 @@ _sd_error:
 
 ; A=opcode, X=payload length, os_ptr=payload. C=0 success; C=1, A=error.
 ; The caller owns terminal results and must ACK after reading them.
+sd_bad_arg:
+    LDA #2
+    BRA sd_fail_a
+sd_bad_state:
+    LDA #3
+sd_fail_a:
+    SEC
+sd_failed_return:
+    RTS
+
 _sd_command:
     STA sd_opcode
     STX sd_length
     JSR _sd_present
-    jcs @done
+    BCS sd_failed_return
     CPX #131
-    jcs @bad_arg
+    BCS sd_bad_arg
     LDA sd_opcode
     CMP #4
     BCC @control
     CMP #16
-    jcc @bad_arg
+    BCC sd_bad_arg
     JSR sd_state
+    BCS sd_failed_return
     AND #$83
-    BNE @bad_state
+    BNE sd_bad_state
     BRA @send
 @control:
     JSR sd_state
+    BCS sd_failed_return
     AND #3
     CMP #2
-    BCC @bad_state
+    BCC sd_bad_state
 @send:
     LDA #27
     STA PICO_DATA
@@ -131,25 +147,29 @@ _sd_command:
     INY
     BRA @payload
 @sent:
+    JSR sd_sync             ; the card has the whole packet
+    BCS sd_failed_return
     LDA sd_opcode
     CMP #4
     BCC @check_control
     STZ sd_timeout
     STZ sd_timeout+1
-    STZ sd_timeout+2
 @wait:
     LDA PICO_RESPONSE
     BMI @rejected
     AND #3
+    BEQ @lost               ; idle again: the card was reset
     CMP #2
     BCS @terminal
+    DEY
+    BNE @wait
     DEC sd_timeout
     BNE @wait
     DEC sd_timeout+1
     BNE @wait
-    DEC sd_timeout+2
-    BNE @wait
+@lost:
     LDA #4
+@fail:
     SEC
     RTS
 @terminal:
@@ -164,18 +184,9 @@ _sd_command:
     LDA #0
     CLC
     RTS
-@bad_arg:
-    LDA #2
-    BRA @error
-@bad_state:
-    LDA #3
-    BRA @error
 @rejected:
     LDA #6
-@error:
-    SEC
-@done:
-    RTS
+    BRA @fail
 
 ; Send a command and acknowledge its result. _sd_simple has no payload.
 ; On failure the result is left pending, so its metadata can still be read.
@@ -194,13 +205,47 @@ _sd_empty:
 ; Read the data register of response bank 6.
 _sd_data:
     LDA #6
-sd_register:                    ; select response bank A and read it; keeps C
+sd_register:                    ; select response bank A and read it
     STA PICO_RESPONSE
+    JSR sd_sync
+    BCS @done
     LDA PICO_RESPONSE
+@done:
     RTS
 sd_state:                       ; response bank 4: busy/terminal state
     LDA #4
     BRA sd_register
+
+; C=0: the card has processed every earlier write and its response cache is
+; current. C=1, A=4: no answer. The card is left in normal mode, where $C0FF
+; reads the API ID again. Preserves X; clobbers Y.
+sd_sync:
+    LDA sd_token            ; alternate $F0 and $F1
+    AND #1
+    ORA #$F0
+    INC sd_token
+    STA PICO_API
+    JSR sd_await
+    LDY #$F2                ; leave fence mode, also after a timeout
+    STY PICO_API
+    BCS sd_synced
+    LDA #$A6
+sd_await:                   ; wait until PICO_API reads A
+    STZ sd_timeout
+@poll:
+    CMP PICO_API
+    BEQ @echoed
+    DEY
+    BNE @poll
+    DEC sd_timeout
+    BNE @poll
+    LDA #4
+    SEC
+    RTS
+@echoed:
+    CLC
+sd_synced:
+    RTS
 
 ; Point os_ptr at sd_param, after storing the byte or zero-extended word A.
 sd_word:
@@ -220,9 +265,7 @@ _sd_meta:
     LDA #3
     LDX #1
     JSR _sd_command
-    BCS @done
-    JSR _sd_data            ; preserves C=0
-@done:
+    BCC _sd_data
     RTS
 
 ; Move the read cursor of the pending result to byte A.
@@ -232,34 +275,60 @@ _sd_cursor:
     LDX #2
     JMP _sd_command
 
+; C=0 when the pending result reports exactly A transferred bytes.
+; Leaves A's value in sd_remaining.
+sd_transferred:
+    STA sd_remaining
+    LDA #3                  ; count, high byte
+    JSR _sd_meta
+    BCS @done
+    BNE @bad
+    LDA #2
+    JSR _sd_meta
+    BCS @done
+    EOR sd_remaining
+    BEQ @done               ; C=0 here
+@bad:
+    LDA #5
+    SEC
+@done:
+    RTS
+
+; C=0 when the card confirmed that it released the mount.
+sd_release:
+    LDA #33
+    JSR _sd_empty
+    BCS @done
+    STZ sd_mounted
+    JSR _sd_ack
+@done:
+    RTS
+
 ; Release the card after an error. Do not acknowledge an operation that is
 ; still busy or release a mount owned by somebody else.
 _sd_cleanup:
     JSR sd_state
+    BCS _sd_fail
     AND #3
     CMP #1
     BEQ _sd_fail
-    CMP #2
     BCC @idle
 .if P65_ENABLE_VFS
     LDA #5                      ; FatFs result of the failed operation
     JSR _sd_meta
+    BCS _sd_fail
     STA sd_fat
 .endif
     JSR _sd_ack
     BCS _sd_fail
 @idle:
-    LDA sd_mounted
+    LDA sd_mounted          ; still set: the last command left bank 4 current
     BEQ _sd_fail
     LDA PICO_RESPONSE
     AND #$0C
     CMP #$08
     BNE @lost
-    LDA #33
-    JSR _sd_empty
-    BCS _sd_fail
-    STZ sd_mounted
-    JSR _sd_ack
+    JSR sd_release
     BRA _sd_fail
 @lost:
     STZ sd_mounted
@@ -274,9 +343,10 @@ _sd_mount:
     JSR _sd_present
     BCS @done
     JSR sd_state
-    ORA sd_mounted
-    BNE @busy
-    INC sd_mounted
+    BCS @done
+    BNE @busy               ; an idle card has lost any mount of ours
+    LDA #1
+    STA sd_mounted
 .if P65_ENABLE_VFS
     STZ sd_owner
 .endif
@@ -297,34 +367,33 @@ _sd_open:
     CMP #43
     BNE _sd_fail
 @valid:
-    STA sd_open_op
-    STX sd_path_len
-    STZ sd_count
-    STZ sd_index
+    PHA
+    PHX
     JSR _sd_mount
+    PLX
+    PLY
     BCS @done
-    LDX sd_path_len
-    LDA sd_open_op
+    TYA
     JSR _sd_do
-    jcs _sd_cleanup
+    BCS sd_to_cleanup
+    STZ sd_count            ; only now is the buffer ours
+    STZ sd_index
 @done:
     RTS
 
 _sd_close:
     LDA sd_mounted
     BEQ _sd_fail
-    LDA #33
-    JSR _sd_empty
-    jcs _sd_cleanup
-    STZ sd_mounted
-    JSR _sd_ack
+    JSR sd_release
+    BCS sd_to_cleanup
     STZ PICO_RESPONSE
     RTS
+sd_to_cleanup:
+    JMP _sd_cleanup
 
 _sd_io:
-    CMP #0
-    BEQ _sd_fill
     CMP #1
+    BCC _sd_fill
     BEQ _sd_close
     BRA _sd_fail
 
@@ -351,8 +420,9 @@ _sd_getc:
 
 ; Read up to 128 bytes into sd_buffer. X=0 means EOF; C=1 means error.
 _sd_fill:
-    LDA sd_mounted
-    jeq _sd_fail
+    LDA sd_mounted          ; 2 after a failed read: close only
+    DEC A
+    jne _sd_fail
     STZ sd_count
 @request:
     LDA #128
@@ -367,7 +437,9 @@ _sd_fill:
     JSR _sd_meta
     BCS @failed
     STA sd_received
-    STA sd_remaining
+    JSR sd_transferred
+    BCS @failed
+    LDA sd_received
     CLC
     ADC sd_count
     BCS @failed
@@ -376,7 +448,6 @@ _sd_fill:
     LDA #1
     JSR _sd_meta
     BCS @failed
-    CMP #0
     BNE @failed
     LDA sd_received
     BEQ @result
@@ -385,6 +456,7 @@ _sd_fill:
     BCS @failed
 @byte:
     JSR _sd_data
+    BCS @failed
     LDX sd_count
     STA sd_buffer,X
     INC sd_count
@@ -394,6 +466,9 @@ _sd_fill:
     JSR _sd_empty
     BCC @byte
 @failed:
+    ASL sd_mounted
+    STZ sd_count
+    STZ sd_index
     JMP _sd_cleanup
 @result:
     LDA #4
@@ -457,6 +532,19 @@ _sd_replace:
 sd_abandon:
     JMP _sd_cleanup
 
+_sd_finish:
+    LDA sd_failed           ; never send a failed block again
+    BNE sd_abandon
+    JSR sd_flush
+    BCS sd_abandon
+    LDA #40                 ; sync
+    JSR _sd_simple
+    BCS sd_abandon
+    LDA #41                 ; close file
+    JSR _sd_simple
+    BCS sd_abandon
+    JMP _sd_close
+
 sd_path_command:
     LDX sd_path
     STX os_ptr
@@ -506,7 +594,12 @@ sd_flush:
     JSR sd_word
     LDX #2
     LDA #38                 ; write the uploaded bytes
-    JSR _sd_do
+    JSR _sd_command
+    BCS @failed
+    LDA sd_count            ; a short write is not a success
+    JSR sd_transferred
+    BCS @failed
+    JSR _sd_ack
     BCS @failed
     STZ sd_count
 @empty:
@@ -516,23 +609,13 @@ sd_flush:
     STA sd_failed
     RTS
 
-_sd_finish:
-    JSR sd_flush
-    LDA sd_failed
-    BNE sd_abandon
-    LDA #40                 ; sync
-    JSR _sd_simple
-    jcs sd_abandon
-    LDA #41                 ; close file
-    JSR _sd_simple
-    jcs sd_abandon
-    JMP _sd_close
-
 ; List an absolute directory path supplied in os_ptr/X.
+sd_list_return:
+    RTS
 _sd_list:
     LDA #43
     JSR _sd_open
-    jcs @return
+    BCS sd_list_return
 @next:
     LDA #44
     JSR _sd_empty
@@ -556,6 +639,7 @@ _sd_list:
     JSR _sd_cursor
     BCS @failed
     JSR _sd_data
+    BCS @failed
     AND #16
     BEQ @file
     LDA #'D'
@@ -563,13 +647,13 @@ _sd_list:
 @file:
     LDA #'F'
 @type:
-    JSR _acia_putc
-    JSR _con_space
+    JSR _con_putc_space
     LDA #5
     JSR _sd_cursor
     BCS @failed
 @name:
     JSR _sd_data
+    BCS @failed
     CMP #32
     BCC @unknown
     CMP #127
@@ -598,5 +682,3 @@ _sd_list:
     JMP _sd_close
 @failed:
     JMP _sd_cleanup
-@return:
-    RTS

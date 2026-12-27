@@ -34,7 +34,11 @@ image...** makes an unpadded SD copy or an `$FF`-padded flash image.
 Add `--pga-sd-volatile` with a V11 board and `--pico-slot` to attach a blank,
 formatted in-memory SD image to PicoVGA. Its files survive CPU reset but are
 lost when the process exits or the board is reconfigured. Host-directory
-synchronization is not implemented.
+synchronization is not implemented. The model includes the card's bus behaviour:
+a write to `$C0FE` is applied a few instructions later, so an immediate read
+returns the old value, and the `$C0FF`
+[ordering fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65)
+forces it. `--pga-sd-legacy` models card firmware without the fence.
 For V11, `--gal-config PATH` loads a CUPL `.pld` source before emulation;
 without it, the current [GAL decoder](../../hardware/GAL/gal.pld) is embedded as the default. The `status`
 response also reports the active GAL configuration name.
@@ -66,13 +70,14 @@ without quotes. Byte strings are contiguous hexadecimal pairs.
 | `load-hex PATH` | Validate and load Intel HEX directly into RAM; report its entry point without changing PC |
 | `load-p65 PATH` | Validate and copy into EXRAM; report entry without changing PC or firmware metadata |
 | `read-bank BANK ADDRESS COUNT` | Inspect a physical bank without switching it |
-| `sd-import-p65 /NAME.P65 PATH` | Add a new root file to an idle volatile SD image |
+| `sd-import NAME PATH` | Add a new root file to an idle volatile SD image (`sd-import-p65` also validates the P65) |
+| `sd-fault reset\|short OPCODE` | Once, at the next packet with this decimal opcode: reset the PicoVGA, or shorten the transfer |
 | `fdc on\|off\|insert PATH\|eject\|wp 0\|1\|fail LBA COUNT` | Optional polled 82077AA model at `$C0E0` with one read-only 1.44 MB drive (test aid, not cycle accurate; `fail` injects data CRC errors) |
 | `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
 | `serial-send HEX` | Queue bytes for the emulated ACIA input |
 | `serial-read COUNT` | Remove up to COUNT bytes of ACIA output; returns `hex` |
 | `video` | Return the 40×25 PicoVGA character and attribute memories as `characters_hex` and `attributes_hex` |
-| `video-log on\|off` | Enable or disable capturing PicoVGA events; off by default |
+| `video-log on\|off\|fences` | Enable or disable capturing PicoVGA events (off by default); `fences` returns the captured `$C0FF` writes as `hex` |
 | `sprite-log COUNT` | Inspect up to 256 captured sprite commands, including positions, visibility and bitmap bytes |
 | `quit` | Return a response and exit |
 

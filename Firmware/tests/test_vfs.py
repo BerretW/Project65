@@ -5,6 +5,7 @@ refuse all operations, and EXRAM ROMs still have to load SD:/ paths.
 """
 
 import argparse
+import binascii
 import sys
 import tempfile
 from pathlib import Path
@@ -302,20 +303,27 @@ def test_xload(cli, rom, work, banks):
 
 
 def test_app(cli, rom, work, examples):
-    program = (examples / "VFSTEST.P65").read_bytes()
-    path = Path(examples) / "VFSTEST.P65"
-    machine = Machine(cli, rom, sd=True)
-    try:
-        machine.command(f"sd-import-p65 /VFSTEST.P65 {path}")
-        data = bytes((i * 7 + 2) & 255 for i in range(0x300))
-        save(machine, "VFSTEST", data)
-        machine.shell("XLOAD SD:/VFSTEST.P65", b"EXRAM OK")
-        result = machine.shell("XRUN", b"VFSTEST PASS")
-        for name, content in (("RAM", data), ("SD", program)):
-            line = f"{name} SIZE {len(content):04X} SUM {sum(content) & 0xFFFF:04X}"
-            assert line.encode() in result, (line, result)
-    finally:
-        machine.close()
+    """VFSTEST must pass on the exact fixture and fail on a damaged card copy."""
+    path = Path(examples).resolve() / "VFSTEST.P65"
+    fixture = (path.parent / "VFSFIX.BIN").read_bytes()
+    crc = binascii.crc_hqx(fixture, 0)
+    damaged = fixture[:700] + bytes((fixture[700] ^ 1,)) + fixture[701:]
+    for content, good in ((fixture, True), (damaged, False), (fixture[:-1], False),
+                          (fixture + b"\0", False)):
+        card = Path(work) / "fix.bin"
+        card.write_bytes(content)
+        machine = Machine(cli, rom, sd=True)
+        try:
+            machine.command(f"sd-import-p65 /VFSTEST.P65 {path}")
+            machine.command(f"sd-import /VFSFIX.BIN {card}")
+            machine.shell("XLOAD SD:/VFSTEST.P65", b"EXRAM OK")
+            result = machine.shell("XRUN")
+            line = f"SIZE {len(fixture):04X} CRC {crc:04X}".encode()
+            assert result.count(line) == (2 if good else 1), result
+            assert (b"VFSTEST PASS" if good else b"VFSTEST FAIL") in result, result
+            assert (b"SD  BAD PASS 00" in result) == (not good), result
+        finally:
+            machine.close()
 
 
 if __name__ == "__main__":

@@ -76,10 +76,12 @@ set "P65_ENABLE_PACK=0"
 goto :profile_selected
 
 :profile_exram_full
+REM PACK no longer fits next to VFS (the SD fence needs the space), so D matches C.
+REM RDPACK still works in an EXRAM ROM built with VFS=0 and PACK=1.
 set "P65_BUILD_PROFILE_NAME=EXRAM / P65 (vsechny volitelne funkce)"
 set "P65_ENABLE_EXRAM=1"
 set "P65_ENABLE_VFS=1"
-set "P65_ENABLE_PACK=1"
+set "P65_ENABLE_PACK=0"
 goto :profile_selected
 
 :profile_no_prompt

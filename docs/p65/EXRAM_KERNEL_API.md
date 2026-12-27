@@ -244,7 +244,8 @@ not been run on the physical board.
 
 `OS_RD_MAINT` (`$FFB1`) is the ROM part of
 [`RDPACK.P65`](../../examples/p65/README.md#rdpackp65-compact-the-ramdisk). It
-exists in EXRAM ROMs built with `P65_ENABLE_PACK` (profile D). Older ROMs hold
+exists in EXRAM ROMs built with `P65_ENABLE_PACK` and `P65_ENABLE_VFS=0`;
+profile D dropped it when the fenced SD transport was added. Older ROMs hold
 other code at `$FFB1`, so check that the byte there is `$4C` (`JMP`) before the
 first call. An EXRAM ROM without PACK returns C=1 and leaves A unchanged.
 

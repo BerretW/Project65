@@ -398,8 +398,7 @@ _rd_list:
     LDA rd_idx
     CLC
     ADC #'0'
-    JSR _acia_putc
-    JSR _con_space
+    JSR _con_putc_space
     LDY #0
 @name:
     LDA (rd_ptr),Y
@@ -413,9 +412,7 @@ _rd_list:
     JSR _con_space
     LDY #RDE_SIZE_HI
     JSR @word
-    JSR _con_space
-    LDA #'@'
-    JSR _acia_putc
+    JSR _con_at
     LDY #RDE_LOAD_HI
     JSR @word
     LDY #RDE_FLAGS

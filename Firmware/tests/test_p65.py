@@ -13,12 +13,14 @@ from p65_format import BANK_SIZE, HEADER_SIZE, build_image
 
 
 class Studio:
-    def __init__(self, cli, rom, exram=True, sd=False, banks=32):
+    def __init__(self, cli, rom, exram=True, sd=False, banks=32, legacy=False):
         opts = ["--exram"] if exram else []
         if exram and banks != 32:
             opts += ["--exram-banks", str(banks)]
         if sd:
             opts += ["--pico-slot", "15", "--pga-sd-volatile"]
+        if legacy:
+            opts += ["--pga-sd-legacy"]
         self.proc = subprocess.Popen(
             [str(cli), "--board", "v11", *opts, "--interactive", str(rom)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -257,7 +259,7 @@ def test(cli, rom, full):
             assert sd.command(f"load-p65 {path}")["entry"] == 0x8040
             assert sd.command("read-bank 0 8000 4")["hex"] == "50363543"
             result = sd.send("XLOAD GAME.P65\r", 2000000)
-            for _ in range(50):
+            for _ in range(100):
                 if b"EXRAM OK" in result or b"?EXRAM" in result:
                     break
                 result += sd.output(2000000)

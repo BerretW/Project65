@@ -13,7 +13,7 @@
 .setcpu "65C02"
 .include "../kernel_api.inc"
 .import _ex_bank, _ex_nth, _mod_delete, _acia_putc, _acia_puts
-.import _acia_put_newline, _print_byte, _con_space
+.import _acia_put_newline, _print_byte, _con_space, _con_at
 .import mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
 .import mod_last, mod_active, mod_busy, mod_init, load_slot, signature
 .import gate_a, gate_x, gate_y, gate_p, gate_vec, gate_enter, gate_refuse
@@ -631,9 +631,7 @@ _mod_info:
     LDA #<str_req
     LDX #>str_req
     JSR print_pair
-    JSR _con_space
-    LDA #'@'
-    JSR _acia_putc
+    JSR _con_at
     JSR find_entry
     LDA #'?'
     BCS :+

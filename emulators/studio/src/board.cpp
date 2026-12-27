@@ -338,6 +338,7 @@ void BoardPicoVga::reset() {
     pgaTransformStatus_ = pgaCollisionResult_ = 0;
     pgaGraphicsEnabled_ = pgaEscapePending_ = false;
     pgaPacketState_ = ExtendedPacketState::Idle;
+    cache_.reset();
     if (sd_) sd_->reset();
 }
 void BoardPicoVga::enablePgaSd(std::uint32_t sectorCount) {
@@ -348,8 +349,48 @@ void BoardPicoVga::attachPgaSd(std::unique_ptr<PgaSdService> service) {
     sd_ = std::move(service);
     sdEscape_ = false; responseBank_ = 0; sdDecoder_.reset();
     opcode_.reset(); packet_.clear();
+    cache_.reset();
 }
-void BoardPicoVga::tick() { if (sd_) sd_->poll(); }
+void BoardPicoVga::tick() {
+    if (!sd_) return;
+    sd_->poll();
+    cache_.step([this](std::uint8_t reg, std::uint8_t value) { apply(reg, value); },
+        [this] { return liveResponse(); });
+}
+void BoardPicoVga::injectSdFault(SdFault fault, std::uint8_t opcode) {
+    fault_ = {fault, opcode};
+    sdDecoder_.intercept = [this](std::uint8_t actual, std::span<std::uint8_t> payload) {
+        if (!fault_ || fault_->second != actual) return true;
+        const auto kind = fault_->first;
+        fault_.reset();
+        if (kind == SdFault::Reset) {
+            reset();
+            return false;
+        }
+        if (payload.size() >= 2 && payload[0] > 1) --payload[0];
+        return true;
+    };
+}
+void BoardPicoVga::apply(std::uint8_t reg, std::uint8_t value) {
+    if (reg == 0) put(value);
+    else if (reg == 14) {
+        if (value <= 11) responseBank_ = value;
+    } else if (value < 16) pgaTextPalette_ = value;
+}
+std::uint8_t BoardPicoVga::liveResponse() const {
+    const auto bank = sd_ ? responseBank_ : pgaResponseBank_;
+    if (sd_ && bank >= 4 && bank <= 6) return sd_->response(bank);
+    switch (bank) {
+    case 0: return 255;
+    case 1: return pgaStatus_;
+    case 2: return pgaResult_;
+    case 3: return 0;
+    case 9: return 83;
+    case 10: return pgaTransformStatus_;
+    case 11: return pgaCollisionResult_;
+    default: return 0xff;
+    }
+}
 bool BoardPicoVga::cursorVisible() const {
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - started_).count();
@@ -417,20 +458,8 @@ void BoardPicoVga::left() { if (x) --x; else if (y) { x = 39; --y; } }
 void BoardPicoVga::advance() { if (++address >= cells) address = 0; }
 std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
     const auto index = reg & 15;
-    if (index == 14) {
-        if (sd_ && responseBank_ >= 4 && responseBank_ <= 6) return sd_->response(responseBank_);
-        switch (sd_ ? responseBank_ : pgaResponseBank_) {
-        case 0: return 255;
-        case 1: return pgaStatus_;
-        case 2: return pgaResult_;
-        case 3: return 0;
-        case 9: return 83;
-        case 10: return pgaTransformStatus_;
-        case 11: return pgaCollisionResult_;
-        default: return 0xff;
-        }
-    }
-    if (index == 15) return sd_ ? 0xa5 : 0xa4;
+    if (index == 14) return sd_ ? cache_.response() : liveResponse();
+    if (index == 15) return sd_ ? cache_.id() : 0xa4;
     if (sd_ && index >= 8) return 0xff;
     switch (index & 7) {
     case 0: {
@@ -446,23 +475,28 @@ std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
 std::uint8_t BoardPicoVga::read(std::uint16_t reg) {
     auto value = peek(reg);
     if ((!sd_ || (reg & 15) < 8) && (reg & 7) == 3) advance();
+    if (sd_ && (reg & 15) >= 14) tick();
     return value;
 }
 void BoardPicoVga::write(std::uint16_t reg, std::uint8_t value) {
     const auto index = reg & 15;
-    if (index == 14) {
-        if (sd_) {
-            if (value <= 11) responseBank_ = value;
-        } else if (value <= 11) {
-            pgaResponseBank_ = value;
+    if (sd_) {
+        if (index == 0 || index >= 14) {
+            cache_.write(static_cast<std::uint8_t>(index), value);
+            return;
         }
+        if (index >= 8) return;
+        cache_.flush([this](std::uint8_t r, std::uint8_t v) { apply(r, v); },
+            [this] { return liveResponse(); });
+    }
+    if (index == 14) {
+        if (value <= 11) pgaResponseBank_ = value;
         return;
     }
     if (index == 15) {
         if (value < 16) pgaTextPalette_ = value;
         return;
     }
-    if (sd_ && index >= 8) return;
     switch (index & 7) {
     case 0: put(value); break;
     case 1: address = (address & 0x300) | value; break;
@@ -1087,6 +1121,12 @@ bool Board::setIrqLine(std::uint8_t line, bool asserted) {
 }
 BoardLines Board::tick(std::uint32_t cycles) {
     pico_.tick();
+    if (videoLogEnabled_) {
+        if (auto event = pico_.takeSpriteEvent()) { // queued writes of an SD card
+            if (spriteLog_.size() == 256) spriteLog_.pop_front();
+            event->cycles = cycles_; spriteLog_.push_back(*event);
+        }
+    }
     const bool acia = acia_.tick(cycles);
     const bool irqVia = via2_.tick(cycles), nmiVia = via1_.tick(cycles);
     setIrqLine(0,acia); setIrqLine(1,irqVia);

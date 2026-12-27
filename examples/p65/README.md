@@ -59,7 +59,17 @@ Load providers before the modules that require them: `XLOAD SERIAL`
 ## RDPACK.P65: compact the RAMDisk
 
 [`rdpack.asm`](rdpack.asm) builds `RDPACK.P65`, the replacement of the `PACK`
-command on EXRAM ROMs built with `P65_ENABLE_PACK` (profile D). It moves the
+command on EXRAM ROMs built with `P65_ENABLE_PACK`. Profile D no longer has it
+(no ROM space next to VFS); build such a ROM from the repository root:
+
+```bat
+set P65_ENABLE_EXRAM=1
+set P65_ENABLE_VFS=0
+set P65_ENABLE_PACK=1
+build_appartus.bat
+```
+
+It moves the
 files of the EXRAM RAMDisk together, keeps their names, types, sizes and load
 addresses, and releases the banks that are no longer needed. It never touches
 banks of loaded modules.
@@ -91,24 +101,29 @@ could be damaged. See the [hardware test](../../docs/p65/EXRAM_ACCEPTANCE.md#13-
 ## VFSTEST.P65: native VFS reading
 
 [`vfstest.asm`](vfstest.asm) builds `VFSTEST.P65`, the hardware acceptance test
-of [`OS_VFS`](../../docs/p65/VFS_ABI.md). It needs an EXRAM ROM with VFS
-(profile C or D) and an SD card in a PicoVGA. On the PC, print the expected
-values of the card file:
+of [`OS_VFS`](../../docs/p65/VFS_ABI.md). The build also writes `VFSFIX.BIN`, a
+fixed 1500-byte fixture. The test knows its size and CRC-16/XMODEM
+(`SIZE 05DC CRC 79C6`), so a truncated, extended or damaged copy cannot pass.
+It needs an EXRAM ROM with VFS (profile C or D) and an SD card in a PicoVGA with
+the [ordering fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65)
+firmware.
 
-```powershell
-python -c "d=open('output/examples/p65/VFSTEST.P65','rb').read(); print(f'SIZE {len(d):04X} SUM {sum(d)&0xFFFF:04X}')"
-```
-
-1. Copy `VFSTEST.P65` to the SD card root and reset the board.
-2. `SAVE VFSTEST 1800 0300 DATA` creates the RAMDisk file.
-3. `XLOAD SD:/VFSTEST.P65`, then `XRUN`. Expect `RAM SIZE 0300 SUM xxxx`,
-   `SD SIZE … SUM …` equal to the PC values, and `VFSTEST PASS`.
+1. Copy `VFSTEST.P65` and `VFSFIX.BIN` to the SD card root and reset the board.
+2. `XLOAD SD:/VFSTEST.P65`, then `XRUN`.
+3. The test reads the card file, stores it as `RAM:/VFSFIX` (replacing a file of
+   that name) and reads each copy 100 times, printing a dot every 10 passes.
+   Expect `RAM .......... SIZE 05DC CRC 79C6`, the same line for `SD` and
+   `VFSTEST PASS`. At 4 MHz this takes about a minute. Any mismatch prints
+   `BAD PASS nn` and `VFSTEST FAIL`.
 4. Repeat `XRUN` (descriptors and the card were released), then `SDDIR`.
 5. `XLOAD FD0:/X.P65` and `XLOAD SD:/MISSING.P65` must report an error and the
    shell must stay usable.
-6. Remove the card, reset and `XRUN` after loading with `XLOAD SERIAL`: the SD
-   part prints `?VFS 03` or `?VFS 09` and `VFSTEST FAIL`; the RAM part passes.
-7. Without PicoVGA, the same run prints `?VFS 02` for the SD part.
+6. Copy a shortened `VFSFIX.BIN` to the card: the run must end with
+   `VFSTEST FAIL`. Restore the file afterwards.
+7. Remove the card, reset and `XRUN` after loading with `XLOAD SERIAL`: the test
+   prints `?VFS 03` or `?VFS 09` and `VFSTEST FAIL`.
+8. Without PicoVGA, the same run prints `?VFS 02`. With firmware without the
+   fence it prints `?VFS 09`, and `SDDIR` reports `?SD ERROR`.
 
 ## Prepare the board
 

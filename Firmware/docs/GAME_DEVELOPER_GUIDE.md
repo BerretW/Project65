@@ -239,7 +239,10 @@ AppartusOS.
 U OS volání, kde je popsán příznak `C`, ho testujte ihned po návratu. OS
 zero-page ABI `$40-$53` nepoužívejte pro vlastní proměnné. SD funkce jsou
 výhradní a nereentrantní; pro běžnou herní smyčku obvykle není důvod SD
-zařízení držet otevřené.
+zařízení držet otevřené. SD vyžaduje firmware PicoVGA s potvrzovací bariérou na
+`$C0FF`; `OS_SD_OPEN` a `OS_SD_IO` ji provádějí samy, po `OS_SD_COMMAND` ji
+musí před čtením odpovědi provést volající
+([PGA2350-SD](../../hardware/picovga/PGA2350-SD.md)).
 
 ## Doporučená struktura hry
 

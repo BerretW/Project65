@@ -1,6 +1,7 @@
 #pragma once
 
 #include "p65/gal.hpp"
+#include "p65/pga_bus_cache.hpp"
 #include "p65/pga_sd_service.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
@@ -153,6 +154,7 @@ private:
     std::vector<std::uint8_t> packet_;
     std::unique_ptr<PgaSdService> sd_;
     PgaSdPacketDecoder sdDecoder_;
+    PgaBusCache cache_; // only used with an SD card
     bool sdEscape_ = false;
     std::uint8_t responseBank_ = 0;
     std::uint8_t transformStatus_ = 0, collisionResult_ = 0;
@@ -162,6 +164,8 @@ private:
     void left();
     void advance();
     void put(std::uint8_t value);
+    void apply(std::uint8_t reg, std::uint8_t value);
+    std::uint8_t liveResponse() const;
     bool receiveSprite(std::uint8_t value);
     std::uint8_t attribute() const;
 };

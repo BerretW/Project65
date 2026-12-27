@@ -133,6 +133,9 @@ OS_TICK_READ  = $FF6C
 ; 5 SD operation error, 6 rejected packet. For error 5, read bank 5 and
 ; diagnostic metadata before ACK. Timeout does not cancel the operation.
 ; Clobbers A, X, Y and the selected response bank; not reentrant.
+; Registers are not fenced for the caller: before reading a response, order the
+; accesses with the $C0FF fence (hardware/picovga/PGA2350-SD.md). The fence
+; acknowledges writes and the response cache, not completion of SD I/O.
 OS_SD_COMMAND = $FF6F
 
 ; Error codes of OS_SD_OPEN and OS_SD_IO in A: 1 no SD card interface, 2 bad

@@ -3,6 +3,7 @@
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -69,6 +70,8 @@ public:
     void reset();
     bool active() const;
     bool receive(std::uint8_t byte, PgaSdService& service);
+    // Test hook: may change a complete packet, or drop it by returning false.
+    std::function<bool(std::uint8_t opcode, std::span<std::uint8_t> payload)> intercept;
 
 private:
     enum class State { Idle, Opcode, Length, Payload };

@@ -150,7 +150,7 @@ void volatilePgaSd() {
     require(rejected, "volatile SD requires a mapped V11 PicoVGA");
     machine.configureBoard(p65::BoardRevision::V11_1_1, 15);
     machine.enableVolatilePgaSd();
-    require(machine.peek(0xc0ff) == 0xa5, "volatile SD API ID");
+    require(machine.peek(0xc0ff) == 0xa6, "volatile SD API ID");
 
     bool duplicateRejected = false;
     try { machine.enableVolatilePgaSd(); }
@@ -165,13 +165,19 @@ void volatilePgaSd() {
         require(volume.format() == 0, "format SD command test image");
     }
     board.picoVga().attachPgaSd(std::move(service));
+    const auto settle = [&board] { for (int i = 0; i < 512; ++i) board.tick(1); };
     board.write(0xc0fe, 4);
-    require(board.read(0xc0fe) == 0, "volatile SD starts idle");
+    require(board.read(0xc0fe) == 0xff, "writes are queued and the response cache lags");
+    board.write(0xc0ff, 0xf0);
+    require(board.peek(0xc0ff) == 0xa6, "fence echo waits for earlier writes");
+    settle();
+    require(board.read(0xc0ff) == 0xf0 && board.read(0xc0fe) == 0, "volatile SD starts idle");
     for (const auto byte : {0x1b, 10, 32, 0})
         board.write(0xc0f0, static_cast<std::uint8_t>(byte));
-    board.tick(1);
+    board.write(0xc0ff, 0xf2);
+    settle();
     const auto status = board.read(0xc0fe);
-    require(status == 10, ("PicoVGA SD mount command response: " +
+    require(board.read(0xc0ff) == 0xa6 && status == 10, ("PicoVGA SD mount command response: " +
         std::to_string(status)).c_str());
 }
 void exram512() {
