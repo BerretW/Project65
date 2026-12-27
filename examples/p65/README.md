@@ -47,6 +47,8 @@ the [module guide](../../docs/p65/P65_MODULE_GUIDE.md) for how to write one.
 | `TESTLIB.P65` | [`testlib.asm`](testlib.asm) | library exporting `$40` |
 | `MODCLIENT.P65` | [`modclient.asm`](modclient.asm) | application requiring `$40`, optionally using `$1F` |
 | `TESTDRV.P65` | [`testdrv.asm`](testdrv.asm) | block device `$1F` without hardware |
+| `MOCKFS.P65` | [`mockfs.asm`](mockfs.asm) | generic named VFS provider, two volatile mounts |
+| `VFSPTEST.P65` | [`vfsptest.asm`](vfsptest.asm) | repeatable provider smoke test, no hardware |
 | `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | read-only floppy driver `$10` |
 | `FDCTEST.P65` | [`fdctest.asm`](fdctest.asm) | read-only driver test |
 | `FDCLOAD.P65` | [`p65_fdc_boot.asm`](p65_fdc_boot.asm), [`p65_fdc_loader.asm`](p65_fdc_loader.asm) | loads `.P65` files from a floppy through `FDC.P65` |
@@ -235,3 +237,12 @@ confirm its reported bank count.
 Record the board revision, detected bank count, CPU clock, firmware profile,
 test output and any visual artifacts with the hardware results. Emulator success
 does not verify electrical timing, bus integrity or physical SD behavior.
+
+## Dynamic VFS provider smoke test (external BASIC kernel only)
+
+Load `MOCKFS.P65` followed by `VFSPTEST.P65` over serial or SD and run
+`XRUN VFSPTEST` three times. Each run should report `TEST0: WRITE/READ, DRIVER
+PIN OK`, `TEST1: INDEPENDENT MOUNT OK`, then `VFSPTEST PASS`. No change to SD or
+RAMDisk contents; uses fixed RAM scratch `$1800–$191F` and two small EXRAM files
+inside the driver. `XDEL MOCKFS` releases the two names; reloading it restores
+initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provider-contract-and-lifetime-implemented-basic-free-exram).

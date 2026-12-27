@@ -1,0 +1,641 @@
+; Dynamic named filesystem volumes. Included only in the BASIC-free kernel.
+; All registry entries belong to a resident module, never a physical bank.
+.import mod_current, mod_type, mod_state, _provider_find, gate_enter
+.import gate_a, gate_x, gate_y, gate_p
+.export _provider_forget, _provider_pinned, _provider_reset_files
+.export _provider_legacy_close, _provider_legacy_getc
+
+PV_MAX = 8
+PV_FD_DEV = 1
+PV_FD_FLAGS = 2
+PV_FD_HANDLE = 3
+
+.segment "BSS"
+pv_owner: .res PV_MAX           ; 0=free, otherwise module ID
+pv_iface: .res PV_MAX
+pv_unit:  .res PV_MAX
+pv_names: .res PV_MAX*8          ; canonical, zero padded
+prov_busy: .res 1
+pv_name:  .res 8
+pv_reg_iface: .res 1
+pv_reg_unit: .res 1
+pv_reg_op: .res 1
+pv_index: .res 1
+pv_fd: .res 1
+pv_op: .res 1
+pv_result: .res 1
+pv_pos: .res 1
+pv_req: .res VFS_REQ_SIZE
+pv_byte: .res 1
+
+.segment "CODE"
+; Registration/unregistration take their 10-byte record from the running
+; module's mapped bank, not an application's fixed-RAM workspace. The module
+; cannot register a different module as owner. Never retain the input pointer.
+provider_register:
+provider_unregister:
+    STA os_ptr
+    STY os_ptr+1
+    STX pv_reg_op
+    CPY #$80
+    jcc einval
+    CPY #$C0
+    jcs einval
+    CPY #$80
+    BNE :+
+    CMP #$40
+    jcc einval
+:
+    CPY #$BF
+    BNE :+
+    CMP #$F7
+    jcs einval
+:
+    LDX mod_current
+    jeq einval
+    LDA mod_type-1,X
+    CMP #P65_TYPE_DRIVER
+    BEQ :+
+    CMP #P65_TYPE_SERVICE
+    jne einval
+:
+    LDA (os_ptr)
+    CMP #VFS_PROVIDER_MIN
+    jcc einval
+    CMP #VFS_PROVIDER_MAX+1
+    jcs einval
+    STA pv_reg_iface
+    LDY #VFS_REG_UNIT
+    LDA (os_ptr),Y
+    STA pv_reg_unit
+    LDX #0
+    LDY #VFS_REG_NAME
+@name:
+    LDA (os_ptr),Y
+    BEQ @padding
+    JSR pv_char
+    jcs einval
+    STA pv_name,X
+    INY
+    INX
+    CPX #8
+    BNE @name
+    BRA @check
+@padding:
+    CPX #0
+    jeq einval
+@zero:
+    LDA (os_ptr),Y
+    jne einval                  ; reject nonzero after NUL
+    STA pv_name,X
+    INY
+    INX
+    CPX #8
+    BNE @zero
+@check:
+    ; Native names cannot be claimed even when their hardware is absent.
+    LDA pv_name
+    CMP #'S'
+    BNE @ram
+    LDA pv_name+1
+    CMP #'D'
+    BNE @lookup
+    LDA pv_name+2
+    jeq einval
+@ram:
+    LDA pv_name
+    CMP #'R'
+    BNE @lookup
+    LDA pv_name+1
+    CMP #'A'
+    BNE @lookup
+    LDA pv_name+2
+    CMP #'M'
+    BNE @lookup
+    LDA pv_name+3
+    jeq einval
+@lookup:
+    JSR pv_match
+    BCS @not_found
+    LDA pv_reg_op
+    CMP #VFS_OP_UNREGISTER
+    BEQ @remove
+    LDA #VFS_ERR_EXISTS
+    JMP fail
+@remove:
+    LDA pv_owner,X
+    CMP mod_current
+    jne einval
+    STX pv_index
+    JSR pv_volume_pinned
+    jcs ebusy
+    LDX pv_index
+    STZ pv_owner,X
+    BRA pv_ok
+@not_found:
+    LDA pv_reg_op
+    CMP #VFS_OP_UNREGISTER
+    BEQ pv_missing
+    LDX mod_current
+    LDA pv_reg_iface
+    JSR _provider_find          ; own declared export, including during init
+    jcs einval
+    LDX #0
+@free:
+    LDA pv_owner,X
+    BEQ @found
+    INX
+    CPX #PV_MAX
+    BNE @free
+    JMP ebusy
+@found:
+    LDA pv_reg_iface
+    STA pv_iface,X
+    LDA pv_reg_unit
+    STA pv_unit,X
+    TXA
+    ASL A
+    ASL A
+    ASL A
+    TAY
+    PHX
+    LDX #0
+@store:
+    LDA pv_name,X
+    STA pv_names,Y
+    INY
+    INX
+    CPX #8
+    BNE @store
+    PLX
+    LDA mod_current             ; publish only after validation / full copy
+    STA pv_owner,X
+pv_ok:
+    LDA #0
+    CLC
+    RTS
+pv_missing:
+    LDA #VFS_ERR_VOLUME
+    JMP fail
+
+; ASCII canonicalisation and validation. Digits, A-Z (case insensitive).
+pv_char:
+    CMP #'0'
+    BCC @bad
+    CMP #'9'+1
+    BCC @ok
+    AND #$DF
+    CMP #'A'
+    BCC @bad
+    CMP #'Z'+1
+    BCS @bad
+@ok:
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+; Match the 8-byte canonical name, return X=registry slot/C=0.
+pv_match:
+    LDX #0
+@slot:
+    LDA pv_owner,X
+    BEQ @next
+    TXA
+    ASL A
+    ASL A
+    ASL A
+    TAY
+    PHX
+    LDX #0
+@compare:
+    LDA pv_names,Y
+    CMP pv_name,X
+    BNE @different
+    INY
+    INX
+    CPX #8
+    BNE @compare
+    PLX
+    CLC
+    RTS
+@different:
+    PLX
+@next:
+    INX
+    CPX #PV_MAX
+    BNE @slot
+    SEC
+    RTS
+
+; Delete every name held by the departing module, also on failed init.
+; A module with open files is refused by _provider_pinned before deletion.
+_provider_forget:
+    PHX
+    TXA
+    INC A
+    LDX #PV_MAX-1
+@slot:
+    CMP pv_owner,X
+    BNE :+
+    STZ pv_owner,X
+:
+    DEX
+    BPL @slot
+    PLX
+    RTS
+
+; C=1 if module slot X owns any open external descriptor. X preserved.
+_provider_pinned:
+    PHX
+    LDA pv_index
+    PHA
+    TXA
+    INC A
+    PHA
+    LDX #PV_MAX-1
+@slot:
+    PLA
+    PHA
+    CMP pv_owner,X
+    BNE @next
+    PHX
+    STX pv_index
+    JSR pv_volume_pinned
+    PLX
+    BCS @return
+@next:
+    DEX
+    BPL @slot
+    CLC
+@return:
+    PLA
+    PLA
+    STA pv_index
+    PLX
+    RTS
+
+; pv_index=registry slot. C=1 if it has an open descriptor.
+pv_volume_pinned:
+    LDX #5
+@fd:
+    JSR _fd_user
+    CMP #FDT_PROVIDER
+    BNE @next
+    LDY #PV_FD_DEV
+    LDA (fio_ptr),Y
+    CMP pv_index
+    BEQ @yes
+@next:
+    DEX
+    CPX #2
+    BNE @fd
+    CLC
+    RTS
+@yes:
+    SEC
+    RTS
+
+; The native path classifier has already checked the complete path length
+; and fixed RAM bounds. Parse arbitrary NAME:/path from the original pointer.
+provider_open:
+    LDA vfs_hdr+VFS_REQ_PATH
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_PATH+1
+    STA os_ptr+1
+    LDX #7
+@clear:
+    STZ pv_name,X
+    DEX
+    BPL @clear
+    LDX #0
+    LDY #0
+@parse:
+    LDA (os_ptr),Y
+    CMP #':'
+    BEQ @colon
+    CPX #8
+    jcs einval
+    JSR pv_char
+    jcs einval
+    STA pv_name,X
+    INX
+    INY
+    BRA @parse
+@colon:
+    CPX #0
+    jeq einval
+    INY
+    LDA (os_ptr),Y
+    CMP #'/'
+    jne einval
+    STY pv_pos
+    JSR pv_match
+    jcs pv_missing
+    STX pv_index
+    JSR _fd_alloc
+    jcs ebusy
+    LDX fd_tmp
+    STX pv_fd
+    JSR _fd_setptr
+    ; Reserve before entering the provider. The slot is not exposed until OPEN
+    ; returns successfully; a provider may not recursively call VFS/file I/O.
+    LDA #FDT_PROVIDER
+    STA (fio_ptr)
+    LDY #PV_FD_DEV
+    LDA pv_index
+    STA (fio_ptr),Y
+    INY
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    STA (fio_ptr),Y
+    JSR pv_copy_request
+    LDA pv_req+VFS_REQ_PATH
+    CLC
+    ADC pv_pos
+    STA pv_req+VFS_REQ_PATH
+    BCC :+
+    INC pv_req+VFS_REQ_PATH+1
+:
+    STZ pv_req+VFS_REQ_FD
+    STZ pv_op
+    JSR pv_invoke
+    PHP
+    PHA
+    LDX pv_fd
+    JSR _fd_setptr
+    PLA
+    PLP
+    BCS @failed
+    LDY #PV_FD_HANDLE
+    LDA pv_req+VFS_REQ_FD
+    STA (fio_ptr),Y
+    JSR request
+    LDA pv_fd
+    STA (os_ptr)
+    JMP pv_ok
+@failed:
+    PHA
+    LDA #0
+    STA (fio_ptr)
+    PLA
+    JMP fail
+
+; Initialise private request without leaking caller-reserved fields.
+pv_clear_request:
+    LDY #VFS_REQ_SIZE-1
+@clear:
+    LDA #0
+    STA pv_req,Y
+    DEY
+    BPL @clear
+    RTS
+pv_copy_request:
+    JSR pv_clear_request
+    LDX #7
+@copy:
+    LDA vfs_hdr,X
+    STA pv_req,X
+    DEX
+    BPL @copy
+    RTS
+
+; X=kernel fd, fio_ptr already points to it; store provider index + local fd.
+pv_select_fd:
+    STX pv_fd
+    LDY #PV_FD_DEV
+    LDA (fio_ptr),Y
+    STA pv_index
+    LDY #PV_FD_HANDLE
+    LDA (fio_ptr),Y
+    STA pv_req+VFS_REQ_FD
+    RTS
+
+; Provider transfer (read/write), separate from native byte loop. All error
+; exits after a valid request write done, including bad mode/range.
+provider_transfer:
+    JSR pv_copy_request         ; preserves neither X nor Y
+    LDX vfs_hdr+VFS_REQ_FD
+    JSR _fd_setptr
+    JSR pv_select_fd
+    LDA vfs_op
+    STA pv_op
+    CMP #VFS_OP_WRITE
+    BEQ @write
+    LDA #VFS_OPEN_READ
+    BRA @mode
+@write:
+    LDA #VFS_OPEN_WRITE
+@mode:
+    LDY #PV_FD_FLAGS
+    AND (fio_ptr),Y
+    BEQ @badf
+    ; fixed RAM buffer and full span, including the zero-count case
+    LDA pv_req+VFS_REQ_BUFFER+1
+    CMP #2
+    BCC @range
+    CMP #$80
+    BCS @range
+    CLC
+    LDA pv_req+VFS_REQ_BUFFER
+    ADC pv_req+VFS_REQ_COUNT
+    TAY
+    LDA pv_req+VFS_REQ_BUFFER+1
+    ADC pv_req+VFS_REQ_COUNT+1
+    BCS @range
+    CMP #$80
+    BCC @valid
+    BNE @range
+    CPY #0
+    BNE @range
+@valid:
+    LDA pv_req+VFS_REQ_COUNT
+    ORA pv_req+VFS_REQ_COUNT+1
+    BEQ @report
+    JSR pv_invoke
+    STA pv_result
+    ; Reject impossible counts. Do not copy a provider's bogus done to caller.
+    LDA vfs_hdr+VFS_REQ_COUNT
+    CMP pv_req+VFS_REQ_DONE
+    LDA vfs_hdr+VFS_REQ_COUNT+1
+    SBC pv_req+VFS_REQ_DONE+1
+    BCC @bad_count
+    LDA pv_result
+    BNE @report
+    LDA pv_op
+    CMP #VFS_OP_WRITE
+    BNE @success
+    LDA pv_req+VFS_REQ_DONE
+    CMP vfs_hdr+VFS_REQ_COUNT
+    BNE @short
+    LDA pv_req+VFS_REQ_DONE+1
+    CMP vfs_hdr+VFS_REQ_COUNT+1
+    BNE @short
+@success:
+    LDA #0
+    BRA @report
+@short:
+    LDA #VFS_ERR_IO
+    BRA @report                 ; valid short prefix retained
+@bad_count:
+    STZ pv_req+VFS_REQ_DONE
+    STZ pv_req+VFS_REQ_DONE+1
+    LDA #VFS_ERR_IO
+    BRA @report
+@range:
+    LDA #VFS_ERR_INVALID
+    BRA @report
+@badf:
+    LDA #VFS_ERR_BADF
+@report:
+    PHA
+    JSR request
+    LDY #VFS_REQ_DONE
+    LDA pv_req+VFS_REQ_DONE
+    STA (os_ptr),Y
+    INY
+    LDA pv_req+VFS_REQ_DONE+1
+    STA (os_ptr),Y
+    PLA
+    CMP #1
+    RTS
+
+provider_close:
+    LDA vfs_op
+    BRA pv_close
+_provider_legacy_close:
+    LDA #VFS_OP_CLOSE
+pv_close:
+    LDY prov_busy
+    jne ebusy
+    STA pv_op
+    PHX
+    JSR pv_clear_request
+    PLX
+    JSR pv_select_fd
+    JSR pv_invoke
+    BCS @keep
+    LDX pv_fd
+    JSR _fd_setptr
+    LDA #0
+    STA (fio_ptr)
+    CLC
+@keep:
+    RTS
+
+_provider_legacy_getc:
+    LDA prov_busy
+    jne ebusy
+    LDY #PV_FD_FLAGS
+    LDA (fio_ptr),Y
+    AND #VFS_OPEN_READ
+    jeq ebadf
+    PHX
+    JSR pv_clear_request
+    PLX
+    JSR pv_select_fd
+    LDA #<pv_byte
+    STA pv_req+VFS_REQ_BUFFER
+    LDA #>pv_byte
+    STA pv_req+VFS_REQ_BUFFER+1
+    LDA #1
+    STA pv_req+VFS_REQ_COUNT
+    LDA #VFS_OP_READ
+    STA pv_op
+    JSR pv_invoke
+    BCS @end
+    LDA pv_req+VFS_REQ_DONE+1
+    BNE @bad
+    LDA pv_req+VFS_REQ_DONE
+    BEQ @eof
+    CMP #1
+    BNE @bad
+    LDA pv_byte
+    CLC
+    RTS
+@bad:
+    LDA #VFS_ERR_IO
+@eof:
+    SEC
+@end:
+    RTS
+
+; Abort descriptors at reset/FORMAT/OS_FIO_INIT. A failed abort stays open;
+; do not make a handle unreachable. Hardware reset clears all volatile state.
+_provider_reset_files:
+    LDA prov_busy
+    BNE @done
+    LDX #5
+@scan:
+    JSR _fd_user
+    CMP #FDT_PROVIDER
+    BNE @next
+    PHX
+    LDA #VFS_OP_ABORT
+    JSR pv_close
+    PLX
+@next:
+    DEX
+    CPX #2
+    BNE @scan
+@done:
+    RTS
+
+; Call the registry's resolved export with private request / original opcode.
+; Gate restores the caller's bank on every return. Never cache physical banks.
+; Keep I state around the provider and convert gate errors to VFS errors.
+pv_invoke:
+    PHP
+    LDX pv_index
+    LDA pv_unit,X
+    STA pv_req+VFS_REQ_UNIT
+    LDA pv_owner,X
+    BEQ @missing
+    PHA
+    LDA pv_iface,X
+    PLX
+    PHA
+    LDA mod_state-1,X
+    CMP #2                      ; registered during init, visible only when ready
+    BCS :+
+    PLA
+    BRA @missing
+:
+    PLA
+    JSR _provider_find
+    BCS @missing
+    PHA                         ; logical bank
+    LDA #<pv_req
+    STA gate_a
+    LDA #>pv_req
+    STA gate_y
+    LDA pv_op
+    STA gate_x
+    ; Provider starts with caller I, C/D clear. The saved PHP is under bank.
+    PLA
+    TAY
+    PLA
+    PHA
+    AND #4
+    STA gate_p
+    TYA
+    INC prov_busy
+    JSR gate_enter
+    STZ prov_busy
+    BCS @failed
+    PLP
+    JMP pv_ok
+@failed:
+    CMP #1
+    BCC @io
+    CMP #13
+    BCC @error
+@io:
+    LDA #VFS_ERR_IO
+@error:
+    PLP
+    SEC
+    RTS
+@missing:
+    PLP
+    JMP pv_missing

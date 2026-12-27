@@ -120,6 +120,8 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     JMP _sd_putc
     JMP _sd_finish
     JMP _sd_close
+    .assert * = $FFC8, lderror, "VFS provider ABI moved"
+    .byte "VFSP",1                ; optional provider capability signature
 .endif
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND
