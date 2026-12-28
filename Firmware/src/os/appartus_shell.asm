@@ -78,12 +78,16 @@ XS_AMBIGUOUS = 3
 CMD_MAX = 63
 cmd_buf:    .res CMD_MAX+1  ; raw input line
 cmd_token:  .res 9          ; current parsed token (8 chars + NUL)
+.if !P65_EXTERNAL_SHELL
 .if P65_EXTERNAL_BASIC
 os_name:    .res 18         ; 16 chars + overflow sentinel + NUL
 .else
 os_name:    .res 9
 .endif
+.endif
+.if !P65_EXTERNAL_SHELL
 dump_end:   .res 2
+.endif
 .if P65_EXTERNAL_SHELL
 shell_executing: .res 1
 .export _shell_execute, _shell_getline
@@ -501,7 +505,9 @@ commands:
 .if P65_SHELL_PACK
     shell_entry "PACK", _cmd_pack
 .endif
+    .if !P65_EXTERNAL_SHELL
     shell_entry "DUMP", _cmd_dump
+    .endif
     shell_entry "SDDIR", _cmd_sddir
 .if !P65_EXTERNAL_BASIC
     shell_entry "SDRUN", _cmd_sdrun
@@ -516,9 +522,15 @@ commands:
     shell_entry "IRQ", _cmd_irq
 .endif
     shell_entry "LOAD", _cmd_load
+    .if !P65_EXTERNAL_SHELL
     shell_entry "SAVE", _cmd_save
+    .endif
+    .if !P65_EXTERNAL_SHELL
     shell_entry "DEL", _cmd_del
+    .endif
+    .if !P65_EXTERNAL_SHELL
     shell_entry "RUN", _cmd_run
+    .endif
     shell_entry "GO", _cmd_go
     shell_entry "BASIC", _cmd_basic
     shell_entry "RESET", _RST
@@ -529,7 +541,9 @@ commands:
     shell_entry "XDEL", _cmd_xdel
     shell_entry "XINFO", _cmd_xinfo
     shell_entry "XTEST", _cmd_xtest
+    .if !P65_EXTERNAL_SHELL
     shell_entry "XMAP", _cmd_xmap
+    .endif
     shell_entry "XLIST", _cmd_xlist
 .endif
 commands_end:
@@ -577,6 +591,7 @@ irq_ok_msg:    .asciiz "IRQ OK"
 .endif
 
 .if P65_ENABLE_EXRAM
+.if !P65_EXTERNAL_SHELL
 ; Read-only apart from the probe, which restores what it touches.
 _cmd_xmap:
     JSR _ex_probe
@@ -639,6 +654,8 @@ xm_puts:
     BRA xm_puts
 @done:
     RTS
+
+.endif
 
 _cmd_xbank:
 .if P65_EXTERNAL_SHELL
@@ -1183,6 +1200,7 @@ _cmd_pack:
     JMP _shell_reply
 .endif
 
+.if !P65_EXTERNAL_SHELL
 ; DUMP start end, inclusive; only internal RAM and ROM are read.
 _cmd_dump:
     JSR _hex_arg
@@ -1272,6 +1290,8 @@ _cmd_dump:
 @done:
     JMP _shell_loop
 
+.endif
+
 _cmd_format:
 .if P65_EXTERNAL_BASIC
     JSR _tok_next
@@ -1320,6 +1340,7 @@ _cmd_load:
 @reply:
     JMP _shell_reply
 
+.if !P65_EXTERNAL_SHELL
 ; SAVE <name> <addr> <size> [DATA]
 _cmd_save:
 .if P65_EXTERNAL_BASIC
@@ -1385,6 +1406,8 @@ _cmd_del:
 @reply:
     JMP _shell_reply
 
+.endif
+
 .import __BSS_RUN__, __BSS_SIZE__
 .assert __BSS_RUN__ + __BSS_SIZE__ <= $1800, lderror, "OS overlaps GO program area"
 .if P65_EXTERNAL_SHELL
@@ -1417,6 +1440,7 @@ _go_call:
 _shell_args:
     JMP _shell_bad_args
 
+.if !P65_EXTERNAL_SHELL
 _cmd_run:
     JSR _find_arg
     BCS @reply
@@ -1424,6 +1448,8 @@ _cmd_run:
     BCC _shell_done
 @reply:
     JMP _shell_reply
+
+.endif
 
 _cmd_basic:
 .if P65_EXTERNAL_BASIC
@@ -1445,6 +1471,7 @@ _cmd_basic:
 ; Argument parsing
 ; ---------------------------------------------------------------------------
 
+.if !P65_EXTERNAL_SHELL
 ; Look up the RAMDisk file named by the next token.
 ; C=0 found (rd_idx, rd_ptr); C=1, X = message.
 _find_arg:
@@ -1497,6 +1524,8 @@ _file_arg:
     JMP _rd_find
 @done:
     RTS
+.endif
+
 .endif
 
 ; Take the rest of the line as an SD path; a missing leading slash is added.
@@ -1610,7 +1639,9 @@ _hex_arg:
     RTS
 
 .segment "BSS"
-dump_last:  .res 1          ; index of the last byte in the current row
+.if !P65_EXTERNAL_SHELL
+dump_last:  .res 1
+.endif          ; index of the last byte in the current row
 
 .segment "RODATA"
 
@@ -1635,6 +1666,7 @@ xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
                   .word str_p65_conflict, str_p65_depend, str_p65_init
 xs_types:   .byte "APP DRV LIB EXT SVC "
 xs_all:     .byte "ALL",0
+.if !P65_EXTERNAL_SHELL
 xm_text:
 xm_exram:   .byte "EXRAM: ",0
 xm_none:    .byte "0",0
@@ -1644,6 +1676,7 @@ xm_bank:    .byte " KiB",13,10,"BANK: ",0
 xm_free:    .byte " FREE: ",0
 xm_used:    .byte " USED: ",0
 .endif
+.endif
 str_banner:
     .byte "AppartusOS v2.1",0
 str_sub:
@@ -1652,9 +1685,9 @@ str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
 .if P65_EXTERNAL_SHELL
-    .byte "ROM MONITOR: HELP VER DIR SDDIR FREE DUMP FORMAT LOAD",13,10
-    .byte "SAVE DEL RUN GO BASIC RESET XLOAD XLIST XRUN XDEL XINFO",13,10
-    .byte "IRQ XBANK XTEST XMAP",13,10,0
+    .byte "ROM MONITOR: HELP VER DIR SDDIR FREE FORMAT LOAD",13,10
+    .byte "GO BASIC RESET XLOAD XLIST XRUN XDEL XINFO",13,10
+    .byte "IRQ XBANK XTEST",13,10,0
 .else
     .byte "HELP VER DIR SDDIR "
 .if !P65_EXTERNAL_BASIC

@@ -366,6 +366,8 @@ provider_open:
     .if P65_EXTERNAL_SHELL
     CMP #VFS_OP_STAT
     BEQ @path_only
+    CMP #VFS_OP_RENAME
+    BEQ @path_only
     .endif
     JSR _fd_alloc
     jcs ebusy
@@ -403,6 +405,8 @@ provider_open:
     .if P65_EXTERNAL_SHELL
     CMP #VFS_OP_STAT
     BEQ @stat
+    CMP #VFS_OP_RENAME
+    jeq provider_rename
     .endif
     JSR pv_invoke
     PHP
@@ -441,6 +445,48 @@ provider_open:
 .endif
 @direct:
     JMP pv_invoke
+
+ .if P65_EXTERNAL_SHELL
+provider_rename:
+    ; Source and destination must name the same registered volume. Compare
+    ; the complete prefix before handing a stripped path to the provider.
+    LDA vfs_hdr+VFS_REQ_PATH
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_PATH+1
+    STA os_ptr+1
+    LDA pv_req+VFS_REQ_BUFFER
+    STA rd_dst
+    LDA pv_req+VFS_REQ_BUFFER+1
+    STA rd_dst+1
+    LDY pv_pos
+    INY
+    CPY pv_req+VFS_REQ_COUNT
+    jcs einval
+    DEY
+    LDA (rd_dst),Y
+    CMP #'/'
+    jne einval
+@prefix:
+    DEY
+    LDA (rd_dst),Y
+    EOR (os_ptr),Y
+    AND #$DF
+    jne einval
+    CPY #0
+    BNE @prefix
+    LDA pv_req+VFS_REQ_BUFFER
+    CLC
+    ADC pv_pos
+    STA pv_req+VFS_REQ_BUFFER
+    BCC :+
+    INC pv_req+VFS_REQ_BUFFER+1
+:
+    LDA pv_req+VFS_REQ_COUNT
+    SEC
+    SBC pv_pos
+    STA pv_req+VFS_REQ_COUNT
+    JMP pv_invoke
+.endif
 
 ; Initialise private request without leaking caller-reserved fields.
 pv_clear_request:

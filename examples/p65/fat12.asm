@@ -86,6 +86,8 @@ perform:
     jeq delete_path
     cmp #VFS_OP_STAT
     jeq stat_path
+    cmp #VFS_OP_RENAME
+    jeq delete_path
     lda active
     jeq badfd
     lda (PTR)
@@ -253,33 +255,11 @@ open_path:
     jmp ok
 :
 @scan_root:
-    jsr root_begin
-@root:
-    lda dir_index
-    cmp root_limit
-    jcs path_missing
-    jsr root_get
-    jcs error
-    lda (PTR)
-    jeq path_missing
-    cmp #$E5
-    beq @skip
-    ldy #11
-    lda (PTR),y
-    cmp #$0F
-    beq @lfn
-    and #8
-    bne @skip
-    jsr match_name
+    jsr find_name
     bcc @found
-@skip:
-    jsr lfn_reset
-    bra @next
-@lfn:
-    jsr lfn_slot
-@next:
-    inc dir_index
-    bra @root
+    cmp #VFS_ERR_NOT_FOUND
+    jeq path_missing
+    jmp error
 @found:
     lda operation
     cmp #VFS_OP_STAT
@@ -351,9 +331,45 @@ open_path:
     sta active
     jmp ok
 
+find_name:
+    jsr root_begin
+@root:
+    lda dir_index
+    cmp root_limit
+    bcs @missing
+    jsr root_get
+    bcs @done
+    lda (PTR)
+    beq @missing
+    cmp #$E5
+    beq @skip
+    ldy #11
+    lda (PTR),y
+    cmp #$0F
+    beq @lfn
+    and #8
+    bne @skip
+    jsr match_name
+    bcc @done
+@skip:
+    jsr lfn_reset
+    bra @next
+@lfn:
+    jsr lfn_slot
+@next:
+    inc dir_index
+    bra @root
+@missing:
+    lda #VFS_ERR_NOT_FOUND
+    sec
+@done:
+    rts
+
 path_missing:
     lda operation
     cmp #VFS_OP_STAT
+    jeq not_found
+    cmp #VFS_OP_RENAME
     jeq not_found
     jmp writer_new
 stat_root: .byte 0
@@ -877,45 +893,18 @@ readdir:
     jcs error
     bra dir_iterate
 dir_args:
-    ldy #VFS_REQ_BUFFER
-    lda (PTR),y
-    sta dest
-    iny
-    lda (PTR),y
-    sta dest+1
-    iny
-    lda (PTR),y
-    sta count
-    iny
-    lda (PTR),y
-    sta count+1
+    jsr transfer_args
+    bcs :+
     lda count+1
-    bne :+
+    bne @valid
     lda count
     cmp #VFS_DIRENT_SIZE
     jcc invalid
-:
-    lda dest+1
-    cmp #2
-    jcc invalid
-    cmp #$80
-    jcs invalid
-    clc
-    lda dest
-    adc count
-    tax
-    lda dest+1
-    adc count+1
-    jcs invalid
-    cmp #$80
-    bcc :+
-    jne invalid
-    cpx #0
-    jne invalid
-:
+@valid:
     stz done
     stz done+1
     clc
+:
     rts
 dir_iterate:
     lda #$FF

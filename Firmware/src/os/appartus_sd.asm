@@ -806,7 +806,48 @@ _sd_dir_close:
 :
     JMP _sd_cleanup
  .if P65_EXTERNAL_SHELL
-.export _sd_stat
+.export _sd_stat, _sd_rename
+; os_ptr=source, rd_dst=destination, both stripped absolute paths.
+_sd_rename:
+    JSR _sd_mount
+    BCS @done
+    LDX #0
+    LDY #0
+@source:
+    LDA (os_ptr),Y
+    STA sd_buffer,X
+    INX
+    INY
+    CMP #0
+    BNE @source             ; source <= 95 bytes
+    LDY #0
+@dest:
+    LDA (rd_dst),Y
+    BEQ @send
+    CPX #128
+    BEQ @long
+    STA sd_buffer,X
+    INX
+    INY
+    BRA @dest
+@send:
+    LDA #<sd_buffer
+    STA os_ptr
+    LDA #>sd_buffer
+    STA os_ptr+1
+    LDA #47
+    JSR _sd_do
+    BCS @error
+    JMP _sd_close
+@long:
+    JSR _sd_close
+    BCS @done
+    LDA #2
+    SEC
+@done:
+    RTS
+@error:
+    JMP _sd_cleanup
 ; STAT returns the same result payload as DIR_NEXT. Mount, read, ACK, release.
 _sd_stat:
     PHX

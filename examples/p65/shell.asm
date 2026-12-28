@@ -117,17 +117,8 @@ shell_dir:
 @vfs:
     JMP shell_vfs_dir
 
-; Preserve legacy DEL name/index. Explicit paths go through common VFS.
+; A bare path is the native RAMDisk name, just like VFS OPEN.
 shell_del:
-    LDX parse_idx
-@scan:
-    LDA cmd_buf,X
-    jeq shell_rom
-    CMP #':'
-    BEQ @path
-    INX
-    BRA @scan
-@path:
     LDX #VFS_REQ_SIZE-1
 @clear:
     STZ copy_req,X
@@ -229,6 +220,40 @@ shell_stat:
 @bad:
     LDA #VFS_ERR_IO
     JMP copy_fail
+
+shell_rename:
+    LDX #VFS_REQ_SIZE-1
+:
+    STZ copy_req,X
+    DEX
+    BPL :-
+    STZ copy_src
+    STZ copy_dst
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA copy_req+VFS_REQ_PATH
+    STY copy_req+VFS_REQ_PATH+1
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA copy_req+VFS_REQ_BUFFER
+    STY copy_req+VFS_REQ_BUFFER+1
+    STA OS_ZP_OSPTR
+    STY OS_ZP_OSPTR+1
+    LDY #0
+@count:
+    LDA (OS_ZP_OSPTR),Y
+    INY
+    CMP #0
+    BNE @count
+    STY copy_req+VFS_REQ_COUNT
+    JSR _tok_next
+    jne _shell_bad_args
+    LDX #VFS_OP_RENAME
+    JSR copy_call
+    jcs copy_fail
+    LDA #<renamed
+    LDX #>renamed
+    JMP shell_print
 
 ; No implicit overwrite. Accept exactly one optional /Y, no extra tokens.
 shell_write_mode:
@@ -377,7 +402,13 @@ commands:
     cmd "COPY", _cmd_copy
     cmd "DIR", shell_dir
     cmd "DEL", shell_del
+    cmd "SAVE", shell_save
+    cmd "RUN", shell_run
     cmd "STAT", shell_stat
+    cmd "RENAME", shell_rename
+    cmd "REN", shell_rename
+    cmd "DUMP", _cmd_dump
+    cmd "XMAP", _cmd_xmap
     cmd "EXIT", shell_exit
     cmd "FORMAT", shell_format
     cmd "FDCINFO", _cmd_fdcinfo
@@ -397,6 +428,7 @@ prompt: .asciiz "> "
 too_long: .asciiz "?Line too long."
 args: .asciiz "?Args."
 deleted: .asciiz "Deleted."
+renamed: .asciiz "Renamed."
 run_ok: .asciiz "EXRAM OK"
 run_error: .asciiz "?EXRAM/P65 ERROR"
 str_xload_vfs: .asciiz "?VFS "
@@ -404,6 +436,7 @@ str_xload_fd: .asciiz " OPEN FD "
 help:
     .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst> [/Y]",13,10
     .byte "DUMP FORMAT LOAD SAVE DEL <path> STAT <path> RUN GO BASIC RESET EXIT",13,10
+    .byte "RENAME <old> <new> (REN)",13,10
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
     .byte "XSAVE <id|name> <path> [/Y]",13,10
     .byte "RECV <path> <8hex size> [/Y] | SEND <path>",13,10
@@ -413,6 +446,8 @@ help:
 
 .include "os/appartus_copy.inc"
 .include "shell_xsave.inc65"
+.include "shell_diag.inc65"
+.include "shell_legacy.inc65"
 .include "shell_serial_file.inc65"
 .segment "CODE"
 .include "os/appartus_shell_fdc.inc"

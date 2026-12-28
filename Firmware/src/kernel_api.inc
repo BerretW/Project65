@@ -224,6 +224,7 @@ VFS_OP_OPENDIR    = 5
 VFS_OP_READDIR    = 6
 VFS_OP_STAT       = 7     ; path, flags=0, dirent buffer/count; done=102
 VFS_OP_DELETE     = 8     ; file path, flags=0; no descriptor allocated
+VFS_OP_RENAME     = 9     ; path + buffer (second path), count includes NUL, flags=0
 VFS_DIRENT_SIZE   = 102
 VFS_DIRENT_ATTR   = 0
 VFS_DIRENT_LEN    = 1
@@ -294,6 +295,8 @@ MOD_CTL_RUN_ID     = 1
 ; before returning. RESET clears the claim, as does return from XRUN.
 MOD_CTL_SHELL_ENTER = 2
 MOD_CTL_SHELL_LEAVE = 3
+MOD_CTL_BANK_OWNER  = 4 ; A=physical bank, returns A=owner or C=1 invalid
+MOD_CTL_RD_REPLY    = 5 ; A=opaque error token returned in X by OS_RD_*, prints message
 SHELL_ABI_VERSION = 1
 SHELL_WORKSPACE   = $1000
 

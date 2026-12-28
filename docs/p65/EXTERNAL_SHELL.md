@@ -37,7 +37,7 @@ In the ROM monitor without SD, send the module via `XLOAD SERIAL`, then
 `XRUN SHELL`. `EXIT` in the external shell returns to the monitor. To update
 a resident shell, EXIT, XDEL SHELL, replace its SD image, then RESET.
 Soft RESET reuses the loaded version unless it has been unloaded. The monitor
-supports memory and module diagnostics and loading via serial or native media.
+supports module diagnostics and loading via serial or native media.
 The optional profile's monitor only supports the legacy RAM directory and
 SDDIR; use SHELL.P65 for VFS COPY/DIR and integrated floppy FORMAT/FDCINFO.
 The standalone FDCINFO.P65 application remains usable from the monitor.
@@ -52,6 +52,9 @@ The standalone FDCINFO.P65 application remains usable from the monitor.
   `XRUN RAM:/HELLO`. It loads then runs by the returned ID. A failed
   load does not run the previous app. A successful app stays resident
   as before; use XDEL to unload it. If an APP cannot start, unload is tried.
+- DUMP, XMAP, SAVE, RUN and DEL now live in SHELL.P65. The ROM monitor
+  keeps the recovery loader and module management; those commands require
+  the shell in profile F.
 - Remaining commands are dispatched by the ROM compatibility bridge. This is
   deliberately a first stage, not a full removal of the ROM shell. History is
   still handled by the kernel's line editor.
@@ -100,7 +103,9 @@ The module must check the signature before touching the workspace.
   buffer (A/Y pointer). It preserves the existing echo/history semantics.
 - `OS_MOD_CONTROL` ($FFF1) is a multiplexed extension gateway, so future
   operations do not need to occupy more fixed vector entries. X=operation:
-  LOAD_PATH (0), RUN_ID (1), SHELL_ENTER (2), SHELL_LEAVE (3).
+  LOAD_PATH (0), RUN_ID (1), SHELL_ENTER (2), SHELL_LEAVE (3),
+  BANK_OWNER (4; A=bank, returns owner byte), RD_REPLY (5; A=opaque
+  legacy RAMDisk message token).
   LOAD_PATH takes A/Y fixed-RAM VFS path and returns module ID in A or carry
   set; Y identifies a VFS error, X an outstanding descriptor if cleanup
   failed. RUN_ID takes A=module ID. It uses the existing bank-safe foreground
@@ -109,8 +114,7 @@ The module must check the signature before touching the workspace.
   or when its XRUN call returns.
 
 The external shell cannot make a faulty or deliberately non-returning
-application safe. Hardware verification is still required. AUTOEXEC,
-XSAVE and migration of the remaining ROM commands are subsequent work.
+application safe. Hardware verification is still required. AUTOEXEC and migration of the remaining ROM commands are subsequent work.
 
 ## Binary file transfer through VFS
 
@@ -167,7 +171,7 @@ RECV SD:/HELLO.P65 00000057 /Y
 Qualified DEL calls VFS DELETE (operation 8, flags zero). It supports
 regular files on SD, RAM and writable FAT12 root directories, including
 validated long names and their SFN aliases. It does not recursively delete
-directories. Bare DEL retains the legacy RAMDisk behavior.
+directories. Bare DEL resolves to RAMDisk via VFS.
 COPY, XSAVE and RECV are create-only unless /Y is explicitly supplied.
 Same-volume SD COPY is still unsupported; open files and protected media
 cannot be deleted. SD replacement is not atomic: a failed replacement can
@@ -192,6 +196,23 @@ opening a public descriptor. The new operation requires profile F ROM,
 updated SHELL.P65 and updated FAT12.P65 for floppy metadata; no PicoVGA
 firmware change is required. A provider without STAT reports VFS 0A.
 FAT12 still supports only the root level.
+
+## Rename files
+
+```text
+REN SD:/OLD.P65 SD:/NEWNAME.P65
+RENAME FD0:/OLD.BIN FD0:/LONGFILENAME.BIN
+REN RAM:/OLD RAM:/NEW
+```
+
+RENAME (VFS operation 9) changes metadata, not file data. Both paths must
+resolve to the same volume; existing destinations, open sessions, directories
+and read-only files are rejected. FAT12 supports root files only, preserves
+the original FAT chain and needs free directory slots for LFN changes.
+Rollback is best effort on I/O errors; neither FAT12 nor SD is journaled.
+SD uses native ST_RENAME (47), with at most 128 bytes for the two stripped
+paths including the separator. Update PicoVGA and Studio alongside profile F
+ROM, SHELL.P65 and FAT12.P65. Previous PicoVGA firmware rejects operation 47.
 
 ### Studio uploader (original Studio)
 

@@ -19,6 +19,8 @@ P65_EXTERNAL_SHELL = 0
 .endif
 .if P65_EXTERNAL_SHELL
 .export shell_boot_load, shell_owner
+.import _msg_print
+.importzp MSG_RUNERR
 .endif
 .if P65_EXTERNAL_BASIC
 .import _provider_forget, _provider_reset_files, _vfs, _irq_forget
@@ -1223,6 +1225,10 @@ _mod_control:
     BEQ @enter
     CPX #MOD_CTL_SHELL_LEAVE
     BEQ @leave
+    CPX #MOD_CTL_BANK_OWNER
+    BEQ @owner
+    CPX #MOD_CTL_RD_REPLY
+    BEQ @rd_reply
     CPX #MOD_CTL_RUN_ID
     BNE @bad
     TAX
@@ -1230,6 +1236,20 @@ _mod_control:
     CPX #MOD_SLOTS
     BCS @bad
     JMP _mod_run
+@rd_reply:
+    CMP #MSG_RUNERR+1
+    BCS @bad
+    TAX
+    JSR _msg_print
+    CLC
+    RTS
+@owner:
+    TAX
+    CPX _ex_count
+    BCS @bad
+    LDA _ex_owners,X
+    CLC
+    RTS
 @load:
     STA os_ptr
     STY os_ptr+1

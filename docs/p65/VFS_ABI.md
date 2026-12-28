@@ -327,6 +327,18 @@ descriptor/session. Providers that do not implement operation 7 return
 UNSUPPORTED. Legacy profiles including E return UNSUPPORTED for STAT.
 Reserve remaining attribute bits until specified.
 
+RENAME (profile F) requires flags=0, a valid source path and a second
+NUL-terminated destination in a separate fixed-RAM buffer; count is its
+exact length including NUL (maximum 96). Both must resolve to the same
+volume, otherwise INVALID. No descriptor is allocated or changed; done=0.
+For external providers both paths are passed with the volume prefixes
+removed; count includes the stripped destination terminator. An open
+session on that volume returns BUSY. Existing targets are refused, including
+aliases of the source; only regular writable files are supported.
+Unsupported providers return UNSUPPORTED. SD uses ST_RENAME (47), with
+a combined stripped-path transport limit of 128 bytes including separator.
+Legacy profiles return UNSUPPORTED.
+
 | A on failure | Meaning |
 |---:|---|
 | 1 | invalid request, path, mode or range |
@@ -413,8 +425,9 @@ request, flags, path, buffer span and local handle; it must not return an
 unconfirmed byte count. The current kernel accepts OPEN READ, WRITE|CREATE
 and WRITE|CREATE|TRUNCATE, consistent with the native SD implementation.
 
-Supported here: OPEN, READ, WRITE, CLOSE and ABORT. Directory/seek/stat/delete/
-rename and explicit mount/unmount operations are future work. A driver may
+Supported here: OPEN, READ, WRITE, CLOSE, ABORT, directory operations,
+STAT, DELETE and RENAME when implemented by the provider. SEEK and explicit
+mount/unmount operations remain provider-dependent or future work. A driver may
 refuse unsupported modes or operations with the existing VFS error codes.
 Provider calls use the module gate with owner and interface resolution on
 each operation; existing nested `OS_IFACE_CALL` to block drivers is supported.
@@ -507,7 +520,9 @@ Root DELETE refuses open files and protected media, marks the SFN deleted
 first, removes validated LFN slots, then frees the chain in both FATs.
 An interrupted delete can leak clusters; it is not journaled.
 STAT supports root entries, including subdirectory metadata, but not traversal
-of subdirectories. No directory creation, rename, formatting, automatic repair,
+of subdirectories. RENAME preserves the original chain and attributes. An LFN change needs free
+root slots and uses best-effort rollback; interrupted operations may leak
+clusters. No directory creation, automatic repair,
 media-swap detection or arbitrary Unicode paths. Dates for newly created
 entries default to 1980-01-01 (no RTC).
 
@@ -687,7 +702,8 @@ Generic COPY and qualified DIR are implemented independently of BASIC;
 DELETE (operation 8, path, flags zero) is available on SD, RAM and writable
 FAT12 root files. External providers may implement DELETE without allocating
 a handle. The external shell exposes qualified DEL; bare DEL remains legacy
-RAMDisk. STAT is implemented in profile F (SD, RAM and FAT12). RENAME remains future work.
+RAMDisk via VFS in profile F. STAT and RENAME are implemented in profile F
+(SD, RAM and FAT12).
 
 ## 6. Implementation and acceptance gates
 
@@ -700,7 +716,7 @@ RAMDisk. STAT is implemented in profile F (SD, RAM and FAT12). RENAME remains fu
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,
    dependency rejection and bank restoration.
-5. E: generic COPY and qualified DIR (implemented); VFS DELETE and external-shell DEL implemented; STAT implemented in F; RENAME and further external utilities pending.
+5. E: generic COPY and qualified DIR (implemented); VFS DELETE and external-shell DEL implemented; STAT and RENAME implemented in F; further external utilities pending.
 
 CI reports actual free ROM in A (standard), B (compact EXRAM), C (EXRAM+VFS)
 and D (all options), including separately the main ROM gap and jump-table

@@ -25,7 +25,7 @@
 .importzp MSG_BUSY, MSG_NOTFOUND
 .import _sd_readdir
 .if P65_EXTERNAL_SHELL
-.import _sd_stat, _sd_dir_close
+.import _sd_stat, _sd_dir_close, _sd_rename, _rd_rename
 .importzp rd_idx
 .endif
 .import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written, _fd_abort
@@ -55,6 +55,9 @@ vfs_len:   .res 1               ; path length, then backend name length
 vfs_op:    .res 1
 vfs_req:   .res 2               ; caller's request
 vfs_hdr:   .res 8               ; copy of fd, flags, path, buffer, count
+.if P65_EXTERNAL_SHELL
+rename_vol: .res 1
+.endif
 
 .segment "CODE"
 
@@ -112,6 +115,8 @@ _vfs:
     .if P65_EXTERNAL_SHELL
     CPX #VFS_OP_STAT - VFS_OP_READ
     jeq vfs_stat
+    CPX #VFS_OP_RENAME - VFS_OP_READ
+    jeq vfs_rename
     .endif
     CPX #VFS_OP_DELETE - VFS_OP_READ
     jeq vfs_delete
@@ -224,11 +229,7 @@ vfs_open:
 vfs_delete:
     LDA vfs_hdr+VFS_REQ_FLAGS
     jne einval
-    LDA vfs_hdr+VFS_REQ_PATH
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_PATH+1
-    STA os_ptr+1
-    JSR _vfs_path
+    JSR vfs_source_path
     BCC @native
     CMP #VFS_ERR_VOLUME
     jeq provider_open
@@ -261,12 +262,15 @@ vfs_delete:
     CLC
     RTS
 .endif
-vfs_open_path:
+vfs_source_path:
     LDA vfs_hdr+VFS_REQ_PATH
     STA os_ptr
     LDA vfs_hdr+VFS_REQ_PATH+1
     STA os_ptr+1
-    JSR _vfs_path
+    JMP _vfs_path
+
+vfs_open_path:
+    JSR vfs_source_path
 .if P65_EXTERNAL_BASIC
     BCC :+
     CMP #VFS_ERR_VOLUME
@@ -370,6 +374,69 @@ vfs_open_path:
     RTS
 
  .if P65_EXTERNAL_SHELL
+; flags=0, destination is a separate NUL-terminated full path.
+vfs_rename:
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    ORA vfs_hdr+VFS_REQ_COUNT+1
+    jne einval
+    LDY vfs_hdr+VFS_REQ_COUNT
+    BEQ @bad
+    CPY #VFS_PATH_MAX+2
+    BCS @bad
+    LDA vfs_hdr+VFS_REQ_BUFFER
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_BUFFER+1
+    STA os_ptr+1
+    JSR page_ok
+    BCS @bad
+    DEY
+    LDA (os_ptr),Y
+    BNE @bad
+@check:
+    DEY
+    BMI @bad
+    LDA (os_ptr),Y
+    BEQ @bad
+    CPY #0
+    BNE @check
+    JSR _vfs_path
+    BCC @target
+    CMP #VFS_ERR_VOLUME
+    BNE @error
+    LDA #2                     ; external filesystem provider
+@target:
+    STA rename_vol
+    LDA os_ptr
+    STA rd_dst
+    LDA os_ptr+1
+    STA rd_dst+1
+    JSR vfs_source_path
+    BCC @native
+    CMP #VFS_ERR_VOLUME
+    BNE @error
+    LDA rename_vol
+    CMP #2
+    jeq provider_open
+    BRA @bad
+@native:
+    CMP rename_vol
+    BNE @bad
+    CMP #VOL_SD
+    BEQ @sd
+    JMP _rd_rename
+@sd:
+    LDA #$FF
+    STA sd_fat
+    JSR _sd_rename
+    jcs sd_error
+    LDA #0
+    CLC
+    RTS
+@bad:
+    LDA #VFS_ERR_INVALID
+@error:
+    JMP fail
+
 vfs_stat:
     ; The request is already validated. Clear done before any failure.
     JSR request
@@ -404,11 +471,7 @@ vfs_stat:
     LDA rd_dst+1
     CMP #2
     jcc einval
-    LDA vfs_hdr+VFS_REQ_PATH
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_PATH+1
-    STA os_ptr+1
-    JSR _vfs_path
+    JSR vfs_source_path
     BCC @native
     CMP #VFS_ERR_VOLUME
     jeq provider_open
@@ -501,6 +564,10 @@ sd_errors:
     .if P65_EXTERNAL_BASIC
     .byte 7, VFS_ERR_READ_ONLY
     .byte 10, VFS_ERR_READ_ONLY
+    .endif
+    .if P65_EXTERNAL_SHELL
+    .byte 8, VFS_ERR_EXISTS
+    .byte $42, VFS_ERR_INVALID
     .endif
     .byte 13, VFS_ERR_CORRUPT       ; FR_NO_FILESYSTEM
     .byte $41, VFS_ERR_VOLUME       ; no SD card interface

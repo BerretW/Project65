@@ -467,6 +467,67 @@ _rd_suffix_index:
     RTS
 .endif
 
+ .if P65_EXTERNAL_SHELL
+.export _rd_rename
+; os_ptr=source, rd_dst=destination, both validated native RAM names.
+; Preserve all entry fields except the name; no data relocation.
+_rd_rename:
+    LDA ramw_active
+    BNE @busy
+    JSR _rd_find
+    BCS @missing
+    JSR _fio_rd_open
+    BCS @busy
+    LDA rd_idx
+    PHA
+    LDA rd_dst
+    STA os_ptr
+    LDA rd_dst+1
+    STA os_ptr+1
+    JSR _rd_find
+    PLA
+    BCC @exists
+    CPX #MSG_NOTFOUND
+    BNE @corrupt
+    STA rd_idx
+    JSR _rd_ptr_from_idx
+    LDY #0
+@name:
+    LDA (os_ptr),Y
+    BEQ @pad
+    JSR _con_upper
+    JSR _rd_name_put
+    INY
+    CPY #RD_NAME_LEN
+    BNE @name
+    BRA @ok
+@pad:
+    JSR _rd_name_put
+    INY
+    CPY #RD_NAME_LEN
+    BNE @pad
+@ok:
+    LDA #0
+    CLC
+    RTS
+@missing:
+    CPX #MSG_NOTFOUND
+    BNE @corrupt
+    LDA #5
+    BRA @error
+@exists:
+    LDA #6
+    BRA @error
+@busy:
+    LDA #4
+    BRA @error
+@corrupt:
+    LDA #12
+@error:
+    SEC
+    RTS
+.endif
+
 _rd_find:
 .if P65_EXTERNAL_BASIC
     JSR _rd_name_valid
