@@ -22,6 +22,7 @@ SUM         = $82
 
 start:
     stz  failures
+    stz  geometry_known
     OS_PRINTLN msg_title
     lda  #IFACE_FLOPPY
     ldy  #1
@@ -81,7 +82,16 @@ info:
     ldx  #BLK_INFO
     lda  #BLK_F_KEEP
     jsr  call
-    jcs  info_failed
+    bcc :+
+    cmp #BLK_ERR_NO_MEDIA
+    jne info_failed
+    lda media
+    and #BLK_ST_MEDIA
+    jne info_failed
+    OS_PRINTLN msg_unknown_geometry
+    jmp no_media
+:
+    inc geometry_known
     lda BUF_A+2
     sta total
     lda BUF_A+3
@@ -185,6 +195,8 @@ no_media:
 
 errors:                         ; each must be refused without any transfer
     OS_PRINT msg_errors
+    lda geometry_known
+    beq @absent
     lda  total                 ; first out-of-range sector
     ldy  total+1
     ldx  #>BUF_B
@@ -192,6 +204,7 @@ errors:                         ; each must be refused without any transfer
     jsr  read_stop
     ldx  #BLK_ERR_RANGE
     jsr  expect
+@absent:
     lda  #1                     ; absent unit
     sta  REQUEST+BLK_REQ_UNIT
     ldx  #BLK_STATUS
@@ -440,3 +453,6 @@ msg_passed:         .byte "FDCTEST PASSED", 0
 msg_failed:         .byte "FDCTEST FAILED", 0
 msg_no_driver:      .byte "NO FLOPPY DRIVER", 0
 msg_driver_error:   .byte "DRIVER ERROR ", 0
+
+geometry_known: .byte 0
+msg_unknown_geometry: .asciiz "GEOMETRY UNKNOWN"

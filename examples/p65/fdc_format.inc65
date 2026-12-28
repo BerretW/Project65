@@ -1,0 +1,516 @@
+; Floppy-specific controls, deliberately separate from block ABI.
+control_call:
+    php
+    cld
+    cpx #FDC_CTL_DIAG
+    beq @diag
+    cpx #FDC_CTL_FORMAT
+    beq @format
+    lda #BLK_ERR_REQUEST
+    bra @error
+@diag:
+    jsr raw_diag::start
+    stz detected
+    jsr reset_controller
+    clc
+    bra @finish
+@format:
+.if FDC_AUTO
+    jsr format_disk
+    bra @finish
+.else
+    OS_PRINTLN fmt_auto_only
+    lda #BLK_ERR_UNSUPPORTED
+    sec
+    bra @finish
+.endif
+@error:
+    sec
+@finish:
+    php
+    pha
+    jsr motor_off
+    pla
+    plp
+    bcs @failure
+    plp
+    clc
+    rts
+@failure:
+    plp
+    sec
+    rts
+
+; Format operation is deliberately explicit: native profiles only; no
+; automatic write to unknown media or a known double-step disk.
+format_disk:
+    cmp #4
+    jcs @invalid
+    sta format_profile
+    lda #$61                    ; FAT12 provider must not have live handles
+    ldy #1
+    jsr OS_IFACE_FIND
+    bcs :+
+    OS_PRINTLN fmt_unload
+    lda #BLK_ERR_REQUEST
+    sec
+    rts
+:
+    ; Check known disk geometry. An unformatted disk has no readable BPB;
+    ; the operator is responsible for matching drive and medium on that disk.
+    jsr detect_profile
+    bcs @confirm
+    lda selected_profile
+    cmp format_profile
+    beq @confirm
+    OS_PRINTLN fmt_mismatch
+    lda #BLK_ERR_UNSUPPORTED
+    sec
+    rts
+@confirm:
+    jsr motor_off
+    OS_PRINTLN fmt_warning
+    ldx format_profile
+    lda fmt_name_lo,x
+    pha
+    lda fmt_name_hi,x
+    tax
+    pla
+    jsr ROM_PRINTNL
+    OS_PRINT fmt_confirm
+    jsr ROM_GETC
+    pha
+    jsr ROM_PUTNL
+    pla
+    and #$DF
+    cmp #'Y'
+    beq @begin
+    OS_PRINTLN fmt_cancel
+    clc
+    rts
+@begin:
+    lda detected
+    beq :+
+    jsr check_change
+    lda detected
+    bne :+
+    OS_PRINTLN fmt_changed
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+    stz detected
+    ldx format_profile
+    jsr select_profile
+    jsr reset_controller
+    jcs @timeout
+    jsr prepare
+    jcs @failed
+    ; Check the drive's physical write-protect sensor before issuing a write.
+    lda #$04
+    jsr send
+    jcs @failed
+    lda #0
+    jsr send
+    jcs @failed
+    jsr fdc_result
+    jcs @timeout
+    and #$40
+    beq :+
+    lda #BLK_ERR_PROTECTED
+    jmp @failed
+:
+    stz command+1
+    lda #1
+    sta command+2
+    jsr seek
+    jcs @failed
+    stz command+2
+    jsr seek
+    jcs @failed
+    stz dir_supported
+    lda FDC_CCR
+    bmi :+
+    inc dir_supported
+:
+    stz format_cyl
+@track:
+    lda dir_supported
+    beq :+
+    lda FDC_CCR
+    bpl :+
+    lda #BLK_ERR_NO_MEDIA
+    jmp @failed
+:
+    lda format_cyl
+    sta command+2
+    stz command+1
+    jsr seek
+    jcs @failed
+    stz format_head
+    jsr format_track
+    jcs @failed
+    lda #4
+    sta format_head
+    jsr format_track
+    jcs @failed
+    ; Print progress only between transfers, never during FIFO execution.
+    lda #'.'
+    jsr ROM_PUTC
+    inc format_cyl
+    ldx format_profile
+    lda format_cyl
+    cmp profile_cyls,x
+    bcc @track
+    jsr ROM_PUTNL
+    jsr format_filesystem
+    bcs @failed
+    ; Re-probe instead of trusting the selected geometry.
+    jsr detect_profile
+    bcs @failed
+    lda selected_profile
+    cmp format_profile
+    bne @invalid
+    OS_PRINTLN fmt_done
+    clc
+    rts
+@timeout:
+    lda #BLK_ERR_TIMEOUT
+@failed:
+    pha
+    stz detected
+    jsr reset_controller
+    OS_PRINTLN fmt_failed
+    pla
+    pha
+    jsr ROM_PRTBYTE
+    jsr ROM_PUTNL
+    pla
+    sec
+    rts
+@invalid:
+    lda #BLK_ERR_REQUEST
+    sec
+    rts
+
+; 82077AA FORMAT TRACK (MFM $4D); transfer 4 CHRN bytes per sector in
+; polling mode. No writes after failed/short execution.
+format_track:
+    lda #$4D
+    sta fmt_cmd
+    lda format_head
+    sta fmt_cmd+1
+    ldx format_profile
+    lda profile_spts,x
+    sta fmt_cmd+3
+    asl a
+    asl a
+    sta fmt_bytes
+    lda profile_format_gap,x
+    sta fmt_cmd+4
+    ldx #0
+    lda #1
+    sta fmt_sector
+@ids:
+    lda format_cyl
+    sta fmt_ids,x
+    inx
+    lda format_head
+    lsr a
+    lsr a
+    sta fmt_ids,x
+    inx
+    lda fmt_sector
+    sta fmt_ids,x
+    inx
+    lda #2
+    sta fmt_ids,x
+    inx
+    inc fmt_sector
+    cpx fmt_bytes
+    bne @ids
+    ; After the first track, a new change indication means stop.
+    lda format_cyl
+    ora format_head
+    beq @send
+    lda dir_supported
+    beq @send
+    lda FDC_CCR
+    jmi @missing
+@send:
+    ldx #0
+:
+    lda fmt_cmd,x
+    jsr send
+    jcs @done
+    inx
+    cpx #6
+    bne :-
+    jsr wait_write
+    jcs @missing
+    cmp #$C0
+    beq @results
+    php
+    sei
+    ldx #0
+@byte:
+    ; The controller may request the next CHRN only after formatting the
+    ; preceding sector (up to ~22 ms at 9 SPT). A sector-data byte timeout
+    ; would be much too short here. Keep this wait bounded (~70 ms at 4 MHz).
+    lda #64
+    sta fmt_wait_hi
+    ldy #0
+@wait:
+    lda FDC_MSR
+    and #$E0
+    cmp #$A0
+    beq @ready
+    cmp #$C0
+    beq @short
+    dey
+    bne @wait
+    dec fmt_wait_hi
+    bne @wait
+    bra @short
+@ready:
+    lda fmt_ids,x
+    sta FDC_FIFO
+    inx
+    cpx fmt_bytes
+    bne @byte
+    plp
+    jsr fdc_results
+    bcs @timeout
+    lda status+2
+    bne @bad
+    lda status+1
+    and #$7F
+    bne @bad
+    lda status
+    and #$D8
+    beq @ok
+    cmp #$40
+    bne @bad
+    lda status+1
+    cmp #$80
+    bne @bad
+@ok:
+    clc
+@done:
+    rts
+@short:
+    plp
+    lda FDC_MSR
+    and #$E0
+    cmp #$C0
+    bne @timeout
+@results:
+    jsr fdc_results
+    bcs @timeout
+@bad:
+    lda status+1
+    and #$02
+    bne @protected
+    lda #BLK_ERR_WRITE
+    sec
+    rts
+@protected:
+    lda #BLK_ERR_PROTECTED
+    sec
+    rts
+@timeout:
+    jmp timeout
+@missing:
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+
+; Construct an empty FAT12 filesystem. First write FAT copies and root, then
+; boot sector LAST: a failed operation should not publish a new valid BPB.
+format_filesystem:
+    lda #<media_buf
+    sta buffer
+    lda #>media_buf
+    sta buffer+1
+    lda #$45
+    sta command
+    stz lba+1
+    lda #1
+    sta lba
+    ldx format_profile
+    lda profile_fats,x
+    inc a
+    sta fmt_mirror
+    lda profile_data,x
+    sta fmt_end
+@metadata:
+    jsr clear_media_buf
+    lda lba
+    cmp #1
+    beq @fat
+    cmp fmt_mirror
+    bne @write
+@fat:
+    ldx format_profile
+    lda profile_media,x
+    sta media_buf
+    lda #$FF
+    sta media_buf+1
+    sta media_buf+2
+@write:
+    jsr format_verify_change
+    jcs @done
+    jsr write_once
+    jcs @done
+    jsr verify_metadata
+    jcs @done
+    inc lba
+    lda lba
+    cmp fmt_end
+    bne @metadata
+    jsr clear_media_buf
+    ldx #10
+:
+    lda boot_prefix,x
+    sta media_buf,x
+    dex
+    bpl :-
+    ldx format_profile
+    lda #2
+    sta media_buf+12
+    sta media_buf+16
+    sta media_buf+26
+    lda #1
+    sta media_buf+14
+    lda profile_spc,x
+    sta media_buf+13
+    lda profile_root,x
+    sta media_buf+17
+    lda profile_total_lo,x
+    sta media_buf+19
+    lda profile_total_hi,x
+    sta media_buf+20
+    lda profile_media,x
+    sta media_buf+21
+    lda profile_fats,x
+    sta media_buf+22
+    lda profile_spts,x
+    sta media_buf+24
+    lda #$29
+    sta media_buf+38
+    ldx #18
+:
+    lda boot_label,x
+    sta media_buf+43,x
+    dex
+    bpl :-
+    lda #$CD                    ; non-bootable PC disk: INT 18, JMP $
+    sta media_buf+62
+    lda #$18
+    sta media_buf+63
+    lda #$EB
+    sta media_buf+64
+    lda #$FE
+    sta media_buf+65
+    lda #$55
+    sta media_buf+510
+    lda #$AA
+    sta media_buf+511
+    stz lba
+    jsr format_verify_change
+    bcs @done
+    jsr write_once
+    bcs @done
+    jmp verify_metadata
+@done:
+    rts
+
+; Verify each metadata sector, switching only the private buffer/command.
+verify_metadata:
+    jsr format_verify_change
+    bcs @done
+    lda #<verify_buf
+    sta buffer
+    lda #>verify_buf
+    sta buffer+1
+    lda #$46
+    sta command
+    jsr read_once
+    php
+    pha
+    lda #<media_buf
+    sta buffer
+    lda #>media_buf
+    sta buffer+1
+    lda #$45
+    sta command
+    pla
+    plp
+    bcs @done
+    ldx #0
+@compare:
+    lda media_buf,x
+    cmp verify_buf,x
+    bne @bad
+    lda media_buf+$100,x
+    cmp verify_buf+$100,x
+    bne @bad
+    inx
+    bne @compare
+    clc
+@done:
+    rts
+@bad:
+    lda #BLK_ERR_READ
+    sec
+    rts
+verify_buf: .res 512
+
+format_verify_change:
+    lda dir_supported
+    beq @ok
+    lda FDC_CCR
+    bpl @ok
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+@ok:
+    clc
+    rts
+
+clear_media_buf:
+    ldx #0
+:
+    stz media_buf,x
+    stz media_buf+$100,x
+    inx
+    bne :-
+    rts
+
+boot_prefix: .byte $EB,$3C,$90,"P65 FAT "
+boot_label: .byte "NO NAME    FAT12   "
+fmt_name_lo: .byte <fmt1440,<fmt360,<fmt720,<fmt1200
+fmt_name_hi: .byte >fmt1440,>fmt360,>fmt720,>fmt1200
+fmt1440: .asciiz "1440K (80 CYL / 18 SPT / 500 KBPS)"
+fmt360: .asciiz "360K (40 CYL / 9 SPT / 250 KBPS)"
+fmt720: .asciiz "720K (80 CYL / 9 SPT / 250 KBPS)"
+fmt1200: .asciiz "1200K (80 CYL / 15 SPT / 500 KBPS)"
+fmt_auto_only: .asciiz "FORMAT REQUIRES UNIVERSAL FDC.P65"
+fmt_unload: .asciiz "XDEL FAT12 FIRST"
+fmt_changed: .asciiz "MEDIA CHANGED; FORMAT REFUSED"
+fmt_mismatch: .asciiz "DETECTED MEDIA DIFFERS; FORMAT REFUSED"
+fmt_warning: .asciiz "ERASE ALL DATA ON FD0. USE NATIVE DRIVE/MEDIA ONLY."
+fmt_confirm: .asciiz "CONFIRM FORMAT FD0 (Y/N)? "
+fmt_cancel: .asciiz "FORMAT CANCELLED"
+fmt_done: .asciiz "FORMAT FD0 OK"
+fmt_failed: .asciiz "FORMAT FAILED; MEDIUM MAY BE INCOMPLETE. ERROR "
+format_profile: .byte 0
+format_cyl: .byte 0
+format_head: .byte 0
+fmt_cmd: .byte $4D,0,2,0,0,$E5
+fmt_bytes: .byte 0
+fmt_wait_hi: .byte 0
+fmt_sector: .byte 0
+fmt_ids: .res 72
+fmt_mirror: .byte 0
+fmt_end: .byte 0

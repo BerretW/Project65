@@ -1,5 +1,6 @@
 #include "p65/fdc.hpp"
 #include <stdexcept>
+#include <algorithm>
 
 namespace p65 {
 
@@ -12,6 +13,7 @@ std::size_t commandLength(std::uint8_t first) {
     case 0x07: case 0x04: case 0x4a: case 0x0a: return 2;
     case 0x03: case 0x0f: return 3;
     case 0x13: return 4;
+    case 0x4d: return 6;
     case 0x45: case 0x46: return 9;
     default: return 1;
     }
@@ -34,6 +36,7 @@ void Fdc82077::insert(std::vector<std::uint8_t> image) {
     default: throw std::invalid_argument("Unsupported floppy image size");
     }
     idPosition_ = 0;
+    diskChanged_ = true;
     image_ = std::move(image);
     connected_ = true;
 }
@@ -44,6 +47,7 @@ void Fdc82077::reset() {
     result_.clear();
     hung_ = false;
     writing_ = false;
+    formatting_ = false;
     writePos_ = 0;
     seekDone_ = false;
     pending_ = 0;
@@ -52,6 +56,7 @@ void Fdc82077::reset() {
 std::uint8_t Fdc82077::peek(std::uint16_t reg) const {
     switch (reg & 7) {
     case 2: return dor_;
+    case 7: return diskChanged_ ? 0x80 : 0;
     case 4:
         if (!(dor_ & dorEnable)) return 0x00;
         if (hung_) return 0x10;
@@ -108,8 +113,12 @@ void Fdc82077::execute() {
         } else result_ = {0x80};
         break;
     case 0x10: result_ = {0x90}; break;
-    case 0x07: cylinder_ = 0; seekDone_ = true; break;
-    case 0x0f: cylinder_ = command_[2]; seekDone_ = true; break;
+    case 0x07:
+        if (cylinder_ && !image_.empty()) diskChanged_ = false;
+        cylinder_ = 0; seekDone_ = true; break;
+    case 0x0f:
+        if (cylinder_ != command_[2] && !image_.empty()) diskChanged_ = false;
+        cylinder_ = command_[2]; seekDone_ = true; break;
     case 0x04:                          // ST3
         result_ = {static_cast<std::uint8_t>(0x28 | (writeProtected_ ? 0x40 : 0)
                                              | (cylinder_ ? 0 : 0x10) | (command_[1] & 7))};
@@ -130,6 +139,7 @@ void Fdc82077::execute() {
         break;
     case 0x46: readData(); break;
     case 0x45: beginWrite(); break;
+    case 0x4d: beginFormat(); break;
     case 0x03: case 0x13: break;
     default: result_ = {0x80}; break;
     }
@@ -197,6 +207,10 @@ void Fdc82077::beginWrite() {
 
 void Fdc82077::writeData(std::uint8_t value) {
     writeBuffer_[writePos_++]=value;
+    if (formatting_) {
+        if (writePos_ == formatBytes_) finishFormat();
+        return;
+    }
     if (writePos_ != writeBuffer_.size()) return;
     writing_=false;
     if (writeFaults_ && writeLba_==writeFaultLba_) {
@@ -207,6 +221,55 @@ void Fdc82077::writeData(std::uint8_t value) {
         for (std::size_t i=0;i<512;++i)
             image_[std::size_t(writeLba_)*512+i]=writeBuffer_[i];
     }
+    result_.assign(writeResult_.begin(),writeResult_.end());
+}
+
+void Fdc82077::beginFormat() {
+    const auto drive = command_[1], n = command_[2], count = command_[3];
+    const auto c = static_cast<std::uint8_t>(logicalCylinder());
+    const auto h = static_cast<std::uint8_t>((drive >> 2) & 1);
+    if (unavailable(drive,c,h,1,n)) return;
+    writeResult_ = {static_cast<std::uint8_t>(drive & 7),0,0,c,h,count,n};
+    if (writeProtected_) writeResult_[1] = 0x02;
+    else if (!geometryReady() || doubleStep_ || n != 2 || count != spt_)
+        writeResult_[1] = 0x04;
+    else {
+        formatBytes_ = 4 * count;
+        formatFill_ = command_[5];
+        writing_ = formatting_ = true;
+        writePos_ = 0;
+        return;
+    }
+    writeResult_[0] |= 0x40;
+    result_.assign(writeResult_.begin(),writeResult_.end());
+}
+
+void Fdc82077::finishFormat() {
+    writing_ = formatting_ = false;
+    const unsigned c = writeResult_[3], h = writeResult_[4];
+    const unsigned lba = (c * 2 + h) * spt_;
+    bool valid = true;
+    std::array<bool, 256> seen{};
+    for (unsigned i = 0; i < formatBytes_; i += 4) {
+        const auto r = writeBuffer_[i+2];
+        if (writeBuffer_[i] != c || writeBuffer_[i+1] != h ||
+            r == 0 || r > spt_ || writeBuffer_[i+3] != 2 || seen[r]) {
+            valid = false;
+            break;
+        }
+        seen[r] = true;
+    }
+    if (writeFaults_ && writeFaultLba_ >= lba && writeFaultLba_ < lba + spt_) {
+        --writeFaults_;
+        writeResult_[1] = 0x20;
+        writeResult_[2] = 0x20;
+    } else if (!valid || std::size_t(lba + spt_) * 512 > image_.size()) {
+        writeResult_[1] = 0x04;
+    } else {
+        std::fill(image_.begin() + lba * 512,
+                  image_.begin() + (lba + spt_) * 512, formatFill_);
+    }
+    if (writeResult_[1]) writeResult_[0] |= 0x40;
     result_.assign(writeResult_.begin(),writeResult_.end());
 }
 

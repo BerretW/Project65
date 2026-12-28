@@ -49,8 +49,8 @@ the [module guide](../../docs/p65/P65_MODULE_GUIDE.md) for how to write one.
 | `TESTDRV.P65` | [`testdrv.asm`](testdrv.asm) | block device `$1F` without hardware |
 | `MOCKFS.P65` | [`mockfs.asm`](mockfs.asm) | generic named VFS provider, two volatile mounts |
 | `VFSPTEST.P65` | [`vfsptest.asm`](vfsptest.asm) | repeatable provider smoke test, no hardware |
-| `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | read/write floppy driver `$10` |
-| `FDCINFO.P65` | [`fdcinfo.asm`](fdcinfo.asm) | standalone read-only drive/media probing, no FDC driver required |
+| `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | auto-detecting floppy driver `$10`, control `$11` |
+| `FDCINFO.P65` | [`fdcinfo.asm`](fdcinfo.asm) | read-only media probing, standalone or via resident FDC |
 | `FDCTEST.P65` | [`fdctest.asm`](fdctest.asm) | read-only driver test |
 | `FDCLOAD.P65` | [`p65_fdc_boot.asm`](p65_fdc_boot.asm), [`p65_fdc_loader.asm`](p65_fdc_loader.asm) | loads `.P65` files from a floppy through `FDC.P65` |
 
@@ -253,9 +253,11 @@ initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provide
 
 Read/write root-only FAT12/VFAT 12.3 provider for standard PC FAT12 floppies
 (360/720/1200/1440 KiB). Requires the external-BASIC kernel with VFS workspace
-support and the matching FDC driver already loaded: FDC360.P65, FDC720.P65,
-FDC1200.P65 or FDC.P65 (1440 KiB). FDC360HD.P65 reads 360 KiB disks in an HD
-drive with double stepping, but refuses writes. All variants install as FDC.
+support and the universal FDC.P65 already loaded. It automatically detects
+the standard PC geometries, including 360 KiB double-step media (read-only).
+Fixed-profile FDC360/FDC720/FDC1200/FDC1440/FDC360HD remain available.
+Use FDCINFO for diagnostics; FORMAT FD0: 360K (or 720K/1200K/1440K) after
+unloading FAT12 to format an expendable disk. See the [module guide](../../docs/p65/P65_MODULE_GUIDE.md#format-a-floppy).
 Registers FD0: dynamically, no filesystem code in ROM. Copy the build output
 VFSFIX.BIN to the root of a formatted floppy, load FAT12.P65 and FATTEST.P65,
 and run XRUN FATTEST. Expected FD0 SIZE 05DC CRC 79C6 and FATTEST PASS.

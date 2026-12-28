@@ -402,6 +402,19 @@ BLK_ERR_PROTECTED  = 7
 BLK_ERR_ABSENT     = 8    ; no such unit
 BLK_ERR_WRITE      = 9    ; write failed (media may be partially modified)
 
+; Floppy-specific control (separate interface; block ABI $10 stays at v1).
+; X=FDC_CTL_DIAG: print read-only physical/media diagnostics to console.
+; X=FDC_CTL_FORMAT: A=explicit native profile (0..3), prompts for Y before
+; any write. FAT12 must be unloaded; Y is read from the serial console.
+; C=0 success/cancel; C=1 A=BLK_ERR_*; on failure disk may be incomplete.
+IFACE_FDC_CONTROL = $11
+FDC_CTL_DIAG      = 0
+FDC_CTL_FORMAT    = 1
+FDC_FMT_1440      = 0
+FDC_FMT_360       = 1
+FDC_FMT_720       = 2
+FDC_FMT_1200      = 3
+
 MOD_ERR_ID         = $F0  ; no such module
 MOD_ERR_BANK       = $F1  ; logical bank outside the module
 MOD_ERR_ENTRY      = $F2  ; target outside $8000-$BFFF

@@ -37,6 +37,8 @@ private:
                      std::uint8_t r, std::uint8_t n);
     void readData();
     void beginWrite();
+    void beginFormat();
+    void finishFormat();
     void writeData(std::uint8_t value);
     bool connected_ = false;
     bool writeProtected_ = false;
@@ -60,6 +62,10 @@ private:
     unsigned writeFaults_ = 0;
     std::size_t writePos_ = 0;
     bool writing_ = false;
+    bool formatting_ = false;
+    bool diskChanged_ = true;
+    unsigned formatBytes_ = 0;
+    std::uint8_t formatFill_ = 0;
     std::array<std::uint8_t, 512> writeBuffer_{};
     std::array<std::uint8_t, 7> writeResult_{};
     std::vector<std::uint8_t> image_;

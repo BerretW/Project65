@@ -1,0 +1,251 @@
+; Native PC floppy profiles: keep legacy block ABI. The auto driver accepts a
+; geometry only when a plausible BPB, both heads, complete track-0 IDs and the
+; physical seek mapping agree. No attempt to guess a blank disk's capacity.
+profile_rates: .byte 0,2,2,0,1
+profile_spts:  .byte 18,9,9,15,9
+profile_cyls:  .byte 80,40,80,80,40
+profile_steps: .byte 0,0,0,0,1
+profile_total_lo: .byte <$0B40,<$02D0,<$05A0,<$0960,<$02D0
+profile_total_hi: .byte >$0B40,>$02D0,>$05A0,>$0960,>$02D0
+profile_gap: .byte $1B,$2A,$2A,$1B,$2A
+profile_format_gap: .byte $6C,$50,$50,$54,$50
+profile_spc: .byte 1,2,2,1,2
+profile_root: .byte 224,112,112,224,112
+profile_fats: .byte 9,2,3,7,2
+profile_media: .byte $F0,$FD,$F9,$F9,$FD
+profile_data: .byte 33,12,14,29,12
+
+; X = profile number; updates runtime block geometry but not detection state.
+select_profile:
+    stx selected_profile
+    lda profile_rates,x
+    sta media_rate
+    lda profile_spts,x
+    sta sectors_track
+    asl a
+    sta sectors_cyl
+    lda profile_steps,x
+    sta step_mode
+    ora #BLK_INFO_REMOVABLE
+    sta info+6
+    lda profile_total_lo,x
+    sta info+2
+    lda profile_total_hi,x
+    sta info+3
+    lda profile_gap,x
+    sta command+7
+    rts
+
+check_change:
+    lda detected
+    beq @done
+    lda dir_supported           ; some 5.25-inch drives use READY, not DSKCHG
+    beq @done
+    jsr motor_on                ; read DIR only with motor selected
+    lda FDC_CCR
+    bpl @done
+    stz detected
+@done:
+    rts
+
+; C=0 only after a supported physical mapping was observed. Never writes.
+; Can clobber transfer scratch, not the caller's copied request.
+detect_profile:
+    stz detected
+    stz saw_id
+    stz detect_rate
+@rate:
+    lda detect_rate
+    sta media_rate
+    stz step_mode
+    lda #9
+    sta sectors_track
+    asl a
+    sta sectors_cyl
+    lda #$2A
+    ldx detect_rate
+    bne :+
+    lda #$1B
+:
+    sta command+7
+    jsr reset_controller
+    jcs @next
+    jsr prepare
+    jcs @next
+    lda #0
+    jsr probe_id
+    jcs @next
+    and #BLK_ST_MEDIA
+    jeq @next
+    inc saw_id
+    lda status+3
+    ora status+4
+    jne @next
+    lda status+6
+    cmp #2
+    jne @next
+    stz lba
+    stz lba+1
+    lda #<media_buf
+    sta buffer
+    lda #>media_buf
+    sta buffer+1
+    lda #$46
+    sta command
+    jsr read_once
+    jcs @next
+    jsr match_bpb
+    jcs @next
+    stx selected_profile
+    lda profile_spts,x
+    sta candidate_spt
+    ; Check every sector identifier on both heads at cylinder 0.
+    stz scan_head
+    jsr scan_ids
+    jcs @next
+    lda #4
+    sta scan_head
+    jsr scan_ids
+    jcs @next
+    ; An actual step clears the disk-change latch on standard drives.
+    lda #2
+    sta command+2
+    stz command+1
+    jsr seek
+    jcs @next
+    lda #0
+    jsr probe_id
+    jcs @next
+    and #BLK_ST_MEDIA
+    jeq @next
+    lda status+4
+    jne @next
+    lda status+6
+    cmp #2
+    jne @next
+    ldx selected_profile
+    lda profile_steps,x
+    beq :+
+    lda #1
+    bra :++
+:
+    lda #2
+:
+    cmp status+3
+    jne @next
+    jsr select_profile
+    stz dir_supported
+    lda FDC_CCR
+    bmi :+
+    inc dir_supported
+:
+    lda #1
+    sta detected
+    clc
+    rts
+@next:
+    inc detect_rate
+    lda detect_rate
+    cmp #3
+    jcc @rate
+    ; Keep the last media state invalid. Restore controller to idle.
+    jsr motor_off
+    lda saw_id
+    beq @missing
+    lda #BLK_ERR_UNSUPPORTED
+    sec
+    rts
+@missing:
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+
+match_bpb:
+    lda media_buf+11
+    ora media_buf+25
+    ora media_buf+27
+    bne @bad
+    lda media_buf+12
+    cmp #2
+    bne @bad
+    lda media_buf+26
+    cmp #2
+    bne @bad
+    ldx #0
+@loop:
+    lda profile_rates,x
+    cmp detect_rate
+    bne @next
+    lda profile_total_lo,x
+    cmp media_buf+19
+    bne @next
+    lda profile_total_hi,x
+    cmp media_buf+20
+    bne @next
+    lda profile_spts,x
+    cmp media_buf+24
+    bne @next
+    clc
+    rts
+@next:
+    inx
+    cpx #5
+    bne @loop
+@bad:
+    sec
+    rts
+
+scan_ids:
+    ldx #18
+:
+    stz seen_ids,x
+    dex
+    bpl :-
+    lda #24
+    sta scan_count
+@loop:
+    lda scan_head
+    jsr probe_id
+    bcs @bad
+    and #BLK_ST_MEDIA
+    beq @bad
+    lda status+3
+    bne @bad
+    lda status+4
+    asl a
+    asl a
+    cmp scan_head
+    bne @bad
+    lda status+6
+    cmp #2
+    bne @bad
+    ldx status+5
+    beq @bad
+    cpx candidate_spt
+    beq :+
+    bcs @bad
+:
+    inc seen_ids,x
+    dec scan_count
+    bne @loop
+    ldx candidate_spt
+@verify:
+    lda seen_ids,x
+    beq @bad
+    dex
+    bne @verify
+    clc
+    rts
+@bad:
+    sec
+    rts
+
+dir_supported: .byte 0
+selected_profile: .byte 0
+detect_rate: .byte 0
+saw_id: .byte 0
+candidate_spt: .byte 0
+scan_head: .byte 0
+scan_count: .byte 0
+seen_ids: .res 19
+media_buf: .res 512

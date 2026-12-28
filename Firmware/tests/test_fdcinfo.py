@@ -42,7 +42,11 @@ def test(cli, rom, examples):
             assert b'NO READABLE IDS' in result, result
             assert m.read(0xC0E2, 1) == b'\x0c'
             load(m, (examples/'FDC.P65').read_bytes())
-            m.shell('XRUN FDCINFO', b'UNLOAD FDC/FAT12 FIRST')
+            m.shell('XRUN FDCINFO', b'FDCINFO DONE')
+            m.shell('FDCINFO', b'FDCINFO DONE')
+            load(m,(examples/'FDCTEST.P65').read_bytes())
+            m.shell('XRUN FDCTEST',b'FDCTEST PASSED')
+            m.shell('XDEL FDCTEST',b'EXRAM OK')
             m.shell('XDEL FDC', b'EXRAM OK')
             m.command('fdc off')
             m.shell('XRUN FDCINFO', b'NO COMPATIBLE 82077AA RESPONSE')

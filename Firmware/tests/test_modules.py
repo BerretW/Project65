@@ -285,7 +285,7 @@ def test_fdc_driver(machine, examples, work):
 
     disk = raw_disk()
     insert(machine, work, disk)
-    xload(machine, examples["FDC"])
+    xload(machine, examples["FDC1440"])
     assert machine.peek(DOR) == [MOTORS_OFF]
     lines(machine.command("XINFO FDC", b""), "EXP 10 01")
 
@@ -356,7 +356,7 @@ def test_fdc_driver(machine, examples, work):
 def test_floppy_load(machine, examples, work):
     """FDCLOAD.P65 loads a library from FAT12 through the resident driver."""
     insert(machine, work, fat_disk("TESTLIB", examples["TESTLIB"]))
-    xload(machine, examples["FDC"])
+    xload(machine, examples["FDC1440"])
     xload(machine, examples["FDCLOAD"])
     result = machine.send("XRUN FDCLOAD\r", 4000000)
     for _ in range(30):

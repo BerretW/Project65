@@ -44,7 +44,7 @@ def build(output):
         fdc = assemble("fdc", True)
         # Separate filenames, same in-memory FDC module identity/ABI.
         for filename, spt, cylinders, rate, double in (
-            ("FDC360", 9, 40, 2, 0), ("FDC720", 9, 80, 2, 0),
+            ("FDC1440", 18, 80, 0, 0), ("FDC360", 9, 40, 2, 0), ("FDC720", 9, 80, 2, 0),
             ("FDC1200", 15, 80, 0, 0), ("FDC360HD", 9, 40, 1, 1),
         ):
             raw = assemble("fdc", True, flags=[

@@ -423,3 +423,7 @@ ctest --test-dir build-cpu -C Release -R '^cpp-cpu$' --output-on-failure
 The external functional tests use a flat 64 KiB test bus, not the Project65
 device map. The provided extended test skips WAI and STP; interrupt timing and
 cycle-accurate bus behavior are not established by these tests.
+
+The 82077AA model also accepts native MFM FORMAT TRACK ($4D) for inserted PC
+images, checks CHRN and write protection, and exposes the disk-change latch
+on DIR bit 7. It does not emulate FM/GCR surfaces or physical head damage.

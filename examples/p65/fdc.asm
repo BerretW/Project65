@@ -1,5 +1,5 @@
 ; FDC.P65: 82077AA floppy driver. Block interface $10 version 1 (kernel_api.inc)
-; for drive 0, 1.44 MB media, read/write. Polled, non-DMA; initialization never
+; for drive 0, standard PC floppy media, read/write. Polled, non-DMA; initialization never
 ; touches the media. Interrupts are masked only while a sector is transferred.
 .setcpu "65C02"
 .macpack longbranch
@@ -13,6 +13,11 @@ DOR_IDLE  = $0C                 ; controller enabled, motors off
 DOR_MOTOR = $1C                 ; drive 0 selected, motor on
 ; Select the native drive/media profile at build time; all variants
 ; export the same block interface and module identity.
+.ifndef FDC_SPT
+FDC_AUTO = 1
+.else
+FDC_AUTO = 0
+.endif
 .ifndef FDC_SPT
 FDC_SPT = 18
 .endif
@@ -36,9 +41,11 @@ INFO_SIZE = 8
     jmp  no_entry               ; $8040: a driver is not a program
     jmp  init                   ; $8043
     jmp  shutdown               ; $8046
-    .byte 1, 1, 0               ; $8049: one export, no requirements
+    .byte 1, 2, 0               ; $8049: two exports, no requirements
     .byte IFACE_FLOPPY, 1, 0
     .addr block_call
+    .byte IFACE_FDC_CONTROL, 1, 0
+    .addr control_call
 
 no_entry:
     sec
@@ -47,6 +54,7 @@ no_entry:
 ; C=1 (XLOAD reports "?INIT FAILED") when no 82077AA answers.
 init:
     cld
+    stz detected
     jmp  reset_controller
 
 shutdown:
@@ -80,6 +88,8 @@ dispatch:
 @copy:
     sta  OS_ZP_OSPTR
     sty  OS_ZP_OSPTR+1
+    sta  req_addr
+    sty  req_addr+1
     ldy  #BLK_REQ_SIZE-1
 :
     lda  (OS_ZP_OSPTR),y
@@ -98,6 +108,18 @@ dispatch:
     asl  a
     tax
     jsr  @jump
+.if FDC_AUTO
+    bcc :+
+    cmp #BLK_ERR_NO_MEDIA
+    beq @invalidate
+    cmp #BLK_ERR_TIMEOUT
+    bne @restore_error
+@invalidate:
+    stz detected
+@restore_error:
+    sec
+:
+.endif
     php
     pha
     lda  request+BLK_REQ_FLAGS
@@ -130,6 +152,14 @@ do_info:
     cmp  #<($8000-INFO_SIZE+1)
     bcs  bad_request
 :
+.if FDC_AUTO
+    lda detected
+    bne :+
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+.endif
     lda  request+BLK_REQ_BUFFER
     sta  OS_ZP_OSPTR
     lda  request+BLK_REQ_BUFFER+1
@@ -149,6 +179,9 @@ info:
 .assert * - info = INFO_SIZE, error, "info size"
 
 do_reset:
+.if FDC_AUTO
+    jsr check_change
+.endif
     jsr  reset_controller
     bcs  :+
     jmp  prepare
@@ -158,6 +191,18 @@ do_reset:
 
 ; Ready, media present and write protect, written to the request.
 do_status:
+.if FDC_AUTO
+    jsr check_change
+    lda detected
+    bne :+
+    jsr detect_profile
+    bcc :+
+    cmp #BLK_ERR_NO_MEDIA
+    bne @done
+    lda #BLK_ST_READY
+    jmp @store
+:
+.endif
     jsr  prepare
     bcs  @done
     lda  #$04                   ; SENSE DRIVE STATUS
@@ -178,6 +223,12 @@ do_status:
     bne  @store
     ora  #BLK_ST_WP
 @store:
+    pha
+    lda req_addr
+    sta OS_ZP_OSPTR
+    lda req_addr+1
+    sta OS_ZP_OSPTR+1
+    pla
     ldy  #BLK_REQ_STATUS
     sta  (OS_ZP_OSPTR),y
     clc
@@ -263,14 +314,10 @@ do_read:
     lda  #$46
     bra  transfer
 do_write:
-.if FDC_DOUBLE_STEP
-    lda  #BLK_ERR_PROTECTED
-    sec
-    rts
-.endif
-    lda  #$45
+    lda #$45
 transfer:
-    sta  command
+    sta requested_cmd
+
     ldx  request+BLK_REQ_COUNT
     jeq  bad_request
     cpx  #MAX_COUNT+1
@@ -289,7 +336,43 @@ transfer:
 :
     lda  request+BLK_REQ_LBA+2
     ora  request+BLK_REQ_LBA+3
-    bne  @range
+    jne  @range
+.if FDC_AUTO
+    lda requested_cmd
+    cmp #$46
+    bne @change
+    lda request+BLK_REQ_LBA
+    ora request+BLK_REQ_LBA+1
+    bne @change
+    lda motor
+    beq @detect
+    jsr check_change
+    lda detected
+    bne @selected
+@detect:
+    jsr detect_profile
+    jcs @done
+    bra @selected
+@change:
+    jsr check_change
+@selected:
+    lda detected
+    bne :+
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+.endif
+    lda requested_cmd
+    sta command
+    cmp #$45
+    bne :+
+    lda step_mode
+    beq :+
+    lda #BLK_ERR_PROTECTED
+    sec
+    rts
+:
     clc
     lda  request+BLK_REQ_LBA
     sta  lba
@@ -299,10 +382,11 @@ transfer:
     sta  lba+1
     adc  #0
     bcs  @range
-    cmp  #>SECTORS
+    cmp  info+3
     bcc  :+
     bne  @range
-    cpx  #<SECTORS+1
+    cpx  info+2
+    beq  :+
     bcs  @range
 :
     lda  request+BLK_REQ_BUFFER
@@ -632,7 +716,7 @@ reset_controller:
     jsr  delay
     lda  #DOR_IDLE
     sta  FDC_DOR
-    lda  #FDC_RATE
+    lda  media_rate
     sta  FDC_CCR
     lda  #1
     jsr  delay
@@ -677,18 +761,23 @@ motor_off:
     stz  motor
     rts
 
-; Motor running and head position known. C=1, A = BLK_ERR_TIMEOUT.
-prepare:
+; Select/spin up the motor without stepping (DIR must be sampled first).
+motor_on:
     lda  motor
-    bne  :+
+    bne  @done
     lda  #DOR_MOTOR
     sta  FDC_DOR
-    lda  #8                     ; spin up, about 650 ms
+    lda  #8
     jsr  delay
     inc  motor
-:
-    lda  calibrated
-    bne  @done
+@done:
+    rts
+
+; Motor running and head position known. C=1, A = BLK_ERR_TIMEOUT.
+prepare:
+    jsr motor_on
+    lda calibrated
+    bne @done
     lda  #$07                   ; RECALIBRATE
     jsr  send
     bcs  @exit
@@ -732,11 +821,11 @@ chs:
 @cylinder:
     cpx  #0
     bne  :+
-    cmp  #(2*FDC_SPT)
+    cmp  sectors_cyl
     bcc  @head
 :
     sec
-    sbc  #(2*FDC_SPT)
+    sbc  sectors_cyl
     bcs  :+
     dex
 :
@@ -745,9 +834,9 @@ chs:
 @head:
     sty  command+2
     ldx  #0
-    cmp  #FDC_SPT
+    cmp  sectors_track
     bcc  :+
-    sbc  #FDC_SPT
+    sbc  sectors_track
     inx
 :
     inc  a
@@ -762,9 +851,10 @@ chs:
 
 seek:
     lda  command+2
-.if FDC_DOUBLE_STEP
+    ldx  step_mode
+    beq :+
     asl  a
-.endif
+:
     sta  seek_target
     cmp  cylinder
     beq  @done
@@ -799,6 +889,14 @@ command:                        ; READ DATA, MFM
     .byte $1B, $FF
 .endif
 request:    .res BLK_REQ_SIZE
+req_addr: .word 0
+requested_cmd: .byte 0
+media_rate: .byte FDC_RATE
+sectors_track: .byte FDC_SPT
+sectors_cyl: .byte 2*FDC_SPT
+step_mode: .byte FDC_DOUBLE_STEP
+detected: .byte 0
+
 status      = FDC_ST0
 FDC_ST0:    .res 7              ; ST0 ST1 ST2 C H R N
 st3:        .res 1
@@ -813,3 +911,10 @@ seek_target: .res 1
 lba:        .res 2
 buffer:     .res 2
 tries:      .res 1
+
+.include "fdc_media.inc65"
+.include "fdc_format.inc65"
+
+.scope raw_diag
+.include "fdcinfo_core.inc65"
+.endscope

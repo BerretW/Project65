@@ -111,7 +111,7 @@ def test(cli, rom, examples):
                 if driver=='FDC1200':
                     # Same data rate but wrong declared geometry => no write.
                     m.shell('XDEL ALL',b'EXRAM OK')
-                    load(m,(examples/'FDC.P65').read_bytes())
+                    load(m,(examples/'FDC1440.P65').read_bytes())
                     load(m,(examples/'FAT12.P65').read_bytes())
                     assert m.open('FD0:/WRONG.BIN',CREATE)==-12
             finally:
