@@ -250,8 +250,11 @@ initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provide
 
 ### FAT12.P65 / FATTEST.P65
 
-Read/write root-only FAT12/VFAT 12.3 provider for standard 1.44 MB FAT12 floppies. Requires the
-external-BASIC kernel with VFS workspace support and FDC.P65 already loaded.
+Read/write root-only FAT12/VFAT 12.3 provider for standard PC FAT12 floppies
+(360/720/1200/1440 KiB). Requires the external-BASIC kernel with VFS workspace
+support and the matching FDC driver already loaded: FDC360.P65, FDC720.P65,
+FDC1200.P65 or FDC.P65 (1440 KiB). FDC360HD.P65 reads 360 KiB disks in an HD
+drive with double stepping, but refuses writes. All variants install as FDC.
 Registers FD0: dynamically, no filesystem code in ROM. Copy the build output
 VFSFIX.BIN to the root of a formatted floppy, load FAT12.P65 and FATTEST.P65,
 and run XRUN FATTEST. Expected FD0 SIZE 05DC CRC 79C6 and FATTEST PASS.

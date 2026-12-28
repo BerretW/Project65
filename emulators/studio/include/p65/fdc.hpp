@@ -7,7 +7,7 @@
 
 namespace p65 {
 
-// Minimal polled, non-DMA 82077AA with one 1.44 MB drive 0 at $C0E0-$C0E7.
+// Minimal polled, non-DMA 82077AA with one standard PC floppy drive 0 at $C0E0-$C0E7.
 // Data is delivered without rotation delays. Empty drives can simulate no
 // index pulses or the immediate missing-ID/not-ready results seen on hardware.
 class Fdc82077 {
@@ -22,6 +22,7 @@ public:
         faultLba_ = lba; faults_ = count; missingSector_ = missing;
     }
     void setEmptyMode(unsigned mode) { emptyMode_ = mode; }
+    void setDoubleStep(bool enabled) { doubleStep_ = enabled; }
     void failWrites(std::uint32_t lba, unsigned count) { writeFaultLba_ = lba; writeFaults_ = count; }
     const std::vector<std::uint8_t>& image() const { return image_; }
     bool connected() const { return connected_; }
@@ -42,6 +43,12 @@ private:
     bool hung_ = false;
     unsigned emptyMode_ = 0;
     bool missingSector_ = false;
+    bool doubleStep_ = false;
+    unsigned spt_ = 18, cylinders_ = 80, rate_ = 0, ccr_ = 0;
+    unsigned logicalCylinder() const { return doubleStep_ ? cylinder_ / 2 : cylinder_; }
+    bool geometryReady() const { return ccr_ == (doubleStep_ ? 1u : rate_) &&
+        (!doubleStep_ || (spt_ == 9 && cylinders_ == 40 && !(cylinder_ & 1))) &&
+        logicalCylinder() < cylinders_; }
     std::uint8_t dor_ = 0;
     std::uint8_t cylinder_ = 0;
     std::uint8_t pending_ = 0;          // drives reporting after a reset

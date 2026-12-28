@@ -106,7 +106,7 @@ root_get:
     lsr
     lsr
     clc
-    adc #ROOT_LBA
+    adc root_lba
     sta lba
     stz lba+1
     cmp root_cached

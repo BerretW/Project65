@@ -1,4 +1,5 @@
 #include "p65/fdc.hpp"
+#include <stdexcept>
 
 namespace p65 {
 
@@ -24,6 +25,14 @@ void Fdc82077::connect(bool connected) {
 }
 
 void Fdc82077::insert(std::vector<std::uint8_t> image) {
+    switch (image.size()) {
+    case 0: break;
+    case 360*1024: spt_=9; cylinders_=40; rate_=2; break;
+    case 720*1024: spt_=9; cylinders_=80; rate_=2; break;
+    case 1200*1024: spt_=15; cylinders_=80; rate_=0; break;
+    case 1440*1024: spt_=18; cylinders_=80; rate_=0; break;
+    default: throw std::invalid_argument("Unsupported floppy image size");
+    }
     image_ = std::move(image);
     connected_ = true;
 }
@@ -66,6 +75,7 @@ std::uint8_t Fdc82077::read(std::uint16_t reg) {
 }
 
 void Fdc82077::write(std::uint16_t reg, std::uint8_t value) {
+    if ((reg & 7) == 7) { ccr_ = value & 3; return; }
     if ((reg & 7) == 2) {
         const bool wasEnabled = dor_ & dorEnable;
         dor_ = value;
@@ -104,8 +114,12 @@ void Fdc82077::execute() {
                                              | (cylinder_ ? 0 : 0x10) | (command_[1] & 7))};
         break;
     case 0x4a:
-        if (unavailable(command_[1], cylinder_, (command_[1] >> 2) & 1, 1, 2)) break;
-        result_ = {static_cast<std::uint8_t>(command_[1] & 7), 0, 0, cylinder_,
+        if (unavailable(command_[1], static_cast<std::uint8_t>(logicalCylinder()), (command_[1] >> 2) & 1, 1, 2)) break;
+        if (!geometryReady()) {
+            result_ = {static_cast<std::uint8_t>(0x40 | (command_[1] & 7)),4,0,0,0,1,2};
+            break;
+        }
+        result_ = {static_cast<std::uint8_t>(command_[1] & 7), 0, 0, static_cast<std::uint8_t>(logicalCylinder()),
                    static_cast<std::uint8_t>((command_[1] >> 2) & 1), 1, 2};
         break;
     case 0x46: readData(); break;
@@ -133,13 +147,13 @@ void Fdc82077::readData() {
     const auto fail = [&](std::uint8_t st1, std::uint8_t st2) {
         result_ = {static_cast<std::uint8_t>(0x40 | (drive & 7)), st1, st2, c, h, r, n};
     };
-    if (c != cylinder_ || c >= 80 || h > 1 || h != ((drive >> 2) & 1) || n != 2
-        || !r || r > 18 || eot < r || eot > 18) {
+    if (!geometryReady() || c != logicalCylinder() || h > 1 || h != ((drive >> 2) & 1) || n != 2
+        || !r || r > spt_ || eot < r || eot > spt_) {
         fail(0x04, 0x00);               // no data
         return;
     }
     for (std::uint8_t sector = r; sector <= eot; ++sector) {
-        const std::uint32_t lba = (c * 2u + h) * 18u + sector - 1;
+        const std::uint32_t lba = (c * 2u + h) * spt_ + sector - 1;
         if (faults_ && lba == faultLba_ && missingSector_) {
             --faults_;
             fail(0x04, 0);             // missing sector, READ ID still works
@@ -163,10 +177,10 @@ void Fdc82077::beginWrite() {
     if (unavailable(drive,c,h,r,n)) return;
     writeResult_ = {static_cast<std::uint8_t>(0x40 | (drive & 7)),0x80,0,c,h,r,n};
     if (writeProtected_) writeResult_[1] = 0x02;
-    else if (c != cylinder_ || c>=80 || h>1 || h != ((drive>>2)&1) ||
-             n!=2 || !r || r>18 || eot!=r) writeResult_[1]=0x04;
+    else if (!geometryReady() || c != logicalCylinder() || h>1 || h != ((drive>>2)&1) ||
+             n!=2 || !r || r>spt_ || eot!=r) writeResult_[1]=0x04;
     else {
-        writeLba_ = (c*2u+h)*18u+r-1;
+        writeLba_ = (c*2u+h)*spt_+r-1;
         if (std::size_t(writeLba_+1)*512 <= image_.size()) {
             writing_=true; writePos_=0; return;
         }

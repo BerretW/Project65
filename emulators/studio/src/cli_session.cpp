@@ -256,6 +256,10 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
             std::ofstream file(path,std::ios::binary|std::ios::trunc);
             file.write(reinterpret_cast<const char*>(image.data()),static_cast<std::streamsize>(image.size()));
             if (!file) throw std::runtime_error("Cannot save floppy image");
+        } else if (action == "double-step") {
+            const auto enabled = number(token(in), 10, 1);
+            endArguments(in);
+            machine.fdc().setDoubleStep(enabled != 0);
         } else if (action == "empty-mode") {
             const auto mode = number(token(in), 10, 3);
             endArguments(in);
@@ -266,7 +270,7 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
             endArguments(in);
             if (action != "fail-write") machine.fdc().failReads(static_cast<std::uint32_t>(lba), static_cast<unsigned>(count), action == "fail-missing");
             else machine.fdc().failWrites(static_cast<std::uint32_t>(lba), static_cast<unsigned>(count));
-        } else throw std::invalid_argument("Expected fdc on|off|insert PATH|save PATH|eject|wp 0|1|empty-mode 0|1|2|3|fail LBA COUNT|fail-missing LBA COUNT|fail-write LBA COUNT");
+        } else throw std::invalid_argument("Expected fdc on|off|insert PATH|save PATH|eject|wp 0|1|double-step 0|1|empty-mode 0|1|2|3|fail LBA COUNT|fail-missing LBA COUNT|fail-write LBA COUNT");
     } else if (name == "read-bank") {
         if (!machine.exramEnabled()) throw std::invalid_argument("EXRAM is not enabled.");
         const auto bank = number(token(in), 10, p65::Board::exramBankCount - 1);

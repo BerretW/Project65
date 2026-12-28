@@ -11,7 +11,21 @@ FDC_FIFO  = $C0E5
 FDC_CCR   = $C0E7
 DOR_IDLE  = $0C                 ; controller enabled, motors off
 DOR_MOTOR = $1C                 ; drive 0 selected, motor on
-SECTORS   = 2880                ; 80 cylinders, 2 heads, 18 sectors
+; Select the native drive/media profile at build time; all variants
+; export the same block interface and module identity.
+.ifndef FDC_SPT
+FDC_SPT = 18
+.endif
+.ifndef FDC_CYLINDERS
+FDC_CYLINDERS = 80
+.endif
+.ifndef FDC_RATE
+FDC_RATE = 0                    ; CCR: 0=500, 1=300, 2=250 kb/s
+.endif
+.ifndef FDC_DOUBLE_STEP
+FDC_DOUBLE_STEP = 0
+.endif
+SECTORS = FDC_CYLINDERS * 2 * FDC_SPT
 MAX_COUNT = 63                  ; more cannot fit below $8000
 INFO_SIZE = 8
 
@@ -131,7 +145,7 @@ do_info:
 info:
     .word 512
     .dword SECTORS
-    .byte BLK_INFO_REMOVABLE, 0
+    .byte BLK_INFO_REMOVABLE | FDC_DOUBLE_STEP, 0
 .assert * - info = INFO_SIZE, error, "info size"
 
 do_reset:
@@ -249,6 +263,11 @@ do_read:
     lda  #$46
     bra  transfer
 do_write:
+.if FDC_DOUBLE_STEP
+    lda  #BLK_ERR_PROTECTED
+    sec
+    rts
+.endif
     lda  #$45
 transfer:
     sta  command
@@ -613,7 +632,8 @@ reset_controller:
     jsr  delay
     lda  #DOR_IDLE
     sta  FDC_DOR
-    stz  FDC_CCR                ; 500 kbit/s
+    lda  #FDC_RATE
+    sta  FDC_CCR
     lda  #1
     jsr  delay
     ldx  #4
@@ -712,11 +732,11 @@ chs:
 @cylinder:
     cpx  #0
     bne  :+
-    cmp  #36
+    cmp  #(2*FDC_SPT)
     bcc  @head
 :
     sec
-    sbc  #36
+    sbc  #(2*FDC_SPT)
     bcs  :+
     dex
 :
@@ -725,9 +745,9 @@ chs:
 @head:
     sty  command+2
     ldx  #0
-    cmp  #18
+    cmp  #FDC_SPT
     bcc  :+
-    sbc  #18
+    sbc  #FDC_SPT
     inx
 :
     inc  a
@@ -742,6 +762,10 @@ chs:
 
 seek:
     lda  command+2
+.if FDC_DOUBLE_STEP
+    asl  a
+.endif
+    sta  seek_target
     cmp  cylinder
     beq  @done
     lda  #$0F
@@ -750,14 +774,14 @@ seek:
     lda  command+1
     jsr  send
     bcs  @exit
-    lda  command+2
+    lda  seek_target
     jsr  send
     bcs  @exit
     lda  #$06
     jsr  delay
     jsr  sense_seek
     jcs  timeout
-    cmp  command+2
+    cmp  seek_target
     jne  timeout
     sta  cylinder
 @done:
@@ -768,7 +792,12 @@ seek:
 .include "fdc_core.inc65"
 
 command:                        ; READ DATA, MFM
-    .byte $46, $00, $00, $00, $00, $02, $00, $1B, $FF
+    .byte $46, $00, $00, $00, $00, $02, $00
+.if FDC_SPT = 9
+    .byte $2A, $FF
+.else
+    .byte $1B, $FF
+.endif
 request:    .res BLK_REQ_SIZE
 status      = FDC_ST0
 FDC_ST0:    .res 7              ; ST0 ST1 ST2 C H R N
@@ -780,6 +809,7 @@ wait_mid:   .res 1
 motor:      .res 1
 calibrated: .res 1
 cylinder:   .res 1
+seek_target: .res 1
 lba:        .res 2
 buffer:     .res 2
 tries:      .res 1

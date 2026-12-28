@@ -459,12 +459,16 @@ and EXRAM PACK-only have identical binary images. Hardware acceptance passed on 
 
 ### 4.1 FAT12.P65 (floppy filesystem)
 
-Load FDC.P65 (block interface $10 v1) first, then FAT12.P65 (filesystem
+Load the matching FDC profile (block interface $10 v1) first, then FAT12.P65 (filesystem
 interface $61 v1). The latter registers FD0: with unit 0. No disk is accessed
 until OPEN; the dependency pins FDC while FAT12 is installed. There is one
 open file at a time; other native and external mounts retain their own
-descriptors. OPEN supports a case-insensitive root-only 12.3 ASCII name with the portable grammar in §2.1. Only standard 1.44 MB geometry (512 bytes/sector,
-one sector/cluster, 224 root entries, two nine-sector FATs) is supported.
+descriptors. OPEN supports a case-insensitive root-only 12.3 ASCII name with the portable grammar in §2.1. Standard PC FAT12 layouts for 360, 720, 1200 and 1440 KiB
+are accepted (512 bytes/sector, one or two sectors per cluster, fixed
+root, two FATs). The complete BPB must match a supported layout and
+BLK_INFO capacity before writing. No arbitrary BPBs or automatic drive
+detection; native non-PC boot formats are not yet accepted. FDC360HD is
+read-only; all other profiles support writes on writable media.
 READ crosses sector and fragmented cluster boundaries, including packed FAT12
 entries split across sectors. Loops, bad/reserved/free clusters, premature
 end-of-chain and unsupported BPBs return CORRUPT (12), media absence returns

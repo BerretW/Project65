@@ -82,6 +82,10 @@ info:
     lda  #BLK_F_KEEP
     jsr  call
     jcs  info_failed
+    lda BUF_A+2
+    sta total
+    lda BUF_A+3
+    sta total+1
     OS_PRINT msg_size
     lda  BUF_A+1
     jsr  ROM_PRTBYTE
@@ -129,8 +133,14 @@ info:
     bcs  :+
     jsr  ROM_PUTNL
 :
-    lda  #<2879                 ; last sector: cylinder 79, head 1
-    ldy  #>2879
+    sec                         ; last sector from BLK_INFO
+    lda total
+    sbc #1
+    pha
+    lda total+1
+    sbc #0
+    tay
+    pla
     ldx  #>BUF_B
     jsr  read
     jsr  report_read
@@ -175,8 +185,8 @@ no_media:
 
 errors:                         ; each must be refused without any transfer
     OS_PRINT msg_errors
-    lda  #<2880                 ; range
-    ldy  #>2880
+    lda  total                 ; first out-of-range sector
+    ldy  total+1
     ldx  #>BUF_B
     stz  REQUEST+BLK_REQ_FLAGS
     jsr  read_stop
@@ -399,6 +409,7 @@ media:      .res 1
 expected:   .res 1
 current:    .res 1
 lba:        .res 2
+total:      .word 2880
 sum_offset: .res 1
 sums:       .res 32
 

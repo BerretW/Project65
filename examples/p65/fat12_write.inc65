@@ -116,6 +116,8 @@ writer_open:
     stz written+2
     stz offset
     stz offset+1
+    lda cluster_spc
+    sta cluster_sector          ; force allocation on first byte
     stz loaded
     stz failed
     lda #2
@@ -171,7 +173,7 @@ choose_alias:
     jsr root_begin
 @entry:
     lda dir_index
-    cmp #224
+    cmp root_limit
     bcs @ok
     jsr root_get
     bcs @done
@@ -213,7 +215,7 @@ find_free:
     sta root_end
 @entry:
     lda dir_index
-    cmp #224
+    cmp root_limit
     jcs full_error
     lda root_end
     cmp #$FF
@@ -294,7 +296,7 @@ load_fat:
     bne @copy1
     lda fat_sector
     clc
-    adc #10
+    adc fat_mirror
     sta lba
     jsr sector
     bcs @done
@@ -320,10 +322,10 @@ load_fat:
     inc fat_ptr+1
     inc fat_sector
     lda fat_sector
-    cmp #9
+    cmp fat_count
     bne @first
     lda fat
-    cmp #$F0
+    cmp media_byte
     bne @bad
     lda fat+1
     and fat+2
@@ -472,7 +474,7 @@ validate_old:
     lda left+2
     bne @more
     lda left+1
-    cmp #2
+    cmp cluster_pages
     bcc @last
     bne @more
     lda left
@@ -480,7 +482,7 @@ validate_old:
 @more:
     sec
     lda left+1
-    sbc #2
+    sbc cluster_pages
     sta left+1
     lda left+2
     sbc #0
@@ -515,11 +517,11 @@ alloc_cluster:
     sta cluster
     lda alloc_cursor+1
     sta cluster+1
-    cmp #>LAST_CLUSTER
+    cmp cluster_limit+1
     bcc @next
     jne full_error
     lda cluster
-    cmp #<LAST_CLUSTER+1
+    cmp cluster_limit
     jcs full_error
 @next:
     inc alloc_cursor
@@ -562,6 +564,7 @@ alloc_cluster:
     sta write_last
     lda new_cluster+1
     sta write_last+1
+    stz cluster_sector
     stz offset
     stz offset+1
     inc loaded
@@ -582,8 +585,14 @@ write_file:
     jeq @success
     lda loaded
     bne :+
+    lda cluster_sector
+    cmp cluster_spc
+    bcc @same_cluster
     jsr alloc_cluster
     jcs @failure
+    bra :+
+@same_cluster:
+    inc loaded
 :
     lda dest
     sta DST
@@ -636,14 +645,13 @@ write_file:
 
 flush_cluster:
     lda write_last
-    clc
-    adc #DATA_LBA-2
-    sta lba
+    sta cluster
     lda write_last+1
-    adc #0
-    sta lba+1
+    sta cluster+1
+    jsr cluster_lba
     jsr sector_write
     bcs @done
+    inc cluster_sector
     stz loaded
     stz offset
     stz offset+1
@@ -715,7 +723,7 @@ fat_next:
     inc fat_ptr+1
     inc fat_sector
     lda fat_sector
-    cmp #9
+    cmp fat_count
     rts
 ; Confirm the dirty sectors of both mirrors still equal the open/last commit
 ; snapshot. This detects many disk swaps and concurrent metadata changes.
@@ -735,7 +743,7 @@ commit_fat:
     bcs @done
     lda fat_sector
     clc
-    adc #10
+    adc fat_mirror
     sta lba
     jsr sector
     bcs @done
@@ -837,7 +845,7 @@ write_mirrors:
     bcs @done
     lda fat_sector
     clc
-    adc #10
+    adc fat_mirror
     sta lba
     jmp sector_write
 @done:
@@ -969,7 +977,7 @@ publish_entry:
     sta slot_after
     ; Clear every newly exposed slot after the original end marker, from
     ; right to left, before replacing that marker with any LFN record.
-    cmp #224
+    cmp root_limit
     bcc :+
     dec
 :

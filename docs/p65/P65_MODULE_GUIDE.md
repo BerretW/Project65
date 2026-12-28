@@ -147,10 +147,26 @@ request: .byte 0, 0             ; unit, status
 
 [`fdc.asm`](../../examples/p65/fdc.asm) is a `DRIVER` exporting interface `$10`
 version 1 for drive 0 of an [82077AA card](../../hardware/Karty/FDC_82077AA.md)
-at `$C0E0`, with 1.44 MB media.
+at `$C0E0`. Choose a build profile matching the physical drive and medium:
+
+| File | Medium | Cylinders × heads × sectors | Rate | Access |
+|---|---|---|---|---|
+| FDC.P65 | 3.5" HD 1440 KiB | 80 × 2 × 18 | 500 kb/s | read/write |
+| FDC720.P65 | 3.5" DD 720 KiB | 80 × 2 × 9 | 250 kb/s | read/write |
+| FDC360.P65 | 5.25" DD 360 KiB in 300 RPM DD drive | 40 × 2 × 9 | 250 kb/s | read/write |
+| FDC1200.P65 | 5.25" HD 1200 KiB | 80 × 2 × 15 | 500 kb/s | read/write |
+| FDC360HD.P65 | 5.25" DD 360 KiB in 360 RPM HD drive | 40 × 2 × 9 (double step) | 300 kb/s | read-only |
+
+All filenames install the same internal module **FDC** and interface; install
+only one at a time. Unload the filesystem before changing profile. No automatic
+density/drive detection; select a matching profile. The double-step driver is
+read-only because HD heads write narrower tracks than DD heads. Standard
+FAT12.P65 checks the BPB against the capacity returned by the block driver.
+The old FDC.hex and FDCLOAD.P65 readers retain their original 1.44 MB scope;
+use qualified XLOAD through FAT12 for other formats.
 
 - **Read/write:** `BLK_WRITE` transfers 512-byte sectors via WRITE DATA.
-  `BLK_INFO` reports `BLK_INFO_REMOVABLE`, 2880 sectors of 512 bytes.
+  `BLK_INFO` reports `BLK_INFO_REMOVABLE` (plus RO for FDC360HD) and the configured capacity in 512-byte sectors.
   Write protection returns `BLK_ERR_PROTECTED`. An abnormal read or write
   probes READ ID on the addressed head: a readable ID preserves the read/write
   error (5/9), while no usable ID or ST0 not-ready returns `BLK_ERR_NO_MEDIA` (3).
@@ -163,14 +179,14 @@ at `$C0E0`, with 1.44 MB media.
 - `BLK_READ` takes 1-63 sectors. A CRC or missing-sector error is tried up to
   three times, recalibrating between attempts. Every wait has a timeout; a stuck
   controller is reset.
-- Polled, non-DMA; interrupts are disabled only while one sector (about 8 ms,
-  shorter than a tick period) is transferred.
+- Polled, non-DMA; interrupts are disabled only while one sector (about 8–17 ms,
+  depending on data rate) is transferred.
 - The motor stops after each request unless `BLK_F_KEEP` is set. `XDEL` turns it
   off.
 
 [`fdctest.asm`](../../examples/p65/fdctest.asm) (`FDCTEST.P65`, requires `$10`)
 is a read-only check: it prints the driver module, status and sector count, reads
-LBA 0, 18 and 2879, compares a repeated read, checks three error cases, that the
+LBA 0, 18 and the final LBA reported by BLK_INFO, compares a repeated read, checks three error cases, that the
 selected bank and the module list are unchanged, and ends with
 `FDCTEST PASSED`. It never writes to the disk.
 

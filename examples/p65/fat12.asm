@@ -6,9 +6,6 @@
 PTR = OS_ZP_OSPTR
 DST = OS_ZP_RDSRC
 IFACE = $61
-ROOT_LBA = 19
-DATA_LBA = 33
-LAST_CLUSTER = 2848
 .segment "HEADER"
 .res 64
 .segment "CODE"
@@ -200,15 +197,8 @@ open_path:
     stz lba+1
     jsr sector
     jcs error
-    ldx #0
-@bpb:
-    ldy bpb_offsets,x
-    lda cache,y
-    cmp bpb_values,x
-    jne corrupt
-    inx
-    cpx #bpb_count
-    bne @bpb
+    jsr geometry
+    jcs error
     lda cache+$1FE
     cmp #$55
     jne corrupt
@@ -229,7 +219,7 @@ open_path:
     jsr root_begin
 @root:
     lda dir_index
-    cmp #224
+    cmp root_limit
     jcs writer_new
     jsr root_get
     jcs error
@@ -276,13 +266,13 @@ open_path:
     iny
     lda (PTR),y
     jne corrupt
-    ; Max file size = 2847 * 512 = $163E00.
+    ; Refuse sizes larger than the geometry data region.
     lda left+2
-    cmp #$16
+    cmp max_size+1
     bcc @size_ok
     jne corrupt
     lda left+1
-    cmp #$3E
+    cmp max_size
     bcc @size_ok
     jne corrupt
     lda left
@@ -311,6 +301,7 @@ open_path:
     jcs error
 @opened:
     stz loaded
+    stz cluster_sector
     stz offset
     stz offset+1
     stz failed
@@ -325,11 +316,11 @@ open_path:
 ; Track every traversed cluster to refuse loops before returning its data.
 mark_cluster:
     lda cluster+1
-    cmp #>LAST_CLUSTER
+    cmp cluster_limit+1
     bcc @lo
     bne @bad
     lda cluster
-    cmp #<LAST_CLUSTER+1
+    cmp cluster_limit
     bcs @bad
 @lo:
     lda cluster+1
@@ -464,18 +455,18 @@ read:
     lda offset+1
     cmp #2
     bne @data
+    inc cluster_sector
+    lda cluster_sector
+    cmp cluster_spc
+    bcc :+
+    stz cluster_sector
     jsr next_cluster
     jcs @failure
+:
     stz offset
     stz offset+1
 @data:
-    clc
-    lda cluster
-    adc #DATA_LBA-2
-    sta lba
-    lda cluster+1
-    adc #0
-    sta lba+1
+    jsr cluster_lba
     jsr sector
     jcs @failure
     inc loaded
@@ -656,12 +647,155 @@ block:
     .byte IFACE_FLOPPY,1
     rts
 
-; BPB fields: 512 B/sector, 1 sector/cluster, 1 reserved, 2 FATs,
-; 224 root entries, 2880 sectors, media F0, 9 sectors/FAT, 18 SPT,
-; 2 heads, no hidden sectors or large total-sector field.
-bpb_offsets: .byte 11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35
-bpb_count = *-bpb_offsets
-bpb_values:  .byte 0,2,1,1,0,2,224,0,$40,$0B,$F0,9,0,18,0,2,0,0,0,0,0,0,0,0,0
+ ; Whitelist standard PC BPBs; dynamic state fits in the same one-bank
+; provider. Cluster sizes and allocation bounds come only from a matched
+; layout, not untrusted arbitrary BPB arithmetic. Verify block capacity too.
+geometry:
+    lda #<profiles
+    sta DST
+    lda #>profiles
+    sta DST+1
+    ldx #4
+@profile:
+    ldy #0
+@match:
+    lda cache+11,y
+    cmp (DST),y
+    jne @next
+    iny
+    cpy #25
+    bne @match
+    lda (DST),y               ; data LBA
+    sta data_lba
+    iny
+    lda (DST),y               ; exclusive cluster limit
+    sta cluster_limit
+    iny
+    lda (DST),y
+    sta cluster_limit+1
+    iny
+    lda (DST),y               ; maximum size divided by 256
+    sta max_size
+    iny
+    lda (DST),y
+    sta max_size+1
+    lda cache+13
+    sta cluster_spc
+    asl
+    sta cluster_pages
+    lda cache+17
+    sta root_limit
+    lda cache+22
+    sta fat_count
+    inc
+    sta fat_mirror
+    lda fat_count
+    asl
+    inc
+    sta root_lba
+    lda cache+21
+    sta media_byte
+    ; Driver geometry must agree before any filesystem writes.
+    ldx #BLK_INFO
+    jsr block
+    jcs block_error
+    lda bounce
+    sta PTR
+    lda bounce+1
+    sta PTR+1
+    ldy #0
+    lda (PTR),y
+    jne corrupt
+    iny
+    lda (PTR),y
+    cmp #2
+    jne corrupt
+    iny
+    lda (PTR),y
+    cmp cache+19
+    jne corrupt
+    iny
+    lda (PTR),y
+    cmp cache+20
+    jne corrupt
+    iny
+    lda (PTR),y
+    iny
+    ora (PTR),y
+    jne corrupt
+    clc
+    rts
+@next:
+    clc
+    lda DST
+    adc #30
+    sta DST
+    bcc :+
+    inc DST+1
+:
+    dex
+    jne @profile
+    jmp corrupt
+
+; LBA = data + (cluster-2)*sectors/cluster + sector within cluster.
+cluster_lba:
+    sec
+    lda cluster
+    sbc #2
+    sta lba
+    lda cluster+1
+    sbc #0
+    sta lba+1
+    lda cluster_spc
+    cmp #2
+    bne :+
+    asl lba
+    rol lba+1
+:
+    clc
+    lda lba
+    adc data_lba
+    sta lba
+    bcc :+
+    inc lba+1
+:
+    clc
+    lda lba
+    adc cluster_sector
+    sta lba
+    bcc :+
+    inc lba+1
+:
+    rts
+; bytes 11..35 of BPB followed by data LBA, cluster limit, max size / 256
+profiles:
+    ; 1.44 MB: 2847 clusters
+    .byte 0,2,1,1,0,2,224,0,$40,$0B,$F0,9,0,18,0,2,0,0,0,0,0,0,0,0,0
+    .byte 33
+    .word 2849,2847*2
+    ; 360 KB: 354 clusters, 2 sectors/cluster
+    .byte 0,2,2,1,0,2,112,0,$D0,2,$FD,2,0,9,0,2,0,0,0,0,0,0,0,0,0
+    .byte 12
+    .word 356,354*4
+    ; 720 KB: 713 clusters
+    .byte 0,2,2,1,0,2,112,0,$A0,5,$F9,3,0,9,0,2,0,0,0,0,0,0,0,0,0
+    .byte 14
+    .word 715,713*4
+    ; 1.2 MB: 2371 clusters
+    .byte 0,2,1,1,0,2,224,0,$60,9,$F9,7,0,15,0,2,0,0,0,0,0,0,0,0,0
+    .byte 29
+    .word 2373,2371*2
+root_limit: .byte 0
+root_lba: .byte 0
+data_lba: .byte 0
+fat_count: .byte 0
+fat_mirror: .byte 0
+media_byte: .byte 0
+cluster_limit: .word 0
+max_size: .word 0
+cluster_spc: .byte 0
+cluster_pages: .byte 0
+cluster_sector: .byte 0
 req: .word 0
 work: .word 0
 bounce: .word 0
@@ -735,7 +869,7 @@ readdir:
     jsr lfn_reset
 @next:
     lda dir_index
-    cmp #224
+    cmp root_limit
     jcs @eof
     jsr root_get
     jcs @report
@@ -850,7 +984,7 @@ readdir:
     inc dir_index
     jmp @next
 @eof:
-    lda #224
+    lda root_limit
     sta dir_index
 @success:
     lda #0

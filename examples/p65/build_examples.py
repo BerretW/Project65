@@ -42,6 +42,19 @@ def build(output):
             assemble("p65_fdc_loader", False, "p65_fdc_loader.cfg", ["-D", "FDC_USE_BLOCK=1"]))
         fdcload = assemble("p65_fdc_boot", True)
         fdc = assemble("fdc", True)
+        # Separate filenames, same in-memory FDC module identity/ABI.
+        for filename, spt, cylinders, rate, double in (
+            ("FDC360", 9, 40, 2, 0), ("FDC720", 9, 80, 2, 0),
+            ("FDC1200", 15, 80, 0, 0), ("FDC360HD", 9, 40, 1, 1),
+        ):
+            raw = assemble("fdc", True, flags=[
+                "-D", f"FDC_SPT={spt}", "-D", f"FDC_CYLINDERS={cylinders}",
+                "-D", f"FDC_RATE={rate}", "-D", f"FDC_DOUBLE_STEP={double}",
+            ])
+            (output/(filename+".P65")).write_bytes(build_image(
+                [raw], "FDC", 0, 0x8040, required_hardware=1,
+                module_type=MODULE_TYPES["driver"], init_address=0x8043,
+                shutdown_address=0x8046, extension_address=0x8049))
         fdctest = assemble("fdctest", True)
         fat12 = assemble("fat12", True)
         fattest = assemble("fattest", True, flags=["-D", f"FIX_SIZE={len(fixture)}",
