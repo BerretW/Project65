@@ -49,7 +49,8 @@ the [module guide](../../docs/p65/P65_MODULE_GUIDE.md) for how to write one.
 | `TESTDRV.P65` | [`testdrv.asm`](testdrv.asm) | block device `$1F` without hardware |
 | `MOCKFS.P65` | [`mockfs.asm`](mockfs.asm) | generic named VFS provider, two volatile mounts |
 | `VFSPTEST.P65` | [`vfsptest.asm`](vfsptest.asm) | repeatable provider smoke test, no hardware |
-| `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | read-only floppy driver `$10` |
+| `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | auto-detecting floppy driver `$10`, control `$11` |
+| `FDCINFO.P65` | [`fdcinfo.asm`](fdcinfo.asm) | read-only media probing, standalone or via resident FDC |
 | `FDCTEST.P65` | [`fdctest.asm`](fdctest.asm) | read-only driver test |
 | `FDCLOAD.P65` | [`p65_fdc_boot.asm`](p65_fdc_boot.asm), [`p65_fdc_loader.asm`](p65_fdc_loader.asm) | loads `.P65` files from a floppy through `FDC.P65` |
 
@@ -250,10 +251,15 @@ initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provide
 
 ### FAT12.P65 / FATTEST.P65
 
-Read-only FAT12 provider for standard 1.44 MB FAT12 floppies. Requires the
-external-BASIC kernel with VFS workspace support and FDC.P65 already loaded.
+Read/write root-only FAT12/VFAT 12.3 provider for standard PC FAT12 floppies
+(360/720/1200/1440 KiB). Requires the external-BASIC kernel with VFS workspace
+support and the universal FDC.P65 already loaded. It automatically detects
+the standard PC geometries, including 360 KiB double-step media (read-only).
+Fixed-profile FDC360/FDC720/FDC1200/FDC1440/FDC360HD remain available.
+Use FDCINFO for diagnostics; FORMAT FD0: 360K (or 720K/1200K/1440K) after
+unloading FAT12 to format an expendable disk. See the [module guide](../../docs/p65/P65_MODULE_GUIDE.md#format-a-floppy).
 Registers FD0: dynamically, no filesystem code in ROM. Copy the build output
 VFSFIX.BIN to the root of a formatted floppy, load FAT12.P65 and FATTEST.P65,
 and run XRUN FATTEST. Expected FD0 SIZE 05DC CRC 79C6 and FATTEST PASS.
-Repeat safely; no disk writes. See [VFS ABI](../../docs/p65/VFS_ABI.md#41-fat12p65-read-only-floppy-filesystem)
+FATTEST itself is read-only. Test COPY or BASIC SAVE on a backed-up spare floppy. See [VFS ABI](../../docs/p65/VFS_ABI.md#41-fat12p65-floppy-filesystem)
 for scope, workspace ABI and failure behaviour.

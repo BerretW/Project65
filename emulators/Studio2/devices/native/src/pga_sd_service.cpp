@@ -27,7 +27,7 @@ bool validPath(std::span<const std::uint8_t> path, bool rootAllowed) {
     for (std::size_t i = 1; i <= path.size(); ++i) {
         const auto c = i == path.size() ? '/' : path[i];
         if (c == '/') {
-            if (!base || base > 8 || ext > 3 || (dot && !ext)) return false;
+            if (!base || base > 12 || ext > 3 || (dot && !ext)) return false;
             base = ext = 0;
             dot = false;
         } else if (c == '.') {

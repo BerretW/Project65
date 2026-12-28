@@ -1,6 +1,7 @@
 ; FDC.P65: 82077AA floppy driver. Block interface $10 version 1 (kernel_api.inc)
-; for drive 0, 1.44 MB media, read only. Polled, non-DMA; initialization never
-; touches the media. Interrupts are masked only while a sector is transferred.
+; for drive 0, standard PC floppy media, read/write. Polled, non-DMA; initialization never
+; touches the media. Device IRQs stay masked: FIFO/result processing is polled.
+; IRQD is independent of this driver; deferred FDC IRQs require hardware validation.
 .setcpu "65C02"
 .macpack longbranch
 .include "kernel_api.inc"
@@ -9,9 +10,28 @@ FDC_DOR   = $C0E2
 FDC_MSR   = $C0E4
 FDC_FIFO  = $C0E5
 FDC_CCR   = $C0E7
-DOR_IDLE  = $0C                 ; controller enabled, motors off
-DOR_MOTOR = $1C                 ; drive 0 selected, motor on
-SECTORS   = 2880                ; 80 cylinders, 2 heads, 18 sectors
+DOR_IDLE  = $04                 ; controller enabled, IRQ pin masked (AT mode)
+DOR_MOTOR = $14                 ; drive 0 selected, motor on
+; Select the native drive/media profile at build time; all variants
+; export the same block interface and module identity.
+.ifndef FDC_SPT
+FDC_AUTO = 1
+.else
+FDC_AUTO = 0
+.endif
+.ifndef FDC_SPT
+FDC_SPT = 18
+.endif
+.ifndef FDC_CYLINDERS
+FDC_CYLINDERS = 80
+.endif
+.ifndef FDC_RATE
+FDC_RATE = 0                    ; CCR: 0=500, 1=300, 2=250 kb/s
+.endif
+.ifndef FDC_DOUBLE_STEP
+FDC_DOUBLE_STEP = 0
+.endif
+SECTORS = FDC_CYLINDERS * 2 * FDC_SPT
 MAX_COUNT = 63                  ; more cannot fit below $8000
 INFO_SIZE = 8
 
@@ -22,9 +42,11 @@ INFO_SIZE = 8
     jmp  no_entry               ; $8040: a driver is not a program
     jmp  init                   ; $8043
     jmp  shutdown               ; $8046
-    .byte 1, 1, 0               ; $8049: one export, no requirements
+    .byte 1, 2, 0               ; $8049: two exports, no requirements
     .byte IFACE_FLOPPY, 1, 0
     .addr block_call
+    .byte IFACE_FDC_CONTROL, 1, 0
+    .addr control_call
 
 no_entry:
     sec
@@ -33,10 +55,11 @@ no_entry:
 ; C=1 (XLOAD reports "?INIT FAILED") when no 82077AA answers.
 init:
     cld
-    jmp  reset_controller
+    stz detected
+    jmp reset_controller
 
 shutdown:
-    jsr  motor_off
+    jsr motor_off
     clc
     rts
 
@@ -66,6 +89,8 @@ dispatch:
 @copy:
     sta  OS_ZP_OSPTR
     sty  OS_ZP_OSPTR+1
+    sta  req_addr
+    sty  req_addr+1
     ldy  #BLK_REQ_SIZE-1
 :
     lda  (OS_ZP_OSPTR),y
@@ -84,6 +109,18 @@ dispatch:
     asl  a
     tax
     jsr  @jump
+.if FDC_AUTO
+    bcc :+
+    cmp #BLK_ERR_NO_MEDIA
+    beq @invalidate
+    cmp #BLK_ERR_TIMEOUT
+    bne @restore_error
+@invalidate:
+    stz detected
+@restore_error:
+    sec
+:
+.endif
     php
     pha
     lda  request+BLK_REQ_FLAGS
@@ -105,11 +142,6 @@ bad_request:
     sec
     rts
 
-do_write:
-    lda  #BLK_ERR_UNSUPPORTED
-    sec
-    rts
-
 do_info:
     lda  request+BLK_REQ_BUFFER+1
     cmp  #$02
@@ -121,6 +153,14 @@ do_info:
     cmp  #<($8000-INFO_SIZE+1)
     bcs  bad_request
 :
+.if FDC_AUTO
+    lda detected
+    bne :+
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+.endif
     lda  request+BLK_REQ_BUFFER
     sta  OS_ZP_OSPTR
     lda  request+BLK_REQ_BUFFER+1
@@ -136,10 +176,13 @@ do_info:
 info:
     .word 512
     .dword SECTORS
-    .byte BLK_INFO_RO | BLK_INFO_REMOVABLE, 0
+    .byte BLK_INFO_REMOVABLE | FDC_DOUBLE_STEP, 0
 .assert * - info = INFO_SIZE, error, "info size"
 
 do_reset:
+.if FDC_AUTO
+    jsr check_change
+.endif
     jsr  reset_controller
     bcs  :+
     jmp  prepare
@@ -149,6 +192,18 @@ do_reset:
 
 ; Ready, media present and write protect, written to the request.
 do_status:
+.if FDC_AUTO
+    jsr check_change
+    lda detected
+    bne :+
+    jsr detect_profile
+    bcc :+
+    cmp #BLK_ERR_NO_MEDIA
+    bne @done
+    lda #BLK_ST_READY
+    jmp @store
+:
+.endif
     jsr  prepare
     bcs  @done
     lda  #$04                   ; SENSE DRIVE STATUS
@@ -158,47 +213,116 @@ do_status:
     jsr  send
     bcs  @done
     jsr  fdc_result
-    bcs  timeout
+    jcs  timeout
     sta  st3
-    lda  #$4A                   ; READ ID: hangs without media
-    jsr  send
-    bcs  @done
     lda  #0
-    jsr  send
+    jsr  probe_id
     bcs  @done
-    ldx  #BLK_ST_READY
-    jsr  wait_long
-    bcc  :+
-    jsr  reset_controller
-    bcs  timeout
-    ldx  #BLK_ST_READY
-    bra  @store
-:
-    jsr  fdc_results
-    bcs  timeout
-    ldx  #BLK_ST_READY
-    lda  status
-    and  #$C0
-    bne  @store
-    ldx  #BLK_ST_READY | BLK_ST_MEDIA
     bit  st3
     bvc  @store
-    ldx  #BLK_ST_READY | BLK_ST_MEDIA | BLK_ST_WP
+    cmp  #BLK_ST_READY | BLK_ST_MEDIA
+    bne  @store
+    ora  #BLK_ST_WP
 @store:
-    txa
+    pha
+    lda req_addr
+    sta OS_ZP_OSPTR
+    lda req_addr+1
+    sta OS_ZP_OSPTR+1
+    pla
     ldy  #BLK_REQ_STATUS
     sta  (OS_ZP_OSPTR),y
     clc
 @done:
     rts
 
+; A = head/drive select. C=0, A=READY or READY|MEDIA.
+; READ ID is the same non-destructive media probe for STATUS and failed I/O.
+; No readable ID (including no index pulses) means media unavailable; FDC
+; cannot reliably tell a blank/unreadable track from an empty drive.
+probe_id:
+    sta  probe_head
+    lda  #$4A
+    jsr  send
+    bcs  @done
+    lda  probe_head
+    jsr  send
+    bcs  @done
+    jsr  wait_long
+    bcc  @result
+    jsr  reset_controller
+    jcs  timeout
+    bra  @missing
+@result:
+    jsr  fdc_results
+    jcs  timeout
+    lda  status
+    and  #$C8                   ; IC and not-ready
+    bne  @missing
+    lda  status+1
+    ora  status+2
+    bne  @missing
+    lda  #BLK_ST_READY | BLK_ST_MEDIA
+    clc
+    rts
+@missing:
+    lda  #BLK_ST_READY
+    clc
+@done:
+    rts
+
+; A = default read/write error. Keep genuine CRC/overrun/sector errors
+; distinct from unavailable media and write protection. Controllers can
+; return several kinds of abnormal results for empty/unreadable media.
+; Re-probe the actual head after any failed transfer: a readable ID
+; preserves the original error, an unavailable ID reports media error.
+classify_sector_error:
+    sta  sector_error
+    lda  status
+    and  #$08                   ; ST0 NR
+    bne  @missing
+    lda  sector_error
+    cmp  #BLK_ERR_WRITE
+    bne  @check_id
+    lda  status+1
+    and  #$02                   ; ST1 NW: write protected
+    beq  @check_id
+    lda  #BLK_ERR_PROTECTED      ; confirm that a medium actually exists
+    sta  sector_error
+@check_id:
+    lda  command+1
+    jsr  probe_id
+    bcs  @done                 ; preserve real controller timeout
+    and  #BLK_ST_MEDIA
+    beq  @missing
+@default:
+    lda  sector_error
+    sec
+@done:
+    rts
+@missing:
+    lda  #BLK_ERR_NO_MEDIA
+    sec
+    rts
+
 timeout:
+    lda  fmt_phase
+    beq  :+
+    jsr  fmt_capture            ; preserve evidence before resetting hardware
+:
     jsr  reset_controller
     lda  #BLK_ERR_TIMEOUT
     sec
     rts
 
 do_read:
+    lda  #$46
+    bra  transfer
+do_write:
+    lda #$45
+transfer:
+    sta requested_cmd
+
     ldx  request+BLK_REQ_COUNT
     jeq  bad_request
     cpx  #MAX_COUNT+1
@@ -217,7 +341,43 @@ do_read:
 :
     lda  request+BLK_REQ_LBA+2
     ora  request+BLK_REQ_LBA+3
-    bne  @range
+    jne  @range
+.if FDC_AUTO
+    lda requested_cmd
+    cmp #$46
+    bne @change
+    lda request+BLK_REQ_LBA
+    ora request+BLK_REQ_LBA+1
+    bne @change
+    lda motor
+    beq @detect
+    jsr check_change
+    lda detected
+    bne @selected
+@detect:
+    jsr detect_profile
+    jcs @done
+    bra @selected
+@change:
+    jsr check_change
+@selected:
+    lda detected
+    bne :+
+    lda #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+.endif
+    lda requested_cmd
+    sta command
+    cmp #$45
+    bne :+
+    lda step_mode
+    beq :+
+    lda #BLK_ERR_PROTECTED
+    sec
+    rts
+:
     clc
     lda  request+BLK_REQ_LBA
     sta  lba
@@ -227,10 +387,11 @@ do_read:
     sta  lba+1
     adc  #0
     bcs  @range
-    cmp  #>SECTORS
+    cmp  info+3
     bcc  :+
     bne  @range
-    cpx  #<SECTORS+1
+    cpx  info+2
+    beq  :+
     bcs  @range
 :
     lda  request+BLK_REQ_BUFFER
@@ -263,6 +424,9 @@ read_sector:
 @again:
     jsr  prepare
     bcs  @done
+    lda  command
+    cmp  #$45
+    beq  @write
     jsr  read_once
     bcc  @done
     cmp  #BLK_ERR_READ
@@ -275,6 +439,8 @@ read_sector:
     sec
 @done:
     rts
+@write:
+    jmp  write_once
 
 read_once:
     jsr  chs
@@ -369,8 +535,7 @@ read_once:
     jcs  timeout
 @bad:
     lda  #BLK_ERR_READ
-    sec
-    rts
+    jmp  classify_sector_error
 @no_data:                       ; no index pulses: no media
     jsr  reset_controller
     bcs  :+
@@ -408,6 +573,167 @@ wait_long:
     clc
     rts
 
+; Separate WRITE DATA path so the hardware-proven read timing and
+; READ ID/status wait state remain unchanged. No retry after a write error.
+write_once:
+    stz  fmt_write_offset
+    lda  #1                     ; seek / send command
+    sta  fmt_write_stage
+    jsr  chs
+    jsr  seek
+    jcs  @done
+    lda  buffer
+    sta  @load0+1
+    sta  @load1+1
+    lda  buffer+1
+    sta  @load0+2
+    inc  a
+    sta  @load1+2
+    ldx  #0
+:
+    lda  command,x
+    jsr  send
+    jcs  @done
+    inx
+    cpx  #9
+    bne  :-
+    lda  #2                     ; wait for initial FIFO request
+    sta  fmt_write_stage
+    jsr  wait_write
+    jcs  @no_data
+    cmp  #$C0
+    jeq  @results
+    php
+    sei
+    lda  #3                     ; first 256 bytes
+    sta  fmt_write_stage
+    ldx  #0
+@page0:
+    ldy  #0
+@wait0:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @byte0
+    cmp  #$C0
+    jeq  @short
+    dey
+    bne  @wait0
+    ; In non-DMA mode the controller can accept initial bytes before
+    ; the sector arrives, then deassert RQM while its FIFO is full.
+    ; Allow up to ~2 revolutions ONLY during the initial FIFO prefill.
+    cpx  #$20
+    bcs  @short
+    jsr  wait_write_prefill
+    bcs  @short
+    cmp  #$A0
+    beq  @byte0
+    bra  @short
+@byte0:
+@load0:
+    lda  $FFFF,x
+    sta  FDC_FIFO
+    inx
+    bne  @page0
+    lda  #4                     ; second 256 bytes
+    sta  fmt_write_stage
+@page1:
+    ldy  #0
+@wait1:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @byte1
+    cmp  #$C0
+    beq  @short
+    dey
+    bne  @wait1
+    bra  @short
+@byte1:
+@load1:
+    lda  $FFFF,x
+    sta  FDC_FIFO
+    inx
+    bne  @page1
+    plp
+    lda  #5                     ; result phase after 512 bytes
+    sta  fmt_write_stage
+    jsr  fdc_results
+    jcs  timeout
+    lda  status+2
+    bne  @bad
+    lda  status+1
+    and  #$7F
+    bne  @bad
+    lda  status
+    and  #$D8
+    beq  @ok
+    cmp  #$40
+    bne  @bad
+    lda  status+1
+    cmp  #$80
+    bne  @bad
+@ok:
+    clc
+@done:
+    rts
+@short:
+    stx  fmt_write_offset
+    plp
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$C0
+    jne  timeout
+@results:
+    jsr  fdc_results
+    jcs  timeout
+@bad:
+    lda  #BLK_ERR_WRITE
+    jmp  classify_sector_error
+@no_data:
+    lda  fmt_phase
+    beq  :+
+    jsr  fmt_capture
+:
+    jsr  reset_controller
+    bcs  :+
+    lda  #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+    lda  #BLK_ERR_TIMEOUT
+    sec
+    rts
+
+; Longer initial FIFO refill wait, bounded even if hardware stalls.
+wait_write_prefill:
+    lda  #2
+    bra  wait_write_count
+wait_write:
+    lda  #5
+wait_write_count:
+    sta  TIMEOUT_HI
+    stz  wait_mid
+    ldy  #0
+@loop:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @done
+    cmp  #$C0
+    beq  @done
+    dey
+    bne  @loop
+    dec  wait_mid
+    bne  @loop
+    dec  TIMEOUT_HI
+    bne  @loop
+    sec
+    rts
+@done:
+    clc
+    rts
+
 ; Command byte; a controller that does not take it is reset. C=1, A=BLK_ERR_*.
 send:
     jsr  fdc_send
@@ -417,7 +743,11 @@ send:
     jmp  timeout
 
 ; C=1: not an 82077AA. Leaves the motor off and the head position unknown.
+; Hardware may assert IRQ during reset even when DOR bit 3 is clear. Drain
+; reset events before restoring the caller's CPU interrupt state.
 reset_controller:
+    php
+    sei
     stz  calibrated
     stz  motor
     stz  FDC_DOR
@@ -425,7 +755,8 @@ reset_controller:
     jsr  delay
     lda  #DOR_IDLE
     sta  FDC_DOR
-    stz  FDC_CCR                ; 500 kbit/s
+    lda  media_rate
+    sta  FDC_CCR
     lda  #1
     jsr  delay
     ldx  #4
@@ -457,9 +788,13 @@ reset_controller:
     inx
     cpx  #7
     bne  @config
+    jsr  motor_off               ; leave controller IRQ masked while idle
+    plp
     clc
     rts
 @fail:
+    jsr  motor_off
+    plp
     sec
     rts
 
@@ -469,18 +804,23 @@ motor_off:
     stz  motor
     rts
 
-; Motor running and head position known. C=1, A = BLK_ERR_TIMEOUT.
-prepare:
+; Select/spin up the motor without stepping (DIR must be sampled first).
+motor_on:
     lda  motor
-    bne  :+
+    bne  @done
     lda  #DOR_MOTOR
     sta  FDC_DOR
-    lda  #8                     ; spin up, about 650 ms
+    lda  #8
     jsr  delay
     inc  motor
-:
-    lda  calibrated
-    bne  @done
+@done:
+    rts
+
+; Motor running and head position known. C=1, A = BLK_ERR_TIMEOUT.
+prepare:
+    jsr motor_on
+    lda calibrated
+    bne @done
     lda  #$07                   ; RECALIBRATE
     jsr  send
     bcs  @exit
@@ -524,11 +864,11 @@ chs:
 @cylinder:
     cpx  #0
     bne  :+
-    cmp  #36
+    cmp  sectors_cyl
     bcc  @head
 :
     sec
-    sbc  #36
+    sbc  sectors_cyl
     bcs  :+
     dex
 :
@@ -537,9 +877,9 @@ chs:
 @head:
     sty  command+2
     ldx  #0
-    cmp  #18
+    cmp  sectors_track
     bcc  :+
-    sbc  #18
+    sbc  sectors_track
     inx
 :
     inc  a
@@ -554,6 +894,11 @@ chs:
 
 seek:
     lda  command+2
+    ldx  step_mode
+    beq :+
+    asl  a
+:
+    sta  seek_target
     cmp  cylinder
     beq  @done
     lda  #$0F
@@ -562,14 +907,14 @@ seek:
     lda  command+1
     jsr  send
     bcs  @exit
-    lda  command+2
+    lda  seek_target
     jsr  send
     bcs  @exit
     lda  #$06
     jsr  delay
     jsr  sense_seek
     jcs  timeout
-    cmp  command+2
+    cmp  seek_target
     jne  timeout
     sta  cylinder
 @done:
@@ -580,16 +925,39 @@ seek:
 .include "fdc_core.inc65"
 
 command:                        ; READ DATA, MFM
-    .byte $46, $00, $00, $00, $00, $02, $00, $1B, $FF
+    .byte $46, $00, $00, $00, $00, $02, $00
+.if FDC_SPT = 9
+    .byte $2A, $FF
+.else
+    .byte $1B, $FF
+.endif
 request:    .res BLK_REQ_SIZE
+req_addr: .word 0
+requested_cmd: .byte 0
+media_rate: .byte FDC_RATE
+sectors_track: .byte FDC_SPT
+sectors_cyl: .byte 2*FDC_SPT
+step_mode: .byte FDC_DOUBLE_STEP
+detected: .byte 0
+
 status      = FDC_ST0
 FDC_ST0:    .res 7              ; ST0 ST1 ST2 C H R N
 st3:        .res 1
+probe_head: .res 1
+sector_error: .res 1
 TIMEOUT_HI: .res 1
 wait_mid:   .res 1
 motor:      .res 1
 calibrated: .res 1
 cylinder:   .res 1
+seek_target: .res 1
 lba:        .res 2
 buffer:     .res 2
 tries:      .res 1
+
+.include "fdc_media.inc65"
+.include "fdc_format.inc65"
+
+.scope raw_diag
+.include "fdcinfo_core.inc65"
+.endscope

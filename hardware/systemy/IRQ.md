@@ -19,24 +19,26 @@ enkodéru. Tlačítko S2 jej připojuje k zemi.
 
 Čtení `$C020–$C02F` vrací latch IC27; firmware pro něj definuje
 `IRQ_STATUS = $C020` v [`io.inc65`](../../Firmware/src/io.inc65).
-Bity 1–3 obsahují invertovaný kód prioritního enkodéru, bity 0 a 4–7
+IRQ0 je připojeno na I7 enkodéru, IRQ7 na I0. Aktivně nízké výstupy
+A0–A2 jsou připojeny na D1–D3, výsledný kód je číslo IRQ krát dvě.
+Bity 0 a 4–7
 jsou ve schématu nulové. Pokud je příslušný zdroj aktivní v okamžiku
 zachycení a žádný vyšší zdroj není aktivní:
 
 | Zdroj | Hodnota |
 |---|---:|
-| IRQ0 | `$0E` |
-| IRQ1 | `$0C` |
-| IRQ2 | `$0A` |
-| IRQ3 | `$08` |
-| IRQ4 | `$06` |
-| IRQ5 | `$04` |
-| IRQ6 | `$02` |
-| IRQ7 | `$00` |
+| IRQ0 | `$00` |
+| IRQ1 | `$02` |
+| IRQ2 | `$04` |
+| IRQ3 | `$06` |
+| IRQ4 | `$08` |
+| IRQ5 | `$0A` |
+| IRQ6 | `$0C` |
+| IRQ7 | `$0E` |
 
 Latch vzorkuje stav s PHI2, takže krátký signál se může změnit před
 čtením. Při žádném aktivním vstupu může být kód také `$0E`: samotná
-hodnota tedy **neprokazuje aktivní IRQ0 ani existenci přerušení**.
+hodnota tedy **neprokazuje aktivní IRQ7 ani existenci přerušení**.
 Čtení latch nevymaže příčinu IRQ; tu je nutné potvrdit na zdroji.
 
 ### Assembler: načtení diagnostického kódu
@@ -62,11 +64,18 @@ V BASICu se tím nenainstaluje obsluha IRQ.
 ## AppartusOS a uživatelské programy
 
 AppartusOS používá časovač T1 ve [VIA](VIA.md) pro systémový čas.
-IRQ obsluha potvrzuje pouze tento zdroj; jiný aktivní zdroj včetně S1 bez
-vhodné vlastní obsluhy může bránit návratu do programu. Běžný program
-nesmí T1 přenastavovat, potvrzovat ani vypínat jeho IRQ. Další zdroje
-nepovoluj bez vlastní obsluhy, která správně identifikuje a potvrdí
-zdroje a současně zachová systémový tick. Pouhé čtení `$C020` nestačí.
+Nový kernel s externím BASICem nabízí volitelné ABI `IRQD` (viz
+`kernel_api.inc`) pro registraci IRQ2–IRQ6. ISR zachytí kód před obsluhou
+T1, u registrovaného zdroje zamaskuje jeho místní IRQ a uloží příznak.
+Ovladač vyzvedne příznak přes `OS_IRQ_TAKE`, obslouží příčinu a případně
+znovu povolí zdroj. Registrace patří modulu a ruší se při jeho odstranění.
+FDC.P65 zatím IRQ6 neregistruje: PC8477 DOR `$C0E2`, bit 3 zůstává
+vypnutý (PC-AT režim). Reset, mechanické operace i FIFO jsou obsluhovány
+pollingem nezávisle na IRQD. Před povolením IRQ6 je nutné ověřit skutečné
+zapojení enkodéru a potvrzení zdroje na HW.
+IRQ0 (ACIA) zůstává polled, IRQ7 nelze rozlišit od neaktivního vstupu,
+a neregistrovaný aktivní zdroj může stále zablokovat CPU. Nepovoluj jej.
+VIA T1 je vyhrazený kernelu. Pouhé čtení `$C020` nepotvrzuje zdroj.
 Minimal ROM tento systémový tick neposkytuje.
 
 ### Assembler: čekání pomocí systémového ticku

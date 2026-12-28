@@ -1,4 +1,4 @@
-"""Read-only FAT12 provider through actual emulated 82077AA and P65 FDC."""
+"""FAT12 provider through actual emulated 82077AA and P65 FDC."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -25,6 +25,8 @@ def floppy(payload, chain=(341, 1300, 4), corrupt=None):
         sector = (33 + cluster - 2) * 512
         chunk = payload[i*512:(i+1)*512]
         data[sector:sector+len(chunk)] = chunk
+    if 5 not in chain:
+        link(5, 0xfff)
     if corrupt is not None:
         link(chain[0], corrupt)
     data[512:512+len(fat)] = fat
@@ -72,12 +74,16 @@ def test(cli, rom, examples):
             assert m.open('FD0:/VFSFIX.BIN') == -VOLUME
             load(m,(examples/'FDC.P65').read_bytes())
             load(m,image)
+            # FDCTEST must return to its own bank after checksumming FAT12.
+            load(m,(examples/'FDCTEST.P65').read_bytes())
+            m.shell('XRUN FDCTEST',b'FDCTEST PASSED')
+            m.shell('XDEL FDCTEST',b'EXRAM OK')
             m.shell('XDEL FDC',b'?IN USE')
             m.shell('XBANK 7',b'EXRAM OK')
             assert m.call(15)==(INVALID,1)  # shell cannot borrow provider workspace
             assert m.open('FD0:/SUBDIR') == -5
-            assert m.open('FD0:/TOO-LONG-NAME.BIN') == -INVALID
-            assert m.open('FD0:/VFSFIX.BIN',6) == -7
+            assert m.open('FD0:/TOO-LONG-NAMES.BIN') == -INVALID
+            assert m.open('FD0:/VFSFIX.BIN',6) == -6
             assert m.open('FD0:/EMPTY.BIN') == 5
             assert m.read_file(5,1) == (0,b'')
             assert m.close_fd(5)==0
@@ -100,7 +106,11 @@ def test(cli, rom, examples):
             m.shell('XRUN FATTEST',b'FATTEST PASS')
             assert hashlib.sha256(path.read_bytes()).digest()==digest
             m.command('fdc eject')
-            assert m.open('FD0:/VFSFIX.BIN')==-3
+            for mode in (0, 1, 2, 3):
+                m.command(f'fdc empty-mode {mode}')
+                assert m.open('FD0:/VFSFIX.BIN')==-3
+                m.shell('DIR FD0:/',b'?VFS 03')
+            m.command('fdc empty-mode 0')
             # Verify chain failures: loop, free, premature EOF, bad cluster.
             for link in (341, 0, 0xfff, 0xff7):
                 path.write_bytes(floppy(payload,corrupt=link))

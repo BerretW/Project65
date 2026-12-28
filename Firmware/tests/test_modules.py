@@ -21,7 +21,7 @@ from build_examples import build
 
 IFACE_FLOPPY, IFACE_LIB, IFACE_PROBE = 0x10, 0x40, 0x20
 FIND, CALL, UNLOAD = 0xFFA5, 0xFFA8, 0xFFAB
-DOR, MOTORS_OFF = 0xC0E2, 0x0C
+DOR, MOTORS_OFF = 0xC0E2, 0x04
 SECTORS = 2880
 
 # A driver exporting $20 version 2 and requiring TESTLIB. init records its
@@ -285,19 +285,33 @@ def test_fdc_driver(machine, examples, work):
 
     disk = raw_disk()
     insert(machine, work, disk)
-    xload(machine, examples["FDC"])
+    xload(machine, examples["FDC1440"])
     assert machine.peek(DOR) == [MOTORS_OFF]
     lines(machine.command("XINFO FDC", b""), "EXP 10 01")
 
     assert block(machine, 0, buffer=0x4000) == (0, 0)
-    assert bytes(machine.peek(0x4000, 8)) == bytes((0, 2, 0x40, 0x0B, 0, 0, 3, 0))
+    assert bytes(machine.peek(0x4000, 8)) == bytes((0, 2, 0x40, 0x0B, 0, 0, 2, 0))
     # Head and cylinder changes into an unaligned buffer.
     for lba, count in ((17, 3), (35, 2), (SECTORS - 1, 1)):
         assert block(machine, 1, lba, count, 0x40FF) == (0, 0), lba
         data = bytes(machine.peek(0x40FF, count * 512))
         assert data == bytes(disk[lba * 512:(lba + count) * 512]), lba
         assert machine.peek(DOR) == [MOTORS_OFF]
-    assert block(machine, 2) == (1, 2)                  # write unsupported
+    # Real block writes across the head boundary, using an unaligned buffer.
+    pattern = bytes((i * 13 + 19) & 255 for i in range(1536))
+    machine.poke(0x40FF, *pattern)
+    assert block(machine, 2, 17, 3, 0x40FF) == (0, 0)
+    machine.poke(0x40FF, *bytes(1536))
+    assert block(machine, 1, 17, 3, 0x40FF) == (0, 0)
+    assert bytes(machine.peek(0x40FF, 1536)) == pattern
+    machine.studio.command("fdc wp 1")
+    assert block(machine, 2, 17, 1, 0x40FF) == (1, 7)
+    machine.studio.command("fdc wp 0")
+    machine.studio.command("fdc fail-write 17 1")
+    assert block(machine, 2, 17, 1, 0x40FF) == (1, 9)
+    machine.poke(0x40FF, *disk[17*512:20*512])
+    assert block(machine, 2, 17, 3, 0x40FF) == (0, 0)
+    assert machine.peek(DOR) == [MOTORS_OFF]
     assert block(machine, 1, unit=1) == (1, 8)
     assert block(machine, 1, count=0) == (1, 1)
     assert block(machine, 1, buffer=0x7F00) == (1, 1)
@@ -318,21 +332,31 @@ def test_fdc_driver(machine, examples, work):
     lines(machine.command("XRUN FDCTEST", steps=4000000), "READ 0012 ERROR 05",
           "READ 0B3F OK", "FDCTEST FAILED")
     machine.studio.command("fdc fail 0 0")
+    # A missing requested sector with a readable ID is still a read error.
+    machine.studio.command("fdc fail-missing 18 3")
+    assert block(machine, 1, 18, 1, 0x40FF) == (1, 5)
+    machine.studio.command("fdc fail 0 0")
     machine.studio.command("fdc wp 1")
     lines(machine.command("XRUN FDCTEST", steps=4000000), "STATUS 07 MEDIA WRITE PROTECTED",
           "FDCTEST PASSED")
     machine.studio.command("fdc wp 0")
     machine.studio.command("fdc eject")
-    lines(machine.command("XRUN FDCTEST", steps=4000000), "STATUS 01 NO MEDIA",
-          "NO MEDIA READ 03", "FDCTEST PASSED")
-    assert machine.peek(DOR) == [MOTORS_OFF]
+    # The physical controller may return a result immediately instead of
+    # waiting forever for index pulses. Both forms mean unavailable media.
+    for mode in (0, 1, 2, 3):
+        machine.studio.command(f"fdc empty-mode {mode}")
+        lines(machine.command("XRUN FDCTEST", steps=4000000), "STATUS 01 NO MEDIA",
+              "NO MEDIA READ 03", "FDCTEST PASSED")
+        assert block(machine, 2, 17, 1, 0x40FF) == (1, 3)
+        assert machine.peek(DOR) == [MOTORS_OFF]
+    machine.studio.command("fdc empty-mode 0")
     machine.command("XDEL ALL")
 
 
 def test_floppy_load(machine, examples, work):
     """FDCLOAD.P65 loads a library from FAT12 through the resident driver."""
     insert(machine, work, fat_disk("TESTLIB", examples["TESTLIB"]))
-    xload(machine, examples["FDC"])
+    xload(machine, examples["FDC1440"])
     xload(machine, examples["FDCLOAD"])
     result = machine.send("XRUN FDCLOAD\r", 4000000)
     for _ in range(30):

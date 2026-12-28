@@ -35,7 +35,7 @@ module may require and export nothing.
 
 | Interface IDs | Use |
 |---|---|
-| `$10-$1F` | [block devices](#block-device-interface-version-1); `$10` = floppy drive 0 (`FDC.P65`), `$1F` = the test driver `TESTDRV.P65` |
+| `$10-$1F` | [block devices](#block-device-interface-version-1); `$10` = floppy drive 0 (`FDC.P65`), `$11` = floppy-specific control, `$1F` = the test driver `TESTDRV.P65` |
 | `$40` | the example library `TESTLIB.P65` |
 
 ## Calling an interface
@@ -147,24 +147,130 @@ request: .byte 0, 0             ; unit, status
 
 [`fdc.asm`](../../examples/p65/fdc.asm) is a `DRIVER` exporting interface `$10`
 version 1 for drive 0 of an [82077AA card](../../hardware/Karty/FDC_82077AA.md)
-at `$C0E0`, with 1.44 MB media.
+at `$C0E0`. **FDC.P65** now auto-selects standard PC geometry on STATUS or
+a fresh LBA-0 read, and exports floppy-specific control `$11` v1. The block
+ABI `$10` v1 is unchanged. The fixed-profile drivers remain available as
+fallbacks for explicit/raw media; the universal driver supports these
+same profiles:
 
-- **Read only:** `BLK_WRITE` returns `BLK_ERR_UNSUPPORTED`; `BLK_INFO` reports
-  `BLK_INFO_RO | BLK_INFO_REMOVABLE`, 2880 sectors of 512 bytes.
+| File | Medium | Cylinders × heads × sectors | Rate | Access |
+|---|---|---|---|---|
+| FDC1440.P65 | 3.5" HD 1440 KiB | 80 × 2 × 18 | 500 kb/s | read/write |
+| FDC720.P65 | 3.5" DD 720 KiB | 80 × 2 × 9 | 250 kb/s | read/write |
+| FDC360.P65 | 5.25" DD 360 KiB in 300 RPM DD drive | 40 × 2 × 9 | 250 kb/s | read/write |
+| FDC1200.P65 | 5.25" HD 1200 KiB | 80 × 2 × 15 | 500 kb/s | read/write |
+| FDC360HD.P65 | 5.25" DD 360 KiB in 360 RPM HD drive | 40 × 2 × 9 (double step) | 300 kb/s | read-only |
+
+All filenames install the same internal module **FDC** and interfaces; install
+only one at a time. Auto detection probes MFM at 500/300/250 kb/s, matches
+geometry fields of the first 512-byte sector's BPB, verifies sampled sector
+IDs on both heads and checks physical track 2. Double-step media remain
+read-only because HD heads write narrower tracks than DD heads. FAT12.P65
+independently checks the complete supported BPB against the capacity.
+
+The universal driver intentionally does not guess the capacity of blank,
+non-PC, corrupted or unknown media. INFO reports no media until STATUS or
+an LBA-0 read selects a profile; it does not probe by itself. A usable
+disk-change signal (DIR bit 7, sampled with the motor selected) invalidates
+the current selection when media changes instead of silently switching
+geometry mid-file. Some 5.25-inch drives do not supply that signal: do not
+exchange disks with open files. The next fresh LBA-0 read re-probes.
+Maximum cylinder count is inferred from the BPB, not by seeking beyond
+a potentially 40-track drive's limits.
+The old FDC.hex and FDCLOAD.P65 readers retain their original 1.44 MB scope;
+use qualified XLOAD through FAT12 for other formats.
+
+- **Read/write:** `BLK_WRITE` transfers 512-byte sectors via WRITE DATA.
+  `BLK_INFO` reports `BLK_INFO_REMOVABLE` (plus RO for FDC360HD) and the selected capacity in 512-byte sectors.
+  Write protection returns `BLK_ERR_PROTECTED`. An abnormal read or write
+  probes READ ID on the addressed head: a readable ID preserves the read/write
+  error (5/9), while no usable ID or ST0 not-ready returns `BLK_ERR_NO_MEDIA` (3).
+  An empty drive and a wholly unreadable track cannot always be distinguished.
+  Controller communication failures remain TIMEOUT (4). Failed writes are not
+  automatically retried.
 - **Init** only resets the controller and checks the `$90` version byte. It does
   not touch the disk, so it loads with an empty drive. Without a controller it
   fails (`?INIT FAILED`).
 - `BLK_READ` takes 1-63 sectors. A CRC or missing-sector error is tried up to
   three times, recalibrating between attempts. Every wait has a timeout; a stuck
   controller is reset.
-- Polled, non-DMA; interrupts are disabled only while one sector (about 8 ms,
-  shorter than a tick period) is transferred.
+- Polled, non-DMA; CPU interrupts are masked during the reset/SENSE sequence
+  because a transient reset IRQ can otherwise stall physical hardware. The
+  original CPU interrupt state is restored on return. Sector transfer masks IRQ
+  (about 8–17 ms, depending on data rate). FORMAT TRACK masks IRQ while
+  feeding CHRN for the current track; it can take a full revolution.
 - The motor stops after each request unless `BLK_F_KEEP` is set. `XDEL` turns it
   off.
 
+With the new kernel and driver resident, run `FDCINFO` directly in the
+shell. The standalone [`FDCINFO.P65`](../../examples/p65/fdcinfo.asm) also
+calls the control interface when present, otherwise uses the shared raw
+diagnostic code and refuses to interfere with older resident FDC drivers.
+Close any active floppy files first: the diagnostic resets the controller
+and invalidates the automatic selection.
+
+```text
+XLOAD SD:/FDC.P65
+FDCINFO
+```
+
+It probes drive 0 at 500, 300 and 250 kb/s with MFM, falling back to FM
+when MFM yields no IDs. It prints the controller VERSION, raw ST3 and DIR,
+CHRN and status results for both heads, sampled sector IDs, and raw BPB
+fields when a conventional first 512-byte sector is readable. A driver
+candidate is a hint from the BPB and rate, not proof of geometry. Physical
+tracks 1 and 2 provide independent evidence for single/double stepping.
+All values except rates are hex. ST3/DIR flags depend on wiring; an empty,
+blank or unreadable disk cannot always be distinguished, and neither drive
+model, physical size nor maximum track count is guaranteed detectable.
+No write/format commands are issued; all polling is bounded, and the motor
+is switched off at completion. FM probes are hardware-only; the current
+emulator models PC MFM media. This diagnostic is not a mount or filesystem
+validator.
+
+### Format a floppy
+
+Use the **new external-BASIC kernel** (legacy ROMs only format RAMDisk),
+a backed-up, expendable disk and the universal FDC.P65. Close all
+floppy files and unload FAT12 before formatting to prevent stale metadata:
+
+```text
+XDEL FAT12
+FORMAT FD0: 360K
+```
+
+Other accepted profiles are `720K`, `1200K`, and `1440K`. The driver
+prints the selected geometry and asks for Y/N; N cancels without writing.
+If a recognizable existing disk has a different profile, the operation
+refuses. Double-step formatting is not supported. Blank media cannot be
+auto-identified; the operator must select the correct native drive/media
+profile. Do not exchange the disk during the operation.
+
+The driver issues MFM FORMAT TRACK ($4D), supplying CHRN for every sector
+of each head/cylinder, filling with E5. It constructs both FATs and the
+empty root, writes the boot sector last, reads each metadata sector back,
+then re-detects the geometry. A failed operation may leave a partially
+formatted disk; no automatic retry is attempted. On failure, `FORMAT DIAG` reports hexadecimal phase (01 setup, 02 write-protect check, 03 seek, 04 track format, 05 FAT/root write, 06 FAT/root readback, 07 boot write, 08 boot readback, 09 re-probe), last track/head, LBA and command CHR, cached/target cylinder and MSR captured before reset. `LAST ST0/1/2` and CHRN are the last result bytes and may be stale or partial after a timeout. This is not a full
+surface scan. The standalone `FORMAT` command with no arguments still
+formats RAMDisk only.
+
+```text
+FDCINFO
+XLOAD SD:/FAT12.P65
+DIR FD0:/
+COPY SD:/HELLO.P65 FD0:/HELLO.P65
+XLOAD FD0:/HELLO.P65
+XRUN HELLO
+```
+
+Control interface v1 ($11), X=0 diagnostic, X=1 format with A=profile
+(0=1440K, 1=360K, 2=720K, 3=1200K). The driver prompts on serial before
+any write. C=1 / A=block error for failures; C=0 when done or cancelled.
+No new ROM jump-table slot or block ABI version is needed.
+
 [`fdctest.asm`](../../examples/p65/fdctest.asm) (`FDCTEST.P65`, requires `$10`)
 is a read-only check: it prints the driver module, status and sector count, reads
-LBA 0, 18 and 2879, compares a repeated read, checks three error cases, that the
+LBA 0, 18 and the final LBA reported by BLK_INFO, compares a repeated read, checks three error cases, that the
 selected bank and the module list are unchanged, and ends with
 `FDCTEST PASSED`. It never writes to the disk.
 
@@ -183,8 +289,9 @@ XMAP                ; all banks free again
 `FDCLOAD.P65` is the separate [floppy P65 loader](../../examples/p65/README.md#floppy-loader-82077aa);
 it requires `FDC.P65` and reads the disk through the block interface.
 
-The driver has been tested against the 82077AA model in Studio
-(`fdc on`, `fdc insert disk.img` in the CLI), **not on real hardware**.
+The new automatic detection and FORMAT TRACK path are tested against the
+82077AA model in Studio (`fdc on`, `fdc insert disk.img` in the CLI).
+Real hardware testing of these new paths remains required.
 
 ## Writing a module
 

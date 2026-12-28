@@ -31,6 +31,7 @@ add_library(EmulatorCore STATIC
     ../Studio2/devices/native/src/pga_fat_volume.cpp
     ../Studio2/devices/native/src/pga_sd_service.cpp
     ../Studio2/devices/native/third_party/fatfs/ff.c
+    ../Studio2/devices/native/third_party/fatfs/ff_oem.c
 )
 target_include_directories(EmulatorCore
     PUBLIC include ../Studio2/devices/native/include

@@ -5,6 +5,7 @@
 .include "kernel_api.inc"
 
 REQUEST     = $1800             ; fixed RAM below BASIC
+RETURN_BANK = $18FF             ; fixed RAM, valid across EXRAM switches
 SUM_CODE    = $1900
 BUF_A       = $1A00
 BUF_B       = $1C00
@@ -21,6 +22,7 @@ SUM         = $82
 
 start:
     stz  failures
+    stz  geometry_known
     OS_PRINTLN msg_title
     lda  #IFACE_FLOPPY
     ldy  #1
@@ -80,7 +82,20 @@ info:
     ldx  #BLK_INFO
     lda  #BLK_F_KEEP
     jsr  call
-    jcs  info_failed
+    bcc :+
+    cmp #BLK_ERR_NO_MEDIA
+    jne info_failed
+    lda media
+    and #BLK_ST_MEDIA
+    jne info_failed
+    OS_PRINTLN msg_unknown_geometry
+    jmp no_media
+:
+    inc geometry_known
+    lda BUF_A+2
+    sta total
+    lda BUF_A+3
+    sta total+1
     OS_PRINT msg_size
     lda  BUF_A+1
     jsr  ROM_PRTBYTE
@@ -128,8 +143,14 @@ info:
     bcs  :+
     jsr  ROM_PUTNL
 :
-    lda  #<2879                 ; last sector: cylinder 79, head 1
-    ldy  #>2879
+    sec                         ; last sector from BLK_INFO
+    lda total
+    sbc #1
+    pha
+    lda total+1
+    sbc #0
+    tay
+    pla
     ldx  #>BUF_B
     jsr  read
     jsr  report_read
@@ -174,13 +195,16 @@ no_media:
 
 errors:                         ; each must be refused without any transfer
     OS_PRINT msg_errors
-    lda  #<2880                 ; range
-    ldy  #>2880
+    lda geometry_known
+    beq @absent
+    lda  total                 ; first out-of-range sector
+    ldy  total+1
     ldx  #>BUF_B
     stz  REQUEST+BLK_REQ_FLAGS
     jsr  read_stop
     ldx  #BLK_ERR_RANGE
     jsr  expect
+@absent:
     lda  #1                     ; absent unit
     sta  REQUEST+BLK_REQ_UNIT
     ldx  #BLK_STATUS
@@ -356,6 +380,10 @@ sum_modules:
 
 ; Copied to SUM_CODE: A = bank, adds its 16 KiB to SUM. Position independent.
 sum_bank:
+    pha
+    lda  own_bank              ; still mapped to FDCTEST here
+    sta  RETURN_BANK
+    pla
     jsr  OS_EXRAM_SELECT
     stz  PTR
     lda  #$80
@@ -375,7 +403,7 @@ sum_bank:
     lda  PTR+1
     cmp  #$C0
     bne  @byte
-    lda  own_bank
+    lda  RETURN_BANK
     jmp  OS_EXRAM_SELECT        ; returns into the module's bank
 sum_end:
 
@@ -394,6 +422,7 @@ media:      .res 1
 expected:   .res 1
 current:    .res 1
 lba:        .res 2
+total:      .word 2880
 sum_offset: .res 1
 sums:       .res 32
 
@@ -424,3 +453,6 @@ msg_passed:         .byte "FDCTEST PASSED", 0
 msg_failed:         .byte "FDCTEST FAILED", 0
 msg_no_driver:      .byte "NO FLOPPY DRIVER", 0
 msg_driver_error:   .byte "DRIVER ERROR ", 0
+
+geometry_known: .byte 0
+msg_unknown_geometry: .asciiz "GEOMETRY UNKNOWN"

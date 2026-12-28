@@ -731,7 +731,7 @@ _sd_list:
     SBC #5                  ; the name follows a five-byte header
     BCC @failed
     BEQ @failed
-    CMP #13
+    CMP #17
     BCS @failed
     STA sd_remaining
     LDA #0

@@ -17,8 +17,20 @@ p65::PgaSdImage* disk(BYTE drive) {
     return drive < disks.size() ? disks[drive] : nullptr;
 }
 
+bool portableName(std::string_view name) {
+    const auto dot = name.find('.');
+    const auto base = name.substr(0, dot);
+    const auto ext = dot == std::string_view::npos ? std::string_view{} : name.substr(dot+1);
+    constexpr std::string_view allowed =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-$~!#%&'()@^`{}";
+    return !base.empty() && base.size() <= 12 && ext.size() <= 3 &&
+        (dot == std::string_view::npos || !ext.empty()) &&
+        base.find_first_not_of(allowed) == std::string_view::npos &&
+        ext.find_first_not_of(allowed) == std::string_view::npos;
+}
 p65::PgaFatEntry entry(const FILINFO& info) {
-    return {info.fattrib, static_cast<std::uint32_t>(info.fsize), info.fname};
+    const char* name = portableName(info.fname) || !info.altname[0] ? info.fname : info.altname;
+    return {info.fattrib, static_cast<std::uint32_t>(info.fsize), name};
 }
 }
 

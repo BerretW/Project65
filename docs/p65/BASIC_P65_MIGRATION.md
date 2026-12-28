@@ -61,10 +61,8 @@ RUN
 
 Legacy BASIC `SAVE NAME` and `LOAD NAME` work for RAMDisk; `SDLOAD "/TEST.BAS"`
 and `SDSAVE "/TEST.BAS"` remain aliases for text source on SD. The RAMDisk
-still uses the existing binary BASIC program format and 1–8 character names
-(no extension); SD source uses text. SD overwrite confirmation is retained.
-FD0:/ text LOAD works with FDC.P65 and FAT12.P65 installed; SAVE returns
-read-only ($07). IDE0:/ requires a future filesystem provider.
+uses the existing binary BASIC program format with 12.3 names; SD source uses text. SD overwrite confirmation is retained.
+FD0:/ text LOAD and SAVE work with the updated FDC/FAT12 modules ($07 for protected media). IDE0:/ requires a future filesystem provider.
 Qualified non-RAM paths use common VFS read/write. SAVE inside a running
 program is supported; an existing destination returns $06 without prompting.
 

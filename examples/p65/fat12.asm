@@ -1,4 +1,4 @@
-; FAT12.P65: read-only root filesystem for standard 1.44 MB floppy.
+; FAT12.P65: root filesystem for standard 1.44 MB floppy, read/write.
 ; No private fixed-RAM address: transient block I/O uses VFS workspace.
 .setcpu "65C02"
 .macpack longbranch
@@ -6,9 +6,6 @@
 PTR = OS_ZP_OSPTR
 DST = OS_ZP_RDSRC
 IFACE = $61
-ROOT_LBA = 19
-DATA_LBA = 33
-LAST_CLUSTER = 2848
 .segment "HEADER"
 .res 64
 .segment "CODE"
@@ -92,9 +89,16 @@ perform:
     jne badfd
     lda operation
     cmp #VFS_OP_CLOSE
-    beq close
+    beq finish
     cmp #VFS_OP_ABORT
     beq close
+    cmp #VFS_OP_WRITE
+    bne :+
+    lda active
+    cmp #3
+    jne badfd
+    jmp write_file
+:
     cmp #VFS_OP_READDIR
     jeq readdir
     cmp #VFS_OP_READ
@@ -103,6 +107,10 @@ perform:
     cmp #1
     jne badfd
     jmp read
+finish:
+    lda active
+    cmp #3
+    jeq finish_write
 close:
     stz active
     bra ok
@@ -137,9 +145,14 @@ ok:
 open:
     ldy #VFS_REQ_FLAGS
     lda (PTR),y
+    sta open_flags
     cmp #VFS_OPEN_READ
-    bne readonly
-    bra open_path
+    beq open_path
+    cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE)
+    beq open_path
+    cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE)
+    beq open_path
+    jmp invalid
 opendir:
     ldy #VFS_REQ_FLAGS
     lda (PTR),y
@@ -159,10 +172,10 @@ open_path:
     jcc invalid
     cmp #$80
     jcs invalid
-    ; A short-name path occupies at most 14 bytes including NUL.
+    ; A 12.3 path occupies at most 18 bytes including NUL.
     cmp #$7F
     bne :+
-    cpx #$F3
+    cpx #$EF
     jcs invalid
 :
     lda operation
@@ -184,15 +197,8 @@ open_path:
     stz lba+1
     jsr sector
     jcs error
-    ldx #0
-@bpb:
-    ldy bpb_offsets,x
-    lda cache,y
-    cmp bpb_values,x
-    jne corrupt
-    inx
-    cpx #bpb_count
-    bne @bpb
+    jsr geometry
+    jcs error
     lda cache+$1FE
     cmp #$55
     jne corrupt
@@ -202,7 +208,7 @@ open_path:
     lda operation
     cmp #VFS_OP_OPENDIR
     bne :+
-    stz dir_index
+    jsr root_begin
     jsr request_ptr
     lda #1
     sta (PTR)
@@ -210,49 +216,38 @@ open_path:
     sta active
     jmp ok
 :
-    lda #ROOT_LBA
-    sta lba
+    jsr root_begin
 @root:
-    jsr sector
+    lda dir_index
+    cmp root_limit
+    jcs writer_new
+    jsr root_get
     jcs error
-    lda #<cache
-    sta PTR
-    lda #>cache
-    sta PTR+1
-    ldx #16
-@entry:
     lda (PTR)
-    jeq not_found
+    jeq writer_new
     cmp #$E5
-    beq @next
+    beq @skip
     ldy #11
     lda (PTR),y
-    and #$18
-    bne @next
-    ldy #10
-@match:
-    lda (PTR),y
-    cmp name,y
-    bne @next
-    dey
-    bpl @match
-    bra @found
+    cmp #$0F
+    beq @lfn
+    and #8
+    bne @skip
+    jsr match_name
+    bcc @found
+@skip:
+    jsr lfn_reset
+    bra @next
+@lfn:
+    jsr lfn_slot
 @next:
-    clc
-    lda PTR
-    adc #32
-    sta PTR
-    bcc :+
-    inc PTR+1
-:
-    dex
-    bne @entry
-    inc lba
-    lda lba
-    cmp #DATA_LBA
-    bne @root
-    jmp not_found
+    inc dir_index
+    bra @root
 @found:
+    ldy #11
+    lda (PTR),y
+    and #16
+    jne not_found
     ldy #26
     lda (PTR),y
     sta cluster
@@ -271,18 +266,21 @@ open_path:
     iny
     lda (PTR),y
     jne corrupt
-    ; Max file size = 2847 * 512 = $163E00.
+    ; Refuse sizes larger than the geometry data region.
     lda left+2
-    cmp #$16
+    cmp max_size+1
     bcc @size_ok
     jne corrupt
     lda left+1
-    cmp #$3E
+    cmp max_size
     bcc @size_ok
     jne corrupt
     lda left
     jne corrupt
 @size_ok:
+    lda open_flags
+    cmp #VFS_OPEN_READ
+    jne writer_existing
     lda left
     ora left+1
     ora left+2
@@ -303,6 +301,7 @@ open_path:
     jcs error
 @opened:
     stz loaded
+    stz cluster_sector
     stz offset
     stz offset+1
     stz failed
@@ -312,95 +311,16 @@ open_path:
     sta active
     jmp ok
 
-; Parse /8.3, case-insensitive, conservative ASCII subset. No subdirectories.
-parse_name:
-    ldx #10
-    lda #' '
-:
-    sta name,x
-    dex
-    bpl :-
-    lda (PTR)
-    cmp #'/'
-    bne @bad
-    ldy #1
-    ldx #0
-@base:
-    lda (PTR),y
-    beq @end
-    cmp #'.'
-    beq @dot
-    cpx #8
-    bcs @bad
-    jsr name_char
-    bcs @bad
-    sta name,x
-    inx
-    iny
-    bra @base
-@dot:
-    cpx #0
-    beq @bad
-    ldx #8
-    iny
-@ext:
-    lda (PTR),y
-    beq @ext_end
-    cpx #11
-    bcs @bad
-    jsr name_char
-    bcs @bad
-    sta name,x
-    inx
-    iny
-    bra @ext
-@ext_end:
-    cpx #8
-    beq @bad
-@end:
-    cpx #0
-    beq @bad
-    clc
-    rts
-@bad:
-    sec
-    rts
-name_char:
-    cmp #'a'
-    bcc :+
-    cmp #'z'+1
-    bcs @bad
-    and #$DF
-:
-    cmp #'A'
-    bcc @other
-    cmp #'Z'+1
-    bcc @ok
-@other:
-    cmp #'0'
-    bcc @punct
-    cmp #'9'+1
-    bcc @ok
-@punct:
-    cmp #'_'
-    beq @ok
-    cmp #'-'
-    beq @ok
-@bad:
-    sec
-    rts
-@ok:
-    clc
-    rts
+.include "fat12_names.inc65"
 
 ; Track every traversed cluster to refuse loops before returning its data.
 mark_cluster:
     lda cluster+1
-    cmp #>LAST_CLUSTER
+    cmp cluster_limit+1
     bcc @lo
     bne @bad
     lda cluster
-    cmp #<LAST_CLUSTER+1
+    cmp cluster_limit
     bcs @bad
 @lo:
     lda cluster+1
@@ -517,38 +437,9 @@ next_cluster:
 
 read:
     lda failed
-    jne @old_error
-    ldy #VFS_REQ_BUFFER
-    lda (PTR),y
-    sta dest
-    iny
-    lda (PTR),y
-    sta dest+1
-    iny
-    lda (PTR),y
-    sta count
-    iny
-    lda (PTR),y
-    sta count+1
-    ; Independently validate the span even for a direct interface call.
-    lda dest+1
-    cmp #2
-    jcc invalid
-    cmp #$80
-    jcs invalid
-    clc
-    lda dest
-    adc count
-    tax
-    lda dest+1
-    adc count+1
-    jcs invalid
-    cmp #$80
-    bcc :+
-    jne invalid
-    cpx #0
-    jne invalid
-:
+    jne transfer_old_error
+    jsr transfer_args
+    jcs error
     stz done
     stz done+1
 @loop:
@@ -564,18 +455,18 @@ read:
     lda offset+1
     cmp #2
     bne @data
+    inc cluster_sector
+    lda cluster_sector
+    cmp cluster_spc
+    bcc :+
+    stz cluster_sector
     jsr next_cluster
     jcs @failure
+:
     stz offset
     stz offset+1
 @data:
-    clc
-    lda cluster
-    adc #DATA_LBA-2
-    sta lba
-    lda cluster+1
-    adc #0
-    sta lba+1
+    jsr cluster_lba
     jsr sector
     jcs @failure
     inc loaded
@@ -631,6 +522,7 @@ read:
 @failure:
     sta failed                  ; no retries on a partly consumed descriptor
 @report:
+transfer_report:
     pha
     jsr request_ptr
     ldy #VFS_REQ_DONE
@@ -640,8 +532,42 @@ read:
     lda done+1
     sta (PTR),y
     pla
-@old_error:
+transfer_old_error:
     cmp #1
+    rts
+transfer_args:
+    ldy #VFS_REQ_BUFFER
+    lda (PTR),y
+    sta dest
+    iny
+    lda (PTR),y
+    sta dest+1
+    iny
+    lda (PTR),y
+    sta count
+    iny
+    lda (PTR),y
+    sta count+1
+    ; Independently validate the span even for a direct interface call.
+    lda dest+1
+    cmp #2
+    jcc invalid
+    cmp #$80
+    jcs invalid
+    clc
+    lda dest
+    adc count
+    tax
+    lda dest+1
+    adc count+1
+    jcs invalid
+    cmp #$80
+    bcc :+
+    jne invalid
+    cpx #0
+    jne invalid
+:
+    clc
     rts
 request_ptr:
     lda req
@@ -721,12 +647,155 @@ block:
     .byte IFACE_FLOPPY,1
     rts
 
-; BPB fields: 512 B/sector, 1 sector/cluster, 1 reserved, 2 FATs,
-; 224 root entries, 2880 sectors, media F0, 9 sectors/FAT, 18 SPT,
-; 2 heads, no hidden sectors or large total-sector field.
-bpb_offsets: .byte 11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35
-bpb_count = *-bpb_offsets
-bpb_values:  .byte 0,2,1,1,0,2,224,0,$40,$0B,$F0,9,0,18,0,2,0,0,0,0,0,0,0,0,0
+ ; Whitelist standard PC BPBs; dynamic state fits in the same one-bank
+; provider. Cluster sizes and allocation bounds come only from a matched
+; layout, not untrusted arbitrary BPB arithmetic. Verify block capacity too.
+geometry:
+    lda #<profiles
+    sta DST
+    lda #>profiles
+    sta DST+1
+    ldx #4
+@profile:
+    ldy #0
+@match:
+    lda cache+11,y
+    cmp (DST),y
+    jne @next
+    iny
+    cpy #25
+    bne @match
+    lda (DST),y               ; data LBA
+    sta data_lba
+    iny
+    lda (DST),y               ; exclusive cluster limit
+    sta cluster_limit
+    iny
+    lda (DST),y
+    sta cluster_limit+1
+    iny
+    lda (DST),y               ; maximum size divided by 256
+    sta max_size
+    iny
+    lda (DST),y
+    sta max_size+1
+    lda cache+13
+    sta cluster_spc
+    asl
+    sta cluster_pages
+    lda cache+17
+    sta root_limit
+    lda cache+22
+    sta fat_count
+    inc
+    sta fat_mirror
+    lda fat_count
+    asl
+    inc
+    sta root_lba
+    lda cache+21
+    sta media_byte
+    ; Driver geometry must agree before any filesystem writes.
+    ldx #BLK_INFO
+    jsr block
+    jcs block_error
+    lda bounce
+    sta PTR
+    lda bounce+1
+    sta PTR+1
+    ldy #0
+    lda (PTR),y
+    jne corrupt
+    iny
+    lda (PTR),y
+    cmp #2
+    jne corrupt
+    iny
+    lda (PTR),y
+    cmp cache+19
+    jne corrupt
+    iny
+    lda (PTR),y
+    cmp cache+20
+    jne corrupt
+    iny
+    lda (PTR),y
+    iny
+    ora (PTR),y
+    jne corrupt
+    clc
+    rts
+@next:
+    clc
+    lda DST
+    adc #30
+    sta DST
+    bcc :+
+    inc DST+1
+:
+    dex
+    jne @profile
+    jmp corrupt
+
+; LBA = data + (cluster-2)*sectors/cluster + sector within cluster.
+cluster_lba:
+    sec
+    lda cluster
+    sbc #2
+    sta lba
+    lda cluster+1
+    sbc #0
+    sta lba+1
+    lda cluster_spc
+    cmp #2
+    bne :+
+    asl lba
+    rol lba+1
+:
+    clc
+    lda lba
+    adc data_lba
+    sta lba
+    bcc :+
+    inc lba+1
+:
+    clc
+    lda lba
+    adc cluster_sector
+    sta lba
+    bcc :+
+    inc lba+1
+:
+    rts
+; bytes 11..35 of BPB followed by data LBA, cluster limit, max size / 256
+profiles:
+    ; 1.44 MB: 2847 clusters
+    .byte 0,2,1,1,0,2,224,0,$40,$0B,$F0,9,0,18,0,2,0,0,0,0,0,0,0,0,0
+    .byte 33
+    .word 2849,2847*2
+    ; 360 KB: 354 clusters, 2 sectors/cluster
+    .byte 0,2,2,1,0,2,112,0,$D0,2,$FD,2,0,9,0,2,0,0,0,0,0,0,0,0,0
+    .byte 12
+    .word 356,354*4
+    ; 720 KB: 713 clusters
+    .byte 0,2,2,1,0,2,112,0,$A0,5,$F9,3,0,9,0,2,0,0,0,0,0,0,0,0,0
+    .byte 14
+    .word 715,713*4
+    ; 1.2 MB: 2371 clusters
+    .byte 0,2,1,1,0,2,224,0,$60,9,$F9,7,0,15,0,2,0,0,0,0,0,0,0,0,0
+    .byte 29
+    .word 2373,2371*2
+root_limit: .byte 0
+root_lba: .byte 0
+data_lba: .byte 0
+fat_count: .byte 0
+fat_mirror: .byte 0
+media_byte: .byte 0
+cluster_limit: .word 0
+max_size: .word 0
+cluster_spc: .byte 0
+cluster_pages: .byte 0
+cluster_sector: .byte 0
 req: .word 0
 work: .word 0
 bounce: .word 0
@@ -752,8 +821,7 @@ cache: .res 512,0
 dir_index: .byte 0
 dir_name_len: .byte 0
 
-; Root directory only, SFN records. Skip deleted, volume labels and LFN
-; slots; list directory names with the directory attribute.
+; Root directory only, validated VFAT names with SFN fallback.
 readdir:
     lda active
     cmp #2
@@ -796,47 +864,23 @@ readdir:
 :
     stz done
     stz done+1
+    lda #$FF
+    sta root_cached
+    jsr lfn_reset
 @next:
     lda dir_index
-    cmp #224
+    cmp root_limit
     jcs @eof
-    lsr
-    lsr
-    lsr
-    lsr
-    clc
-    adc #ROOT_LBA
-    sta lba
-    stz lba+1
-    jsr sector
+    jsr root_get
     jcs @report
-@entry:
-    lda dir_index
-    and #15
-    asl
-    asl
-    asl
-    asl
-    asl
-    sta PTR
-    lda #0
-    rol
-    clc
-    adc #>cache
-    pha
-    lda PTR
-    clc
-    adc #<cache
-    sta PTR
-    pla
-    adc #0
-    sta PTR+1
     lda (PTR)
     jeq @eof
     cmp #$E5
     jeq @skip
     ldy #11
     lda (PTR),y
+    cmp #$0F
+    jeq @lfn
     and #8
     jne @skip
     ; Clear the full dirent before output; preserve sector entry pointer.
@@ -880,8 +924,18 @@ readdir:
     inx
     cpx #4
     bne @size
-    ldx #0
     stz dir_name_len
+    jsr lfn_valid
+    bcs @alias
+    ldx #0
+@lfn_char:
+    lda lfn_text,x
+    beq @name_end
+    jsr dir_char
+    inx
+    bra @lfn_char
+@alias:
+    ldx #0
 @base:
     txa
     tay
@@ -922,13 +976,15 @@ readdir:
     sta done
     bra @success
 @skip:
+    jsr lfn_reset
+    bra @advance
+@lfn:
+    jsr lfn_slot
+@advance:
     inc dir_index
-    lda dir_index
-    and #15
-    jne @entry
     jmp @next
 @eof:
-    lda #224
+    lda root_limit
     sta dir_index
 @success:
     lda #0
@@ -954,3 +1010,5 @@ dir_char:
     sta (DST),y
     inc dir_name_len
     rts
+
+.include "fat12_write.inc65"
