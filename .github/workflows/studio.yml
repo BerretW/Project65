@@ -182,5 +182,6 @@ jobs:
           Invoke-Test Firmware/tests/test_fat12.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_fatwrite.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_floppy_formats.py --cli $cli --rom $rom --examples output/examples/p65
+          Invoke-Test Firmware/tests/test_fdcinfo.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_xload.py --cli $cli --rom $rom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_rdpack.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65

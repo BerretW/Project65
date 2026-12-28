@@ -184,6 +184,29 @@ use qualified XLOAD through FAT12 for other formats.
 - The motor stops after each request unless `BLK_F_KEEP` is set. `XDEL` turns it
   off.
 
+[`fdcinfo.asm`](../../examples/p65/fdcinfo.asm) (`FDCINFO.P65`) probes
+the controller directly, without installing a block or filesystem driver.
+Unload FAT12/FDC (or reset the machine) before running it:
+
+```text
+XLOAD SD:/FDCINFO.P65
+XRUN FDCINFO
+```
+
+It probes drive 0 at 500, 300 and 250 kb/s with MFM, falling back to FM
+when MFM yields no IDs. It prints the controller VERSION, raw ST3 and DIR,
+CHRN and status results for both heads, sampled sector IDs, and raw BPB
+fields when a conventional first 512-byte sector is readable. A driver
+candidate is a hint from the BPB and rate, not proof of geometry. Physical
+tracks 1 and 2 provide independent evidence for single/double stepping.
+All values except rates are hex. ST3/DIR flags depend on wiring; an empty,
+blank or unreadable disk cannot always be distinguished, and neither drive
+model, physical size nor maximum track count is guaranteed detectable.
+No write/format commands are issued; all polling is bounded, and the motor
+is switched off at completion. FM probes are hardware-only; the current
+emulator models PC MFM media. This diagnostic is not a mount or filesystem
+validator.
+
 [`fdctest.asm`](../../examples/p65/fdctest.asm) (`FDCTEST.P65`, requires `$10`)
 is a read-only check: it prints the driver module, status and sector count, reads
 LBA 0, 18 and the final LBA reported by BLK_INFO, compares a repeated read, checks three error cases, that the

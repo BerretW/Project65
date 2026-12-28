@@ -9,7 +9,7 @@ constexpr std::uint8_t dorEnable = 0x04, dorMotor0 = 0x10;
 std::size_t commandLength(std::uint8_t first) {
     switch (first) {
     case 0x08: case 0x10: return 1;
-    case 0x07: case 0x04: case 0x4a: return 2;
+    case 0x07: case 0x04: case 0x4a: case 0x0a: return 2;
     case 0x03: case 0x0f: return 3;
     case 0x13: return 4;
     case 0x45: case 0x46: return 9;
@@ -33,6 +33,7 @@ void Fdc82077::insert(std::vector<std::uint8_t> image) {
     case 1440*1024: spt_=18; cylinders_=80; rate_=0; break;
     default: throw std::invalid_argument("Unsupported floppy image size");
     }
+    idPosition_ = 0;
     image_ = std::move(image);
     connected_ = true;
 }
@@ -113,6 +114,10 @@ void Fdc82077::execute() {
         result_ = {static_cast<std::uint8_t>(0x28 | (writeProtected_ ? 0x40 : 0)
                                              | (cylinder_ ? 0 : 0x10) | (command_[1] & 7))};
         break;
+    case 0x0a:                          // FM is not represented by these PC images
+        if (unavailable(command_[1], 0, (command_[1] >> 2) & 1, 1, 2)) break;
+        result_ = {static_cast<std::uint8_t>(0x40 | (command_[1] & 7)),4,0,0,0,1,2};
+        break;
     case 0x4a:
         if (unavailable(command_[1], static_cast<std::uint8_t>(logicalCylinder()), (command_[1] >> 2) & 1, 1, 2)) break;
         if (!geometryReady()) {
@@ -120,7 +125,8 @@ void Fdc82077::execute() {
             break;
         }
         result_ = {static_cast<std::uint8_t>(command_[1] & 7), 0, 0, static_cast<std::uint8_t>(logicalCylinder()),
-                   static_cast<std::uint8_t>((command_[1] >> 2) & 1), 1, 2};
+                   static_cast<std::uint8_t>((command_[1] >> 2) & 1),
+                   static_cast<std::uint8_t>(1 + idPosition_++ % spt_), 2};
         break;
     case 0x46: readData(); break;
     case 0x45: beginWrite(); break;

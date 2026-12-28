@@ -50,6 +50,7 @@ the [module guide](../../docs/p65/P65_MODULE_GUIDE.md) for how to write one.
 | `MOCKFS.P65` | [`mockfs.asm`](mockfs.asm) | generic named VFS provider, two volatile mounts |
 | `VFSPTEST.P65` | [`vfsptest.asm`](vfsptest.asm) | repeatable provider smoke test, no hardware |
 | `FDC.P65` | [`fdc.asm`](fdc.asm), [`fdc_core.inc65`](fdc_core.inc65) | read/write floppy driver `$10` |
+| `FDCINFO.P65` | [`fdcinfo.asm`](fdcinfo.asm) | standalone read-only drive/media probing, no FDC driver required |
 | `FDCTEST.P65` | [`fdctest.asm`](fdctest.asm) | read-only driver test |
 | `FDCLOAD.P65` | [`p65_fdc_boot.asm`](p65_fdc_boot.asm), [`p65_fdc_loader.asm`](p65_fdc_loader.asm) | loads `.P65` files from a floppy through `FDC.P65` |
 

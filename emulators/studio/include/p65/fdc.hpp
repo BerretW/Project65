@@ -44,6 +44,7 @@ private:
     unsigned emptyMode_ = 0;
     bool missingSector_ = false;
     bool doubleStep_ = false;
+    unsigned idPosition_ = 0;
     unsigned spt_ = 18, cylinders_ = 80, rate_ = 0, ccr_ = 0;
     unsigned logicalCylinder() const { return doubleStep_ ? cylinder_ / 2 : cylinder_; }
     bool geometryReady() const { return ccr_ == (doubleStep_ ? 1u : rate_) &&

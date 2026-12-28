@@ -56,6 +56,7 @@ def build(output):
                 module_type=MODULE_TYPES["driver"], init_address=0x8043,
                 shutdown_address=0x8046, extension_address=0x8049))
         fdctest = assemble("fdctest", True)
+        fdcinfo = assemble("fdcinfo", True)
         fat12 = assemble("fat12", True)
         fattest = assemble("fattest", True, flags=["-D", f"FIX_SIZE={len(fixture)}",
                                                    "-D", f"FIX_CRC={binascii.crc_hqx(fixture, 0)}"])
@@ -86,6 +87,7 @@ def build(output):
             ("FAT12", [fat12], 0, "driver"),
             ("FATTEST", [fattest], 0, "app"),
             ("FDCTEST", [fdctest], 1, "app"),
+            ("FDCINFO", [fdcinfo], 1, "app"),
             ("FDCLOAD", [fdcload], 1, "app"),
             ("TESTLIB", [testlib], 0, "library"),
             ("MODCLIENT", [modclient], 0, "app"),
