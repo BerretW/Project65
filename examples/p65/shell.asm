@@ -148,6 +148,88 @@ shell_del:
     LDX #>deleted
     JMP shell_print
 
+shell_stat:
+    LDX #CP_REQ_SIZE-1
+:
+    STZ copy_req,X
+    DEX
+    BPL :-
+    STZ copy_src
+    STZ copy_dst
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA copy_req+CP_PATH
+    STY copy_req+CP_PATH+1
+    JSR _tok_next
+    jne _shell_bad_args
+    LDA #<copy_buf
+    STA copy_req+CP_BUFFER
+    LDA #>copy_buf
+    STA copy_req+CP_BUFFER+1
+    LDA #VFS_DIRENT_SIZE
+    STA copy_req+CP_COUNT
+    LDX #VFS_OP_STAT
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_req+CP_DONE
+    CMP #VFS_DIRENT_SIZE
+    BNE @bad
+    LDA copy_buf
+    AND #VFS_ATTR_DIR
+    BEQ @file
+    LDA #'D'
+    BRA @type
+@file:
+    LDA #'F'
+@type:
+    JSR _con_putc_space
+    LDA copy_buf
+    AND #VFS_ATTR_READONLY
+    BEQ @rw
+    LDA #'R'
+    BRA @attr
+@rw:
+    LDA #'-'
+@attr:
+    JSR _con_putc_space
+    LDX #0
+    LDA copy_buf+VFS_DIRENT_LEN
+    BNE @name
+    LDA #'/'
+    JSR ROM_PUTC
+    BRA @size_start
+@name:
+    LDA copy_buf+VFS_DIRENT_NAME,X
+    CMP #32
+    BCC @unknown
+    CMP #127
+    BCC @print
+@unknown:
+    LDA #'?'
+@print:
+    JSR ROM_PUTC
+    INX
+    CPX copy_buf+VFS_DIRENT_LEN
+    BNE @name
+@size_start:
+    JSR _con_space
+    LDA #'$'
+    JSR ROM_PUTC
+    LDX #5
+@size:
+    LDA copy_buf,X
+    PHX
+    JSR ROM_PRTBYTE
+    PLX
+    DEX
+    CPX #1
+    BNE @size
+    JSR ROM_PUTNL
+    JMP _shell_loop
+@bad:
+    LDA #VFS_ERR_IO
+    JMP copy_fail
+
 ; No implicit overwrite. Accept exactly one optional /Y, no extra tokens.
 shell_write_mode:
     JSR _tok_next
@@ -295,6 +377,7 @@ commands:
     cmd "COPY", _cmd_copy
     cmd "DIR", shell_dir
     cmd "DEL", shell_del
+    cmd "STAT", shell_stat
     cmd "EXIT", shell_exit
     cmd "FORMAT", shell_format
     cmd "FDCINFO", _cmd_fdcinfo
@@ -320,7 +403,7 @@ str_xload_vfs: .asciiz "?VFS "
 str_xload_fd: .asciiz " OPEN FD "
 help:
     .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst> [/Y]",13,10
-    .byte "DUMP FORMAT LOAD SAVE DEL <path> RUN GO BASIC RESET EXIT",13,10
+    .byte "DUMP FORMAT LOAD SAVE DEL <path> STAT <path> RUN GO BASIC RESET EXIT",13,10
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
     .byte "XSAVE <id|name> <path> [/Y]",13,10
     .byte "RECV <path> <8hex size> [/Y] | SEND <path>",13,10

@@ -24,6 +24,10 @@
 .import _rd_find, _rd_del
 .importzp MSG_BUSY, MSG_NOTFOUND
 .import _sd_readdir
+.if P65_EXTERNAL_SHELL
+.import _sd_stat, _sd_dir_close
+.importzp rd_idx
+.endif
 .import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written, _fd_abort
 .endif
 .endif
@@ -105,6 +109,10 @@ _vfs:
     jeq vfs_opendir
     CPX #VFS_OP_READDIR - VFS_OP_READ
     jeq vfs_read
+    .if P65_EXTERNAL_SHELL
+    CPX #VFS_OP_STAT - VFS_OP_READ
+    jeq vfs_stat
+    .endif
     CPX #VFS_OP_DELETE - VFS_OP_READ
     jeq vfs_delete
     .endif
@@ -361,6 +369,128 @@ vfs_open_path:
     CLC
     RTS
 
+ .if P65_EXTERNAL_SHELL
+vfs_stat:
+    ; The request is already validated. Clear done before any failure.
+    JSR request
+    LDY #VFS_REQ_DONE
+    LDA #0
+    STA (os_ptr),Y
+    INY
+    STA (os_ptr),Y
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    jne einval
+    LDA vfs_hdr+VFS_REQ_COUNT+1
+    BNE :+
+    LDA vfs_hdr+VFS_REQ_COUNT
+    CMP #VFS_DIRENT_SIZE
+    jcc einval
+:
+    LDA vfs_hdr+VFS_REQ_BUFFER
+    STA rd_dst
+    CLC
+    ADC vfs_hdr+VFS_REQ_COUNT
+    TAY
+    LDA vfs_hdr+VFS_REQ_BUFFER+1
+    STA rd_dst+1
+    ADC vfs_hdr+VFS_REQ_COUNT+1
+    jcs einval
+    CMP #$80
+    BCC :+
+    jne einval
+    CPY #0
+    jne einval
+:
+    LDA rd_dst+1
+    CMP #2
+    jcc einval
+    LDA vfs_hdr+VFS_REQ_PATH
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_PATH+1
+    STA os_ptr+1
+    JSR _vfs_path
+    BCC @native
+    CMP #VFS_ERR_VOLUME
+    jeq provider_open
+    JMP fail
+@native:
+    PHA
+    LDA #0
+    LDY #VFS_DIRENT_SIZE-1
+:
+    STA (rd_dst),Y
+    DEY
+    BPL :-
+    PLA
+    CMP #VOL_SD
+    BEQ @sd
+    LDA vfs_len
+    BEQ @ram_root
+    JSR _rd_find
+    BCS @ram_error
+    LDA rd_idx
+    JSR _rd_dir_next
+    jcs fail
+    BRA stat_ok
+@ram_root:
+    JSR _rd_check
+    BCS @ram_error
+    BRA @root
+@ram_error:
+    LDA #VFS_ERR_NOT_FOUND
+    CPX #MSG_NOTFOUND
+    jeq fail
+    LDA #VFS_ERR_CORRUPT
+    JMP fail
+@sd:
+    LDA #$FF
+    STA sd_fat
+    LDX vfs_len
+    CPX #1
+    BNE @file
+    LDA #43
+    JSR _sd_open
+    jcs sd_error
+    JSR _sd_dir_close
+    jcs sd_error
+@root:
+    LDA #VFS_ATTR_DIR
+    STA (rd_dst)
+    BRA stat_ok
+@file:
+    JSR _sd_stat
+    jcs sd_error
+stat_ok:
+    LDA vfs_hdr+VFS_REQ_BUFFER
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_BUFFER+1
+    STA os_ptr+1
+    LDY #VFS_DIRENT_LEN
+    LDA (os_ptr),Y
+    CMP #VFS_PATH_MAX+1
+    BCS @bad
+    BNE @name
+    LDA (os_ptr)
+    AND #VFS_ATTR_DIR
+    BEQ @bad
+    LDA #0
+@name:
+    CLC
+    ADC #VFS_DIRENT_NAME
+    TAY
+    LDA (os_ptr),Y
+    BNE @bad
+    JSR request
+    LDY #VFS_REQ_DONE
+    LDA #VFS_DIRENT_SIZE
+    STA (os_ptr),Y
+    LDA #0
+    CLC
+    RTS
+@bad:
+    LDA #VFS_ERR_IO
+    JMP fail
+.endif
 .segment "RODATA"
 ; FatFs result of the failed operation, or $40 + _sd_open error.
 sd_errors:
@@ -637,13 +767,18 @@ _vfs_path:
     JSR strip
     TAY
 .if P65_EXTERNAL_BASIC
-    BNE :+
+    BNE @ram_nonempty
     LDA vfs_op
     CMP #VFS_OP_OPENDIR
+    .if P65_EXTERNAL_SHELL
+    BEQ @ram_root
+    CMP #VFS_OP_STAT
+    .endif
     BNE @invalid
+@ram_root:
     LDA #VOL_RAM
     BRA @done
-:
+@ram_nonempty:
 .else
     BEQ @invalid
 .endif

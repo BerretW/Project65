@@ -176,6 +176,23 @@ FAT12 is not journaled and interrupted metadata writes can leak clusters.
 Use updated kernel, SHELL.P65 and FAT12.P65. Existing PicoVGA SD DELETE support
 is sufficient.
 
+## Inspect files and directories
+
+```text
+STAT SD:/HELLO.P65
+STAT FD0:/LONGFILENAME.P65
+STAT RAM:/TEST
+STAT SD:/
+```
+
+STAT prints type (F file or D directory), read-only attribute (R or -),
+canonical basename, and exact 32-bit byte size in hexadecimal. Roots show
+a slash. VFS operation 7 reuses the 102-byte directory record, without
+opening a public descriptor. The new operation requires profile F ROM,
+updated SHELL.P65 and updated FAT12.P65 for floppy metadata; no PicoVGA
+firmware change is required. A provider without STAT reports VFS 0A.
+FAT12 still supports only the root level.
+
 ### Studio uploader (original Studio)
 
 Use **Upload file...** or **Download file...**, select a VFS path, and

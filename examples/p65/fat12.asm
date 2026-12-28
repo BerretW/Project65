@@ -84,6 +84,8 @@ perform:
     jeq opendir
     cmp #VFS_OP_DELETE
     jeq delete_path
+    cmp #VFS_OP_STAT
+    jeq stat_path
     lda active
     jeq badfd
     lda (PTR)
@@ -162,6 +164,16 @@ delete_path:
     lda #VFS_OPEN_TRUNCATE
     sta open_flags
     bra open_path
+stat_path:
+    lda active
+    jne busy
+    ldy #VFS_REQ_FLAGS
+    lda (PTR),y
+    jne invalid
+    jsr dir_args
+    jcs error
+    jsr request_ptr
+    bra open_path
 opendir:
     ldy #VFS_REQ_FLAGS
     lda (PTR),y
@@ -169,6 +181,7 @@ opendir:
 open_path:
     lda active
     bne busy
+    stz stat_root
     ; The kernel has checked the whole bounded NUL-terminated path.
     ldy #VFS_REQ_PATH
     lda (PTR),y
@@ -189,13 +202,20 @@ open_path:
 :
     lda operation
     cmp #VFS_OP_OPENDIR
+    beq @dir
+    cmp #VFS_OP_STAT
     bne @file
+    ldy #1
+    lda (PTR),y
+    bne @file
+@dir:
     lda (PTR)
     cmp #'/'
     jne invalid
     ldy #1
     lda (PTR),y
     jne not_found
+    inc stat_root
     bra @boot
 @file:
     jsr parse_name
@@ -215,6 +235,13 @@ open_path:
     cmp #$AA
     jne corrupt
     lda operation
+    cmp #VFS_OP_STAT
+    bne :+
+    ; A root path was distinguished before parsing a filename.
+    lda stat_root
+    jne stat_root_record
+    bra @scan_root
+:
     cmp #VFS_OP_OPENDIR
     bne :+
     jsr root_begin
@@ -225,15 +252,16 @@ open_path:
     sta active
     jmp ok
 :
+@scan_root:
     jsr root_begin
 @root:
     lda dir_index
     cmp root_limit
-    jcs writer_new
+    jcs path_missing
     jsr root_get
     jcs error
     lda (PTR)
-    jeq writer_new
+    jeq path_missing
     cmp #$E5
     beq @skip
     ldy #11
@@ -253,6 +281,9 @@ open_path:
     inc dir_index
     bra @root
 @found:
+    lda operation
+    cmp #VFS_OP_STAT
+    jeq dir_record
     ldy #11
     lda (PTR),y
     and #16
@@ -319,6 +350,13 @@ open_path:
     sta (PTR)
     sta active
     jmp ok
+
+path_missing:
+    lda operation
+    cmp #VFS_OP_STAT
+    jeq not_found
+    jmp writer_new
+stat_root: .byte 0
 
 .include "fat12_names.inc65"
 
@@ -835,6 +873,10 @@ readdir:
     lda active
     cmp #2
     jne badfd
+    jsr dir_args
+    jcs error
+    bra dir_iterate
+dir_args:
     ldy #VFS_REQ_BUFFER
     lda (PTR),y
     sta dest
@@ -873,36 +915,31 @@ readdir:
 :
     stz done
     stz done+1
+    clc
+    rts
+dir_iterate:
     lda #$FF
     sta root_cached
     jsr lfn_reset
-@next:
+dir_next:
     lda dir_index
     cmp root_limit
-    jcs @eof
+    jcs dir_eof
     jsr root_get
-    jcs @report
+    jcs dir_report
     lda (PTR)
-    jeq @eof
+    jeq dir_eof
     cmp #$E5
-    jeq @skip
+    jeq dir_skip
     ldy #11
     lda (PTR),y
     cmp #$0F
-    jeq @lfn
+    jeq dir_lfn
     and #8
-    jne @skip
+    jne dir_skip
+dir_record:
     ; Clear the full dirent before output; preserve sector entry pointer.
-    lda dest
-    sta DST
-    lda dest+1
-    sta DST+1
-    lda #0
-    ldy #VFS_DIRENT_SIZE-1
-:
-    sta (DST),y
-    dey
-    bpl :-
+    jsr dir_clear
     ldy #11
     lda (PTR),y
     tax
@@ -917,7 +954,7 @@ readdir:
     sta (DST)
 :
     ldx #0
-@size:
+dir_size:
     txa
     clc
     adc #28
@@ -932,50 +969,50 @@ readdir:
     sta (DST),y
     inx
     cpx #4
-    bne @size
+    bne dir_size
     stz dir_name_len
     jsr lfn_valid
-    bcs @alias
+    bcs dir_alias
     ldx #0
-@lfn_char:
+dir_lfn_char:
     lda lfn_text,x
-    beq @name_end
+    beq dir_name_end
     jsr dir_char
     inx
-    bra @lfn_char
-@alias:
+    bra dir_lfn_char
+dir_alias:
     ldx #0
-@base:
+dir_base:
     txa
     tay
     lda (PTR),y
     cmp #' '
-    beq @extension
+    beq dir_extension
     cpx #8
-    beq @extension
+    beq dir_extension
     jsr dir_char
     inx
-    bra @base
-@extension:
+    bra dir_base
+dir_extension:
     ldx #8
     txa
     tay
     lda (PTR),y
     cmp #' '
-    beq @name_end
+    beq dir_name_end
     lda #'.'
     jsr dir_char
-@ext:
+dir_ext:
     txa
     tay
     lda (PTR),y
     cmp #' '
-    beq @name_end
+    beq dir_name_end
     jsr dir_char
     inx
     cpx #11
-    bne @ext
-@name_end:
+    bne dir_ext
+dir_name_end:
     lda dir_name_len
     jeq corrupt
     ldy #VFS_DIRENT_LEN
@@ -983,21 +1020,21 @@ readdir:
     inc dir_index
     lda #VFS_DIRENT_SIZE
     sta done
-    bra @success
-@skip:
+    bra dir_success
+dir_skip:
     jsr lfn_reset
-    bra @advance
-@lfn:
+    bra dir_advance
+dir_lfn:
     jsr lfn_slot
-@advance:
+dir_advance:
     inc dir_index
-    jmp @next
-@eof:
+    jmp dir_next
+dir_eof:
     lda root_limit
     sta dir_index
-@success:
+dir_success:
     lda #0
-@report:
+dir_report:
     pha
     jsr request_ptr
     ldy #VFS_REQ_DONE
@@ -1008,6 +1045,25 @@ readdir:
     sta (PTR),y
     pla
     cmp #1
+    rts
+stat_root_record:
+    jsr dir_clear
+    lda #VFS_ATTR_DIR
+    sta (DST)
+    lda #VFS_DIRENT_SIZE
+    sta done
+    jmp dir_success
+dir_clear:
+    lda dest
+    sta DST
+    lda dest+1
+    sta DST+1
+    lda #0
+    ldy #VFS_DIRENT_SIZE-1
+:
+    sta (DST),y
+    dey
+    bpl :-
     rts
 dir_char:
     pha

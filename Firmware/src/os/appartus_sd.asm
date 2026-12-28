@@ -805,29 +805,49 @@ _sd_dir_close:
     JMP _sd_close
 :
     JMP _sd_cleanup
+ .if P65_EXTERNAL_SHELL
+.export _sd_stat
+; STAT returns the same result payload as DIR_NEXT. Mount, read, ACK, release.
+_sd_stat:
+    PHX
+    JSR _sd_mount
+    PLX
+    BCS @done
+    LDA #42
+    JSR _sd_command
+    BCS @error
+    JSR sd_dirent
+    BCS @done
+    JMP _sd_close
+@error:
+    JMP _sd_cleanup
+@done:
+    RTS
+.endif
 ; rd_dst = cleared VFS dirent. A=0 EOF or 102 bytes, C=1 error.
 _sd_readdir:
     LDA #44
     JSR _sd_empty
-    BCS @failed
+    BCS sd_dirfail
     LDA #4
     JSR _sd_meta
-    BCS @failed
+    BCS sd_dirfail
     AND #2
-    BNE @end
+    BNE sd_dirend
+sd_dirent:
     LDA #1
     JSR _sd_meta
-    BCS @failed
-    BNE @failed
+    BCS sd_dirfail
+    BNE sd_dirfail
     LDA #0
     JSR _sd_meta
-    BCS @failed
+    BCS sd_dirfail
     SEC
     SBC #5
-    BCC @failed
-    BEQ @failed
+    BCC sd_dirfail
+    BEQ sd_dirfail
     CMP #96
-    BCS @failed
+    BCS sd_dirfail
     LDY #1
     STA (rd_dst),Y
     CLC
@@ -835,9 +855,9 @@ _sd_readdir:
     STA sd_remaining
     LDA #0
     JSR _sd_cursor
-    BCS @failed
+    BCS sd_dirfail
     JSR _sd_data
-    BCS @failed
+    BCS sd_dirfail
     ; FatFs attributes: read-only=bit0, directory=bit4.
     TAX
     AND #1
@@ -857,25 +877,25 @@ _sd_readdir:
     BEQ @record
     LDA #2
     JSR _sd_empty
-    BCS @failed
+    BCS sd_dirfail
     JSR _sd_data
-    BCS @failed
+    BCS sd_dirfail
     LDY sd_index
     STA (rd_dst),Y
     INC sd_index
     BRA @next
 @record:
     JSR _sd_ack
-    BCS @failed
+    BCS sd_dirfail
     LDA #102
     CLC
     RTS
-@end:
+sd_dirend:
     JSR _sd_ack
-    BCS @failed
+    BCS sd_dirfail
     LDA #0
     CLC
     RTS
-@failed:
+sd_dirfail:
     JMP _sd_cleanup
 .endif

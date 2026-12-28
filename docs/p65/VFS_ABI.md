@@ -312,12 +312,20 @@ replacement across media/power loss is not promised; document media-specific
 failure behavior. Initially support only absolute SEEK; unsupported
 operations return a defined error, not a pretend success.
 
-READDIR record (implemented); STAT will reuse it: minimum buffer count 102; byte 0 attributes
+READDIR and STAT record: minimum buffer count 102; byte 0 attributes
 (bit 0 directory, bit 1 read-only), byte 1 name length 0..95, bytes 2..5
 32-bit byte size, bytes 6..101 NUL-terminated basename in a 96-byte field.
 READDIR returns done=102 for a record, done=0 for end. STAT uses the same
-record; path root may have a zero-length name. Reserve remaining attribute
-bits until specified.
+record. STAT (profile F) requires flags=0, a valid path and a full fixed-RAM
+buffer span; use separate nonoverlapping request, path and buffer storage.
+It returns done=102 on success, done=0 on failure after request validation,
+without allocating or modifying a public descriptor. Volume root has an
+empty name, directory attribute and size 0. SD uses native ST_STAT (42);
+RAM uses its directory entry; FAT12 resolves SFNs and validated LFNs.
+SD and mounted external providers return BUSY if the volume has an open
+descriptor/session. Providers that do not implement operation 7 return
+UNSUPPORTED. Legacy profiles including E return UNSUPPORTED for STAT.
+Reserve remaining attribute bits until specified.
 
 | A on failure | Meaning |
 |---:|---|
@@ -498,7 +506,8 @@ use a disposable disk for hardware acceptance, and close before swapping.
 Root DELETE refuses open files and protected media, marks the SFN deleted
 first, removes validated LFN slots, then frees the chain in both FATs.
 An interrupted delete can leak clusters; it is not journaled.
-No subdirectories, rename, formatting, automatic repair,
+STAT supports root entries, including subdirectory metadata, but not traversal
+of subdirectories. No directory creation, rename, formatting, automatic repair,
 media-swap detection or arbitrary Unicode paths. Dates for newly created
 entries default to 1980-01-01 (no RTC).
 
@@ -678,7 +687,7 @@ Generic COPY and qualified DIR are implemented independently of BASIC;
 DELETE (operation 8, path, flags zero) is available on SD, RAM and writable
 FAT12 root files. External providers may implement DELETE without allocating
 a handle. The external shell exposes qualified DEL; bare DEL remains legacy
-RAMDisk. STAT and RENAME remain future work.
+RAMDisk. STAT is implemented in profile F (SD, RAM and FAT12). RENAME remains future work.
 
 ## 6. Implementation and acceptance gates
 
@@ -691,7 +700,7 @@ RAMDisk. STAT and RENAME remain future work.
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,
    dependency rejection and bank restoration.
-5. E: generic COPY and qualified DIR (implemented); VFS DELETE and external-shell DEL implemented; RENAME, STAT and further external utilities pending.
+5. E: generic COPY and qualified DIR (implemented); VFS DELETE and external-shell DEL implemented; STAT implemented in F; RENAME and further external utilities pending.
 
 CI reports actual free ROM in A (standard), B (compact EXRAM), C (EXRAM+VFS)
 and D (all options), including separately the main ROM gap and jump-table

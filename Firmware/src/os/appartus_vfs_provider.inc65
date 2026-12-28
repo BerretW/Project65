@@ -363,6 +363,10 @@ provider_open:
     LDA vfs_op
     CMP #VFS_OP_DELETE
     BEQ @path_only
+    .if P65_EXTERNAL_SHELL
+    CMP #VFS_OP_STAT
+    BEQ @path_only
+    .endif
     JSR _fd_alloc
     jcs ebusy
     LDX fd_tmp
@@ -396,6 +400,10 @@ provider_open:
     STA pv_op
     CMP #VFS_OP_DELETE
     BEQ @direct
+    .if P65_EXTERNAL_SHELL
+    CMP #VFS_OP_STAT
+    BEQ @stat
+    .endif
     JSR pv_invoke
     PHP
     PHA
@@ -417,6 +425,20 @@ provider_open:
     STA (fio_ptr)
     PLA
     JMP fail
+ .if P65_EXTERNAL_SHELL
+@stat:
+    JSR pv_invoke
+    jcs fail
+    LDA pv_req+VFS_REQ_DONE+1
+    BNE @bad_stat
+    LDA pv_req+VFS_REQ_DONE
+    CMP #VFS_DIRENT_SIZE
+    BNE @bad_stat
+    JMP stat_ok
+@bad_stat:
+    LDA #VFS_ERR_IO
+    JMP fail
+.endif
 @direct:
     JMP pv_invoke
 
