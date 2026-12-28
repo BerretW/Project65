@@ -64,6 +64,55 @@ def boot_test(cli, rom, examples):
     finally:
         m.close()
 
+def xsave_test(cli, rom, examples):
+    m = BootMachine(cli, rom, banks=8, sd=True)
+    try:
+        for name in ('SHELL', 'HELLO', 'BANKDEMO', 'COUNTER'):
+            m.command(f'sd-import-p65 /{name}.P65 {(examples/(name+".P65")).resolve()}')
+        m.until_prompt(b'')
+        shell_bank = m.bank()
+        m.shell('HELP', b'XSAVE')
+        m.shell('XSAVE MISSING SD:/NO.P65', b'?NO SUCH P65')
+        m.shell('XSAVE SHELL SD:/SHELL.P65', b'?VFS 06')
+        m.shell('XSAVE SHELL SD:/NEWSHELL.P65', b'P65 saved.')
+        m.shell('XLOAD SD:/HELLO.P65', b'EXRAM OK')
+        m.shell('XSAVE 2 SD:/NEWHELLO.P65', b'P65 saved.')
+        m.shell('XSAVE HELLO RAM:/HBACK', b'P65 saved.')
+        m.shell('XSAVE HELLO RAM:/HBACK', b'?VFS 06')
+        m.shell('XSAVE HELLO RAM:/HBACK EXTRA', b'?Args.')
+        # Compare actual file content (including the P65 header).
+        for path in ('SD:/NEWHELLO.P65', 'RAM:/HBACK'):
+            fd = m.open(path)
+            assert fd > 0
+            error, data = m.read_file(fd, 128)
+            assert not error and data == (examples/'HELLO.P65').read_bytes(), (path, data)
+            assert m.read_file(fd, 128) == (0, b'')
+            assert m.close_fd(fd) == 0
+        m.shell('XLOAD SD:/HELLO.P65', b'EXRAM OK')
+        m.shell('XSAVE HELLO SD:/AMBIG.P65', b'?AMBIGUOUS NAME')
+        m.shell('XDEL 3', b'EXRAM OK')
+        # Occupy bank 2, free bank 1, then load a two-bank module in 1 and 3.
+        m.shell('XLOAD SD:/COUNTER.P65', b'EXRAM OK')
+        m.shell('XDEL HELLO', b'EXRAM OK')
+        m.shell('XLOAD SD:/BANKDEMO.P65', b'EXRAM OK')
+        m.shell('XSAVE BANKDEMO SD:/NEWBANK.P65', b'P65 saved.')
+        m.shell('XDEL BANKDEMO', b'EXRAM OK')
+        m.shell('XRUN SD:/NEWBANK.P65', b'HELLO FROM BANK 1')
+        m.shell('XDEL BANKDEMO', b'EXRAM OK')
+        # Runtime image changes are not silently re-signed as original files.
+        m.shell('XRUN COUNTER', b'RUN COUNT')
+        m.shell('XSAVE COUNTER SD:/CHANGED.P65', b'?P65 IMAGE CHANGED')
+        assert b'CHANGED.P65' not in m.shell('DIR SD:/')
+        assert m.bank() == shell_bank
+        # The exported shell must boot with the original kernel and ABI.
+        m.shell('EXIT', b'ROM monitor.')
+        m.shell('XDEL SHELL', b'EXRAM OK')
+        m.shell('XLOAD SD:/NEWSHELL.P65', b'EXRAM OK')
+        m.shell('XRUN SHELL', b'AppartusOS SHELL.P65')
+        m.shell('HELP', b'XSAVE')
+    finally:
+        m.close()
+
 def fallback_test(cli, rom, examples, sd):
     m = BootMachine(cli, rom, banks=8, sd=sd)
     try:
@@ -74,9 +123,15 @@ def fallback_test(cli, rom, examples, sd):
         load(m, (examples/'SHELL.P65').read_bytes())
         m.shell('XRUN SHELL', b'AppartusOS SHELL.P65')
         m.shell('HELP', b'COPY <src> <dst>')
+        if sd:
+            # Install exactly as on real hardware: XMODEM -> XRUN -> XSAVE.
+            m.shell('XSAVE SHELL SD:/SHELL.P65', b'P65 saved.')
         m.shell('EXIT', b'ROM monitor.')
         m.shell('XDEL SHELL', b'EXRAM OK')
         m.shell('XLIST', b'NO P65')
+        if sd:
+            m.shell('RESET', b'AppartusOS SHELL.P65')
+            m.shell('XLIST', b'APP 01 SHELL')
     finally:
         m.close()
 
@@ -133,6 +188,10 @@ def floppy_test(cli, rom, examples):
             m.shell('COPY SD:/HELLO.P65 FD0:/LONGFILENAME.P65',b'Copied.')
             m.shell('DIR FD0:/', b'LONGFILENAME.P65')
             m.shell('XRUN FD0:/LONGFILENAME.P65',b'HELLO FROM P65')
+            m.shell('XSAVE HELLO FD0:/XSAVELONGNAM.P65', b'P65 saved.')
+            m.shell('XSAVE HELLO FD0:/XSAVELONGNAM.P65', b'?VFS 06')
+            m.shell('XDEL HELLO', b'EXRAM OK')
+            m.shell('XRUN FD0:/XSAVELONGNAM.P65', b'HELLO FROM P65')
             m.shell('COPY FD0:/LONGFILENAME.P65 RAM:/HELLO',b'Copied.')
             m.shell('DIR RAM:/',b'HELLO')
         finally:
@@ -155,6 +214,7 @@ if __name__ == '__main__':
     p.add_argument('--examples', type=Path, required=True)
     a = p.parse_args()
     boot_test(a.cli, a.rom, a.examples)
+    xsave_test(a.cli, a.rom, a.examples)
     fallback_test(a.cli, a.rom, a.examples, False)
     fallback_test(a.cli, a.rom, a.examples, True)
     boot_guard_test(a.cli, a.rom, a.examples)

@@ -62,6 +62,28 @@ The standalone FDCINFO.P65 application remains usable from the monitor.
 - The old driver and application ABI addresses are unchanged; only the new
   profile advertises the optional signature `SHLL,1` at $FFE6.
 
+## Exporting resident modules
+
+`XSAVE <id|name> <path>` is implemented entirely in SHELL.P65 using the
+existing OS_MOD_BANK, OS_EXRAM_READ and OS_VFS calls. No new ROM or ABI
+is needed. For example, transfer SHELL.P65 with XMODEM, run it manually,
+then `XSAVE SHELL SD:/SHELL.P65` to install it for the next boot. `XSAVE 2
+FD0:/MYAPP.P65` exports by module ID; quoted names/paths may contain spaces.
+RAM targets follow the selected RAMDisk naming rules.
+
+The export reads exactly the declared image length in logical bank order
+(including the original 64-byte header) and validates CRC32 before creating
+the file and again before CLOSE. It does not include padding or reconstruct
+physical bank mappings. Existing destinations are refused (VFS error 06).
+A missing module or ambiguous name is rejected; a changed resident image
+(e.g. self-modifying app or driver that initialized in-image state) reports
+`?P65 IMAGE CHANGED`. XSAVE cannot recover its original bytes; do not
+re-sign runtime state as a clean executable. A future raw serial installer
+can preserve original files independently of activation. The selected
+shell bank is maintained throughout. As with COPY, a failed SD write
+may leave a partial file; the shell attempts ABORT and reports a retained
+descriptor if cleanup fails.
+
 ## Shell ABI
 
 See `Firmware/src/kernel_api.inc`. The external profile reserves the
