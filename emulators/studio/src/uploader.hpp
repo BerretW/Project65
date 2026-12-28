@@ -19,6 +19,8 @@ class Uploader : public QWidget {
 public:
     explicit Uploader(QWidget* parent = nullptr);
     bool startUpload(const QString& path);
+    bool startFileUpload(const QString& path, const QString& target);
+    bool startFileDownload(const QString& source, const QString& path);
     void receiveEmulator(const QByteArray& data);
     void emulatorInputFailed(const QString& error);
     void sendTerminal(const QByteArray& data);
@@ -34,8 +36,11 @@ private:
     enum class Stage { Idle, BinDelay, BinWrite, HexPrompt, HexWrite, HexResult,
                        HexShell, HexDirectory, HexSave, RamStart, Record, RecordAck,
                        BasicPrompt, BasicCharacter, BasicLine,
-                       P65Prompt, P65Reply, P65Result };
+                       P65Prompt, P65Reply, P65Result, FilePrompt, FileRead, FileResult };
     void processP65();
+    void processFileDownload();
+    void lockTransfer();
+    void abortFile(const QString& text);
     void sendP65Block();
     void refreshPorts();
     void changeMode();
@@ -56,6 +61,8 @@ private:
     QPushButton* connect_;
     QPushButton* upload_;
     QPushButton* cancel_;
+    QPushButton* fileUpload_;
+    QPushButton* fileDownload_;
     QCheckBox* autoRun_;
     QLabel* status_;
     QProgressBar* progress_;
@@ -73,6 +80,10 @@ private:
     bool basicUpload_ = false;
     unsigned p65Retries_ = 0;
     bool p65Eot_ = false;
+    bool fileUploadMode_ = false;
+    unsigned fileSequence_ = 1;
+    bool fileSeen_ = false;
+    QString downloadPath_;
     QString p65Loaded_;
     int programAddress_ = -1;
     int programSize_ = 0;

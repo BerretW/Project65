@@ -7,6 +7,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
+#include <QSaveFile>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -29,12 +31,31 @@ namespace {
 constexpr int ramDiskCapacity = 0x1ef0;
 constexpr int gameBase = 0x1800;
 constexpr int gameEnd = 0x5e00;
+constexpr qsizetype fileLimit = 64 * 1024 * 1024;
+std::uint16_t bytesCrc(const QByteArray& data) {
+    std::uint16_t crc = 0;
+    for (char byte : data) {
+        crc ^= static_cast<std::uint16_t>(static_cast<unsigned char>(byte) << 8);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = static_cast<std::uint16_t>((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0));
+    }
+    return crc;
+}
+std::uint16_t frameCrc(const QByteArray& frame) { return bytesCrc(frame.mid(3, 128)); }
+QByteArray quotedPath(const QString& path) {
+    const auto name = path.toUpper().toLatin1();
+    if (path.isEmpty() || !name.contains(':') || QString::fromLatin1(name) != path.toUpper()
+        || std::any_of(name.begin(), name.end(), [](char c) { return c < 32 || c > 126 || c == '"'; }))
+        return {};
+    return '"' + name + '"';
+}
 }
 
 Uploader::Uploader(QWidget* parent) : QWidget(parent),
     mode_(new QComboBox), basicMode_(new QComboBox), ports_(new QComboBox), baud_(new QComboBox), host_(new QLineEdit("127.0.0.1")),
     port_(new QLineEdit("6551")), connect_(new QPushButton("Connect")),
     upload_(new QPushButton("Upload program...")), cancel_(new QPushButton("Cancel upload")),
+    fileUpload_(new QPushButton("Upload file...")), fileDownload_(new QPushButton("Download file...")),
     autoRun_(new QCheckBox("Run after LOAD (RAMDisk up to 7920 bytes, GO for larger games)")),
     status_(new QLabel),
     progress_(new QProgressBar), serial_(new QSerialPort(this)),
@@ -67,6 +88,12 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     cancel_->setEnabled(false);
     cancel_->setObjectName("uploadCancel");
     layout->addLayout(commands);
+    auto* storage = new QHBoxLayout;
+    fileUpload_->setObjectName("uploadFile");
+    fileDownload_->setObjectName("downloadFile");
+    storage->addWidget(fileUpload_);
+    storage->addWidget(fileDownload_);
+    layout->addLayout(storage);
     basicMode_->addItems({"BASIC: convert to RAMDisk from shell", "BASIC: enter text at BASIC prompt"});
     basicMode_->setObjectName("basicUploadMode");
     layout->addWidget(basicMode_);
@@ -84,7 +111,9 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
             sendP65Block();
             return;
         }
-        finish(false, "Upload timed out; check the target firmware and prompt.");
+        if (fileUploadMode_ || stage_ == Stage::FileRead || stage_ == Stage::FileResult)
+            abortFile("File transfer timed out; check the target firmware and prompt.");
+        else finish(false, "Upload timed out; check the target firmware and prompt.");
     });
     connect(pump_, &QTimer::timeout, this, &Uploader::process);
     connect(refresh, &QPushButton::clicked, this, &Uploader::refreshPorts);
@@ -94,7 +123,27 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
         const auto path = QFileDialog::getOpenFileName(this, "Upload program", {}, "Project65 programs (*.p65 *.bin *.hex *.ihex *.bas)");
         if (!path.isEmpty()) startUpload(path);
     });
+    connect(fileUpload_, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, "Upload file to storage");
+        if (path.isEmpty()) return;
+        bool ok = false;
+        const auto target = QInputDialog::getText(this, "Target file", "VFS path:",
+            QLineEdit::Normal, "SD:/" + QFileInfo(path).fileName().toUpper(), &ok);
+        if (ok) startFileUpload(path, target);
+    });
+    connect(fileDownload_, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const auto source = QInputDialog::getText(this, "Download file", "VFS path:",
+            QLineEdit::Normal, "SD:/", &ok);
+        if (!ok) return;
+        const auto path = QFileDialog::getSaveFileName(this, "Save downloaded file", source.section('/', -1));
+        if (!path.isEmpty()) startFileDownload(source, path);
+    });
     connect(cancel_, &QPushButton::clicked, this, [this] {
+        if (fileUploadMode_ || stage_ == Stage::FileRead || stage_ == Stage::FileResult) {
+            abortFile("File transfer cancelled.");
+            return;
+        }
         if (stage_ == Stage::P65Reply) {
             if (send(QByteArray(2, '\x18'))) finish(false, "P65 upload cancelled.");
             return;
@@ -206,7 +255,8 @@ void Uploader::emulatorInputFailed(const QString& error) {
     if (isEmulator() && stage_ != Stage::Idle) finish(false, "Emulator input failed: " + error);
 }
 void Uploader::receive(const QByteArray& data) {
-    emit output(data);
+    // Never pass binary download packets to the text terminal.
+    if (stage_ != Stage::FileRead && stage_ != Stage::FileResult) emit output(data);
     if (stage_ == Stage::Idle) return;
     pending_.append(data);
     if (pending_.size() > 65536) { finish(false, "Target response exceeded 65536 bytes."); return; }
@@ -216,6 +266,9 @@ void Uploader::receive(const QByteArray& data) {
 void Uploader::finish(bool success, const QString& text) {
     timer_->stop(); pump_->stop();
     stage_ = Stage::Idle;
+    fileUploadMode_ = false;
+    fileUpload_->setEnabled(true);
+    fileDownload_->setEnabled(true);
     mode_->setEnabled(true);
     basicMode_->setEnabled(true);
     autoRun_->setEnabled(true);
@@ -230,6 +283,48 @@ void Uploader::progress() {
     progress_->setValue(total ? static_cast<int>(100 * offset_ / total) : 0);
 }
 
+void Uploader::lockTransfer() {
+    mode_->setEnabled(false); basicMode_->setEnabled(false); autoRun_->setEnabled(false);
+    upload_->setEnabled(false); fileUpload_->setEnabled(false); fileDownload_->setEnabled(false);
+    cancel_->setEnabled(true); progress_->setRange(0, 100); progress_->setValue(0);
+    timer_->start(30000);
+}
+void Uploader::abortFile(const QString& text) {
+    if (send(QByteArray(2, '\x18'))) finish(false, text);
+}
+bool Uploader::startFileUpload(const QString& path, const QString& target) {
+    if (stage_ != Stage::Idle || !connected()) { emit message("Connect to an idle target first."); return false; }
+    const auto name = quotedPath(target);
+    QFile file(path);
+    if (name.isEmpty() || !file.open(QIODevice::ReadOnly) || file.size() > fileLimit) {
+        emit message("Invalid VFS path, unreadable file or file exceeds 64 MiB."); return false;
+    }
+    const auto bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError || bytes.size() != file.size() || bytes.size() > fileLimit) {
+        emit message("Could not read the entire file."); return false;
+    }
+    const auto command = "RECV " + name + " " + QByteArray::number(static_cast<qulonglong>(bytes.size()), 16).rightJustified(8, '0').toUpper();
+    if (command.size() > 63) { emit message("VFS command exceeds 63 characters."); return false; }
+    pending_.clear(); payload_ = bytes; offset_ = 0; p65Retries_ = 0; p65Eot_ = false;
+    fileUploadMode_ = true;
+    p65Loaded_ = "File uploaded and closed successfully.";
+    stage_ = Stage::P65Prompt;
+    lockTransfer();
+    return send(command + '\r');
+}
+bool Uploader::startFileDownload(const QString& source, const QString& path) {
+    if (stage_ != Stage::Idle || !connected()) { emit message("Connect to an idle target first."); return false; }
+    const auto name = quotedPath(source);
+    if (name.isEmpty() || path.isEmpty() || name.size() + 5 > 63) {
+        emit message("Invalid VFS path or command exceeds 63 characters."); return false;
+    }
+    pending_.clear(); payload_.clear(); offset_ = 0; p65Retries_ = 0;
+    fileUploadMode_ = false; fileSequence_ = 1; fileSeen_ = false; downloadPath_ = path;
+    stage_ = Stage::FilePrompt;
+    lockTransfer();
+    return send("SEND " + name + '\r');
+}
+
 bool Uploader::startUpload(const QString& path) {
     if (stage_ != Stage::Idle || !connected()) { emit message("Connect the selected target before uploading."); return false; }
     QFile file(path);
@@ -238,6 +333,7 @@ bool Uploader::startUpload(const QString& path) {
     if (file.error() != QFileDevice::NoError || bytes.size() > 1024 * 1024) {
         emit message("Cannot read program or file exceeds 1 MiB."); return false;
     }
+    fileUploadMode_ = false;
     pending_.clear(); payload_.clear(); basicLines_.clear(); offset_ = basicLine_ = basicColumn_ = 0; basicUpload_ = false;
     programAddress_ = -1; programSize_ = 0; programName_.clear();
     fileStem_ = QFileInfo(path).completeBaseName().toUpper();
@@ -385,8 +481,7 @@ bool Uploader::startUpload(const QString& path) {
             stage_ = Stage::HexPrompt;
         }
     } else { emit message("Select a .p65, .bin, .hex, .ihex or .bas file."); return false; }
-    mode_->setEnabled(false); basicMode_->setEnabled(false); autoRun_->setEnabled(false); upload_->setEnabled(false);
-    cancel_->setEnabled(true); progress_->setValue(0);
+    lockTransfer();
     timer_->start(15000);
     if (stage_ == Stage::BinDelay) {
         if (!send("w")) return false;
@@ -401,7 +496,7 @@ bool Uploader::startUpload(const QString& path) {
 
 void Uploader::sendP65Block() {
     p65Eot_ = offset_ == payload_.size();
-    timer_->start(1500);
+    timer_->start(fileUploadMode_ ? 30000 : 1500);
     if (p65Eot_) {
         send(QByteArray(1, '\x04'));
         return;
@@ -413,12 +508,7 @@ void Uploader::sendP65Block() {
     frame[2] = static_cast<char>(number ^ 0xff);
     const auto count = std::min<qsizetype>(128, payload_.size() - offset_);
     std::copy_n(payload_.constData() + offset_, count, frame.data() + 3);
-    std::uint16_t crc = 0;
-    for (int i = 3; i < 131; ++i) {
-        crc ^= static_cast<std::uint16_t>(static_cast<unsigned char>(frame[i]) << 8);
-        for (int bit = 0; bit < 8; ++bit)
-            crc = static_cast<std::uint16_t>((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0));
-    }
+    const auto crc = frameCrc(frame);
     frame[131] = static_cast<char>(crc >> 8);
     frame[132] = static_cast<char>(crc);
     send(frame);
@@ -426,18 +516,33 @@ void Uploader::sendP65Block() {
 
 void Uploader::processP65() {
     if (pending_.contains('\x18') || pending_.contains("?EXRAM") || pending_.contains("?Cmd:")) {
-        finish(false, "AppartusOS rejected or cancelled the P65 upload.");
+        finish(false, fileUploadMode_ ? "AppartusOS rejected or cancelled file upload."
+                                      : "AppartusOS rejected or cancelled the P65 upload.");
         return;
     }
     if (stage_ == Stage::P65Prompt) {
-        if (!pending_.contains("XLOAD SERIAL\r\nC")) return;
+        if (fileUploadMode_ && (pending_.contains("\n?") || pending_.startsWith('?'))) {
+            if (pending_.contains("> ")) finish(false, "AppartusOS rejected file upload: " + QString::fromLatin1(pending_));
+            return;
+        }
+        if (fileUploadMode_) {
+            const auto marker = pending_.indexOf("FILE RECV ");
+            if (marker < 0 || pending_.size() < marker + 21) return;
+            const auto wanted = QByteArray::number(static_cast<qulonglong>(payload_.size()), 16).rightJustified(8, '0').toUpper();
+            if (pending_.mid(marker + 10, 11) != wanted + "\r\nC") {
+                abortFile("Target reported a different upload length.");
+                return;
+            }
+        } else if (!pending_.contains("XLOAD SERIAL\r\nC")) return;
         pending_.clear();
         stage_ = Stage::P65Reply;
         sendP65Block();
         return;
     }
+    const auto successMarker = fileUploadMode_ ? "FILE RECEIVED" : "EXRAM OK";
     if (stage_ == Stage::P65Reply) {
-        if (p65Eot_ && pending_.contains("EXRAM OK")) {
+        if (p65Eot_ && pending_.contains(successMarker)) {
+            progress_->setValue(100);
             finish(true, p65Loaded_);
             return;
         }
@@ -462,7 +567,8 @@ void Uploader::processP65() {
         stage_ = Stage::P65Result;
         timer_->start(15000);
     }
-    if (pending_.contains("EXRAM OK")) {
+    if (pending_.contains(successMarker)) {
+        progress_->setValue(100);
         finish(true, p65Loaded_);
         return;
     }
@@ -476,7 +582,93 @@ void Uploader::processP65() {
                    + QString::fromLatin1(pending_.mid(error, end - error)));
 }
 
+void Uploader::processFileDownload() {
+    if (stage_ == Stage::FilePrompt) {
+        const auto ready = pending_.indexOf("FILE SEND\r\n");
+        if (ready < 0) {
+            if ((pending_.contains("\n?") || pending_.startsWith('?')) && pending_.contains("> "))
+                finish(false, "AppartusOS rejected download: " + QString::fromLatin1(pending_));
+            return;
+        }
+        pending_.remove(0, ready + 11);
+        stage_ = Stage::FileRead;
+        timer_->start(30000);
+        if (!send("C")) return;
+    }
+    while (stage_ == Stage::FileRead && !pending_.isEmpty()) {
+        const auto first = static_cast<unsigned char>(pending_[0]);
+        if (first == 0x18) { finish(false, "AppartusOS cancelled download."); return; }
+        if (first == 4) {
+            pending_.remove(0, 1);
+            stage_ = Stage::FileResult;
+            timer_->start(30000);
+            if (!send(QByteArray(1, '\x06'))) return;
+            break;
+        }
+        if (first != 1) { abortFile("Unexpected download packet."); return; }
+        if (pending_.size() < 133) return;
+        const auto frame = pending_.left(133);
+        pending_.remove(0, 133);
+        const auto seq = static_cast<unsigned char>(frame[1]);
+        const auto inv = static_cast<unsigned char>(frame[2]);
+        const auto crc = (static_cast<unsigned char>(frame[131]) << 8) | static_cast<unsigned char>(frame[132]);
+        if ((seq ^ inv) != 255 || frameCrc(frame) != crc ||
+            (seq != fileSequence_ && !(fileSeen_ && seq == ((fileSequence_ + 255) & 255)))) {
+            if (++p65Retries_ >= 10) { abortFile("Download retry limit reached."); return; }
+            timer_->start(30000);
+            if (!send(QByteArray(1, '\x15'))) return;
+            continue;
+        }
+        if (seq == fileSequence_) {
+            if (payload_.size() + 128 > fileLimit) { abortFile("Download exceeds 64 MiB."); return; }
+            payload_.append(frame.mid(3, 128));
+            fileSequence_ = (fileSequence_ + 1) & 255;
+            fileSeen_ = true;
+            status_->setText(QString("Received %1 bytes (including final padding)").arg(payload_.size()));
+        }
+        p65Retries_ = 0;
+        timer_->start(30000);
+        if (!send(QByteArray(1, '\x06'))) return;
+    }
+    if (stage_ != Stage::FileResult) return;
+    while (pending_.startsWith('\x04')) {
+        pending_.remove(0, 1);
+        if (!send(QByteArray(1, '\x06'))) return;
+    }
+    if (pending_.contains('\x18') || pending_.contains("\n?") || pending_.startsWith('?')) {
+        finish(false, "AppartusOS failed to finish download."); return;
+    }
+    const auto at = pending_.indexOf("FILE SENT ");
+    if (at < 0 || pending_.size() < at + 25) return;
+    const auto length = pending_.mid(at + 10, 8);
+    bool ok = false, crcOk = false;
+    const auto size = length.toUInt(&ok, 16);
+    const auto lengthCrc = pending_.mid(at + 19, 4).toUInt(&crcOk, 16);
+    QByteArray sizeBytes;
+    for (int i = 0; i < 4; ++i) sizeBytes.append(static_cast<char>(size >> (8*i)));
+    if (!ok || !std::all_of(length.begin(), length.end(), [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
+        }) || pending_[at + 18] != ' ' || pending_.mid(at + 23, 2) != "\r\n" ||
+        !crcOk || lengthCrc != bytesCrc(sizeBytes) ||
+        size > payload_.size() || payload_.size() - size >= 128 ||
+        (size == 0 && !payload_.isEmpty())) {
+        finish(false, "Invalid final file length; no file saved."); return;
+    }
+    // The local destination is replaced only after complete confirmed transfer.
+    QSaveFile file(downloadPath_);
+    if (!file.open(QIODevice::WriteOnly) || file.write(payload_.constData(), size) != size || !file.commit()) {
+        finish(false, "Cannot save downloaded file: " + file.errorString()); return;
+    }
+    progress_->setValue(100);
+    emit output(pending_);
+    finish(true, QString("Downloaded %1 bytes.").arg(size));
+}
+
 void Uploader::process() {
+    if (stage_ == Stage::FilePrompt || stage_ == Stage::FileRead || stage_ == Stage::FileResult) {
+        processFileDownload();
+        return;
+    }
     if (stage_ == Stage::P65Prompt || stage_ == Stage::P65Reply || stage_ == Stage::P65Result) {
         processP65();
         return;

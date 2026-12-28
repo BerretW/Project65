@@ -32,6 +32,19 @@ bool waitFor(const std::function<bool()>& condition, int milliseconds = 10000) {
     }
     return condition();
 }
+QByteArray fileFrame(unsigned seq, const QByteArray& data) {
+    QByteArray packet(133, '\x1a');
+    packet[0] = 1; packet[1] = static_cast<char>(seq); packet[2] = static_cast<char>(seq ^ 255);
+    packet.replace(3, data.size(), data);
+    unsigned crc = 0;
+    for (int i = 3; i < 131; ++i) {
+        crc ^= static_cast<unsigned char>(packet[i]) << 8;
+        for (int bit = 0; bit < 8; ++bit)
+            crc = ((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0)) & 0xffff;
+    }
+    packet[131] = static_cast<char>(crc >> 8); packet[132] = static_cast<char>(crc);
+    return packet;
+}
 QString fixture(QTemporaryDir& directory, const char* name, const QByteArray& contents) {
     const auto path = directory.filePath(name);
     QFile file(path);
@@ -57,11 +70,14 @@ int main(int argc, char** argv) {
         });
         QByteArray sent;
         enum class Device { Hex, HexError, Basic, BasicFast, BasicFastError, BasicFull, Binary, P65,
-                            P65Refused } device = Device::Hex;
+                            P65Refused, FileUpload, FileDownload, FileBadLength, FileRejected } device = Device::Hex;
         bool basicStarted = false;
         int frames = 0;
         bool holdP65 = false;
         QByteArray firstFrame;
+        QByteArray raw(129, '\x1a');
+        raw[0] = '\0'; raw[1] = '\x18'; raw[2] = '\x04'; raw[128] = '\0';
+        int downloadAcks = 0;
         QObject::connect(&uploader, &Uploader::emulatorInput, &app, [&](const QByteArray& data) {
             sent.append(data);
             QByteArray response;
@@ -91,13 +107,39 @@ int main(int argc, char** argv) {
                 if (data == "XLOAD SERIAL\r") response = "XLOAD SERIAL\r\nC";
                 else if (data == QByteArray(1, '\x04')) response = "\x06" "?MISSING IFACE\r\n> ";
                 else if (data.size() == 133) response = "\x06";
+            } else if (device == Device::FileUpload) {
+                if (data == "RECV \"SD:/RAW.BIN\" 00000081\r") response = "RECV \"SD:/RAW.BIN\" 00000081\r\nFILE RECV 00000081\r\nC";
+                else if (data == QByteArray(1, '\x04')) response = "\x06" "FILE RECEIVED\r\n> ";
+                else if (data.size() == 133) response = ++frames == 1 ? "\x15" : "\x06";
+            } else if (device == Device::FileRejected) {
+                if (data.startsWith("RECV")) response = data + "\n?VFS 06\r\n> ";
+            } else if (device == Device::FileDownload || device == Device::FileBadLength) {
+                if (data == "SEND \"SD:/RAW.BIN\"\r") response = data + "\nFILE SEND\r\n";
+                else if (data == "C") {
+                    response = fileFrame(1, raw.left(128));
+                    response[132] = static_cast<char>(response[132] ^ 1);
+                } else if (data == QByteArray(1, '\x15')) response = fileFrame(1, raw.left(128));
+                else if (data == QByteArray(1, '\x06')) {
+                    switch (++downloadAcks) {
+                    case 1: response = fileFrame(1, raw.left(128)); break; // duplicate
+                    case 2: response = fileFrame(2, raw.mid(128)); break;
+                    case 3: response = QByteArray(1, '\x04'); break;
+                    case 4: response = device == Device::FileDownload
+                        ? "FILE SENT 00000081 AB8C\r\n> " : "FILE SENT 00000001 76B4\r\n> "; break;
+                    }
+                }
             } else if (device == Device::Basic) {
                 if (data == "\r") {
                     response = "\r\nBASIC> ";
                     basicStarted = true;
                 } else if (basicStarted) response = data.toUpper();
             }
-            if (!response.isEmpty())
+            if (response.size() == 133 && (device == Device::FileDownload || device == Device::FileBadLength)) {
+                QTimer::singleShot(0, &uploader, [&, response] {
+                    uploader.receiveEmulator(response.left(7));
+                    uploader.receiveEmulator(response.mid(7));
+                });
+            } else if (!response.isEmpty())
                 QTimer::singleShot(0, &uploader, [&, response] { uploader.receiveEmulator(response); });
         });
         const auto bad = fixture(directory, "bad.hex", ":013000006000\n:00000001FF\n");
@@ -131,6 +173,30 @@ int main(int argc, char** argv) {
         require(uploader.startUpload(p65Path), "start refused P65");
         require(waitFor([&] { return done; }) && !success && result.contains("?MISSING IFACE"),
                 "P65 load error after the transfer is reported");
+        done = false; sent.clear(); frames = 0; device = Device::FileUpload;
+        const auto rawPath = fixture(directory, "raw.bin", raw);
+        require(uploader.startFileUpload(rawPath, "SD:/RAW.BIN") &&
+                waitFor([&] { return done; }) && success && frames == 3, "file upload retry and result");
+        const auto filePrefix = QByteArray("RECV \"SD:/RAW.BIN\" 00000081\r").size();
+        require(sent.mid(filePrefix, 133) == fileFrame(1, raw.left(128)) &&
+                sent.mid(filePrefix+133, 133) == sent.mid(filePrefix, 133) &&
+                sent.mid(filePrefix+266, 133) == fileFrame(2, raw.mid(128)) &&
+                sent.endsWith('\x04'), "file upload preserves exact binary and sequence");
+        done = false; sent.clear(); device = Device::FileRejected;
+        require(uploader.startFileUpload(rawPath, "SD:/RAW.BIN") &&
+                waitFor([&] { return done; }) && !success && result.contains("?VFS 06"), "existing target refused");
+        done = false; sent.clear(); downloadAcks = 0; device = Device::FileDownload;
+        const auto retrieved = directory.filePath("retrieved.bin");
+        require(uploader.startFileDownload("SD:/RAW.BIN", retrieved) &&
+                waitFor([&] { return done; }) && success && downloadAcks == 4, "download retry and duplicate");
+        QFile downloaded(retrieved);
+        require(downloaded.open(QIODevice::ReadOnly) && downloaded.readAll() == raw, "download exact length and bytes");
+        downloaded.close();
+        done = false; sent.clear(); downloadAcks = 0; device = Device::FileBadLength;
+        require(uploader.startFileDownload("SD:/RAW.BIN", retrieved) &&
+                waitFor([&] { return done; }) && !success, "reject impossible final length");
+        require(downloaded.open(QIODevice::ReadOnly) && downloaded.readAll() == raw, "failed download preserves old file");
+        downloaded.close();
         done = false; sent.clear(); device = Device::Hex;
         const auto hex = fixture(directory, "program.hex", ":01300000606F\n:00000001FF\n");
         require(uploader.startUpload(hex), "start HEX");

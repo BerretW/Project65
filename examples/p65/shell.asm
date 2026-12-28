@@ -242,6 +242,8 @@ commands:
     cmd "FDCINFO", _cmd_fdcinfo
     cmd "XRUN", shell_xrun
     cmd "XSAVE", shell_xsave
+    cmd "RECV", shell_recv
+    cmd "SEND", shell_send
 commands_end:
 
 .segment "RODATA"
@@ -262,11 +264,13 @@ help:
     .byte "DUMP FORMAT LOAD SAVE DEL RUN GO BASIC RESET EXIT",13,10
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
     .byte "XSAVE <id|name> <path>  (no overwrite)",13,10
+    .byte "RECV <path> <8hex size> | SEND <path>",13,10
     .byte "XINFO [id|name] XTEST XMAP IRQ [ON]",13,10
     .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
     .byte "EXIT to ROM monitor for XBANK and destructive XTEST.",13,10,0
 
 .include "os/appartus_copy.inc"
 .include "shell_xsave.inc65"
+.include "shell_serial_file.inc65"
 .segment "CODE"
 .include "os/appartus_shell_fdc.inc"

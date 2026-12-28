@@ -111,3 +111,55 @@ The module must check the signature before touching the workspace.
 The external shell cannot make a faulty or deliberately non-returning
 application safe. Hardware verification is still required. AUTOEXEC,
 XSAVE and migration of the remaining ROM commands are subsequent work.
+
+## Binary file transfer through VFS
+
+The external shell has two independent XMODEM-CRC file commands:
+
+```text
+RECV SD:/HELLO.P65 00000057
+SEND SD:/HELLO.P65
+RECV "FD0:/LONG NAME.BIN" 00001000
+```
+
+RECV takes an exact eight-hex-digit byte count (00000000 is an empty
+file). The command is limited to 63 characters, as with COPY. Start a
+128-byte XMODEM-CRC upload after the shell prints `FILE RECV XXXXXXXX` (accepted byte count) and sends
+`C`. The last block's padding is not written. The receiver rejects
+premature EOT and extra new blocks, checks packet number, complement and
+CRC16, and ACKs a new block only after VFS confirms the write. Duplicate
+blocks are ACKed without writing again, including sequence wrap.
+Existing targets are refused; this is CREATE, not TRUNCATE. EOT is
+ACKed and `FILE RECEIVED` printed only after successful VFS CLOSE.
+
+SEND prints `FILE SEND`, waits for the receiver's `C`, then transmits
+standard 128-byte CRC frames. It fills short nonzero VFS reads until a
+full block or true EOF, pads only the final block with 1A, and closes
+the source before sending EOT. After EOT ACK it prints
+`FILE SENT XXXXXXXX CCCC` (eight hexadecimal digits, exact length,
+followed by CRC16/XMODEM of the four little-endian length bytes).
+An ordinary XMODEM receiver can receive the padded file, but must trim
+using this length; do not strip all trailing 1A bytes since they may
+belong to the original. The Studio receiver does this automatically.
+
+Both directions use the same fixed 128-byte COPY buffer, bounded retries
+and CAN cancellation. No module registry changes, driver activation or
+additional EXRAM claims are involved. A P65 larger than all available
+EXRAM can therefore be stored and downloaded but cannot be loaded
+until enough banks are available. RAMDisk itself can allocate storage
+banks as needed. Backend limits still apply (for example legacy
+RAMDisk names, floppy capacity). SD errors/cancellation can leave an
+incomplete destination; RAM/FAT12 use their own VFS abort semantics.
+The sender/receiver never reports success without confirmation.
+
+### Studio uploader (original Studio)
+
+Use **Upload file...** or **Download file...**, select a VFS path, and
+select the PC file. These work over the existing internal emulator,
+serial hardware or TCP connection; **Upload program...** still uses
+XLOAD SERIAL for .P65 and the previous program loaders for other formats.
+File transfers preserve raw bytes, do not auto-run, and are limited to
+64 MiB per file in Studio's host buffer. Downloads replace the local
+destination atomically only after EOT, success marker and valid exact
+length. A failed transfer does not replace a previously saved PC file.
+Studio2 and the standalone Python uploader are unchanged.
