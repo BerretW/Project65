@@ -11,9 +11,7 @@ the bank-safe dynamic BASIC extension bridge remains to be implemented.
 Use the usual cc65 toolchain on PATH. On Windows, from the repository root:
 
 ```powershell
-$env:P65_EXTERNAL_BASIC = "1"
-.\build_appartus.bat C
-Remove-Item Env:P65_EXTERNAL_BASIC
+.\build_appartus.bat E
 .\build_p65_examples.bat
 ```
 

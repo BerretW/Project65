@@ -63,7 +63,7 @@ jobs:
         run: cmd /d /c build_minimal.bat
       - name: Build standard firmware
         if: runner.os == 'Windows'
-        run: cmd /d /c build_appartus.bat
+        run: cmd /d /c build_appartus.bat A
       - name: ROM budget (A)
         if: runner.os == 'Windows'
         run: python tools/rom_report.py output/firmware/appartus_os.map --image output/firmware/APPARTUS_OS.bin --profile A
@@ -97,6 +97,9 @@ jobs:
       - name: Check IRQ tick at 4 MHz (standard)
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
+      - name: Check named build profile configurations
+        if: runner.os == 'Windows'
+        run: python tools/test_appartus_build_profiles.py
       - name: Build and measure EXRAM + VFS (C)
         if: runner.os == 'Windows'
         run: |
@@ -107,28 +110,23 @@ jobs:
           python Firmware/tests/test_vfs.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --examples output/examples/p65
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Firmware/tests/test_sd_fence.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
-      # Both EXRAM regression profiles build to the same file names, so each one is tested
-      # before the next build replaces it. RDPACK no longer fits next to VFS with the
-      # fenced SD transport, so it has its own EXRAM build without VFS.
+      # Named EXRAM profiles have independent ROM, map and listing paths.
       - name: EXRAM regressions (default, full and RDPACK profiles)
         if: runner.os == 'Windows'
         run: |
           function Invoke-Test { python @args; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
           $cli = 'output/studio-ci/Release/p65studio-cli.exe'
-          $rom = 'output/firmware/APPARTUS_OS_EXRAM.bin'
-          $map = 'output/firmware/appartus_os_exram.map'
-          $lst = 'output/firmware/appartus/exram'
-          $env:P65_ENABLE_EXRAM = '1'
           foreach ($name in 'default', 'full', 'rdpack') {
             Write-Output "::group::Build and test the $name EXRAM profile"
-            if ($name -eq 'full') { $env:P65_ENABLE_VFS = '1' }
-            if ($name -eq 'rdpack') { $env:P65_ENABLE_VFS = '0'; $env:P65_ENABLE_PACK = '1' }
-            cmd /d /c build_appartus.bat
+            $profile = switch ($name) { 'default' { 'B' } 'full' { 'C' } 'rdpack' { 'R' } }
+            $romName = switch ($name) { 'default' { 'APPARTUS_OS_EXRAM_COMPACT' } 'full' { 'APPARTUS_OS_EXRAM' } 'rdpack' { 'APPARTUS_OS_EXRAM_RDPACK' } }
+            $listing = switch ($name) { 'default' { 'exram-compact' } 'full' { 'exram' } 'rdpack' { 'exram-rdpack' } }
+            $rom = "output/firmware/$romName.bin"
+            $map = "output/firmware/$($romName.ToLowerInvariant()).map"
+            $lst = "output/firmware/appartus/$listing"
+            cmd /d /c build_appartus.bat $profile
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if ($name -ne 'rdpack') {
-              $profile = if ($name -eq 'full') { 'D' } else { 'B' }
-              Invoke-Test tools/rom_report.py $map --image $rom --profile $profile
-            }
+            Invoke-Test tools/rom_report.py $map --image $rom --profile $profile
             Invoke-Test Firmware/tests/test_ramdisk.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_sd_fence.py --cli $cli --rom $rom
             Invoke-Test Firmware/tests/test_ramdisk_banked.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
@@ -163,8 +161,7 @@ jobs:
           cmd /d /c build_appartus.bat C
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Invoke-Test Firmware/tests/test_basic_p65.py --cli $cli --rom output/firmware/APPARTUS_OS_EXRAM.bin --examples output/examples/p65
-          $env:P65_EXTERNAL_BASIC = '1'
-          cmd /d /c build_appartus.bat C
+          cmd /d /c build_appartus.bat E
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $rom = 'output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_BASIC.bin'
           $map = 'output/firmware/appartus_os_exram_external_basic.map'
@@ -191,11 +188,9 @@ jobs:
           # Separate, opt-in shell profile. The previous ROM remains the
           # compatibility reference for existing apps/drivers.
           $legacy = $rom
-          $env:P65_EXTERNAL_SHELL = '1'
-          cmd /d /c build_appartus.bat C
+          cmd /d /c build_appartus.bat F
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $shellRom = 'output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_SHELL.bin'
           Invoke-Test tools/rom_report.py output/firmware/appartus_os_exram_external_shell.map --image $shellRom --profile external-shell
           Invoke-Test Firmware/tests/test_external_shell.py --cli $cli --rom $shellRom --legacy-rom $legacy --examples output/examples/p65
           Invoke-Test Firmware/tests/test_irq_devices.py --cli $cli --rom $shellRom
-          Remove-Item Env:P65_EXTERNAL_SHELL

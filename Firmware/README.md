@@ -24,17 +24,39 @@ from `$C100`; the first `$100` bytes are `$FF` because `$C000-$C0FF` is the I/O
 page:
 
 - `output/firmware/MIN_ROM.bin`: ACIA bootloader, EWOZ monitor and Intel HEX loader.
-- `output/firmware/APPARTUS_OS.bin`: shell, BASIC, file I/O and an 8 KiB RAMDisk.
-- `output/firmware/APPARTUS_OS_EXRAM.bin`: the same OS with EXRAM and P65 support,
-  built with `P65_ENABLE_EXRAM=1`.
+The AppartusOS build menu selects exact feature sets (no environment variables
+needed). For unattended builds, pass the profile letter:
 
-Linker maps are beside the ROMs. Objects and assembler listings are in
-`output/firmware/minimal/`, `output/firmware/appartus/standard/` and
-`output/firmware/appartus/exram/`, so the profiles never overwrite each other.
-AppartusOS defaults to a 4 MHz CPU/VIA clock. To
-match another clock jumper, build with `set P65_CPU_MHZ=2` or
-`set P65_CPU_MHZ=8` before running `build_appartus.bat`. Supported values
-are 2, 4 and 8; an unset variable selects 4 MHz.
+| Profile | EXRAM/P65 | BASIC | Shell | VFS | PACK | ROM filename |
+|---|---|---|---|---|---|---|
+| A | No | ROM | ROM | Read | ROM command | `APPARTUS_OS.bin` |
+| B | Yes | ROM | ROM | No | No | `APPARTUS_OS_EXRAM_COMPACT.bin` |
+| C/D | Yes | ROM | ROM | Read | No | `APPARTUS_OS_EXRAM.bin` |
+| E | Yes | P65 | ROM | Read/write + providers | RDPACK.P65 | `APPARTUS_OS_EXRAM_EXTERNAL_BASIC.bin` |
+| F | Yes | P65 | P65 + recovery monitor | Read/write + providers | RDPACK.P65 | `APPARTUS_OS_EXRAM_EXTERNAL_SHELL.bin` |
+| R | Yes | ROM | ROM | No | RDPACK.P65 | `APPARTUS_OS_EXRAM_RDPACK.bin` |
+
+D is the historical alias of C. E/F include IRQD/IRQA and stuck IRQ
+containment. FDC and FAT12 remain separately loaded P65 modules.
+For the current EXRAM machine, choose F (see the
+[external shell guide](../docs/p65/EXTERNAL_SHELL.md)).
+
+```bat
+build_appartus.bat F
+build_appartus.bat E 2
+build_appartus.bat F 4 --config
+build_appartus.bat --list
+```
+
+The interactive clock selection defaults to 4 MHz after eight seconds.
+Named profiles ignore inherited feature/clock flags; optionally supply
+2, 4 or 8 MHz as the second argument. C/D fit only at 2 or 4 MHz.
+The 2/8 MHz filenames include a suffix so they cannot overwrite the 4 MHz
+ROM. Every successful build writes a matching `.build.txt` configuration,
+`.map` file and separate listing directory under `output/firmware/appartus/`.
+The `--config` option prints the effective parameters without building.
+For deliberately custom legacy environment flags, use `build_appartus.bat ENV`.
+Non-interactive CI without arguments also retains that compatibility mode.
 AppartusOS also uses the space between its fixed jump table and the interrupt
 vectors; jump-table additions must leave room for the `ROMTAIL` segment.
 
@@ -56,8 +78,8 @@ needs an EXRAM card and EXRAM firmware. `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT`
 and `VPRINT` are also provided by that package and require the resident
 `PICOVGA.P65` text-graphics provider.
 
-All options fit together in the standard profile. In the EXRAM profile `PACK`
-and VFS no longer fit together, so profile D is the same as C.
+All options fit together in the standard profile. In the legacy EXRAM profile `PACK`
+and VFS no longer fit together, so profile D is the same as C. E/F support both.
 Free ROM is measured with [rom_report.py](../tools/rom_report.py). CI reports
 single-build budgets for A/B/C/D (main and jump-table tail gaps separately).
 Historical numbers are in the [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
@@ -97,20 +119,10 @@ read-enable and data bus in the schematic; do not populate both devices together
 
 ## EXRAM and P65
 
-The default firmware is unchanged. The EXRAM profile retains BASIC,
-Intel HEX, RAMDisk and BASIC SD commands. Optional `PACK` and VFS are off unless
-requested; `build_appartus.bat D` enables VFS. From the repository root, run in
-PowerShell:
-
-```powershell
-$env:P65_ENABLE_EXRAM = '1'
-.\build_appartus.bat
-```
-
-In Command Prompt, use `set "P65_ENABLE_EXRAM=1"` and then
-`build_appartus.bat`. Check that the build prints
-`Profil: AppartusOS EXRAM / P65`: both profiles write the same output
-filename. All firmware profiles use the Rockwell R6551 at 19200 baud,
+The compact EXRAM profile retains BASIC, Intel HEX, RAMDisk and native SD
+commands. Use `build_appartus.bat B` for compact P65, C for legacy VFS,
+or E/F for the newer kernel with external BASIC.
+All firmware profiles use the Rockwell R6551 at 19200 baud,
 8N1. The driver polls TDRE before writing each byte.
 
 Up to eight P65 version 2 modules stay resident, each in its own banks:

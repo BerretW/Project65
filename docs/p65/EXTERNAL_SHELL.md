@@ -10,9 +10,7 @@ commands require the external shell.
 From the repository root with cc65 on PATH:
 
 ```powershell
-$env:P65_EXTERNAL_BASIC = '1'
-$env:P65_EXTERNAL_SHELL = '1'
-.\build_appartus.bat C
+.\build_appartus.bat F
 .\build_p65_examples.bat
 ```
 
@@ -21,8 +19,8 @@ Copy `output/examples/p65/SHELL.P65` to `SD:/SYSTEM/SHELL.P65` (preferred)
 or `SD:/SHELL.P65` (root fallback). BASIC, FDC and FAT12 are still ordinary
 separately loaded modules; there is not yet a configuration-file autoloader.
 
-To build the previous external BASIC kernel, unset the extra flag:
-`Remove-Item Env:P65_EXTERNAL_SHELL`, then build profile C again.
+To build the previous external BASIC kernel, run `.\build_appartus.bat E`.
+Running the batch without arguments opens the profile and clock menu.
 
 ## Boot and recovery
 
