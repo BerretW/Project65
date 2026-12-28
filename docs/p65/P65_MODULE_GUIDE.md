@@ -194,8 +194,10 @@ use qualified XLOAD through FAT12 for other formats.
 - `BLK_READ` takes 1-63 sectors. A CRC or missing-sector error is tried up to
   three times, recalibrating between attempts. Every wait has a timeout; a stuck
   controller is reset.
-- Polled, non-DMA; interrupts are disabled only while one sector (about 8–17 ms,
-  depending on data rate) is transferred. FORMAT TRACK masks IRQ while
+- Polled, non-DMA; CPU interrupts are masked during the reset/SENSE sequence
+  because a transient reset IRQ can otherwise stall physical hardware. The
+  original CPU interrupt state is restored on return. Sector transfer masks IRQ
+  (about 8–17 ms, depending on data rate). FORMAT TRACK masks IRQ while
   feeding CHRN for the current track; it can take a full revolution.
 - The motor stops after each request unless `BLK_F_KEEP` is set. `XDEL` turns it
   off.

@@ -743,7 +743,11 @@ send:
     jmp  timeout
 
 ; C=1: not an 82077AA. Leaves the motor off and the head position unknown.
+; Hardware may assert IRQ during reset even when DOR bit 3 is clear. Drain
+; reset events before restoring the caller's CPU interrupt state.
 reset_controller:
+    php
+    sei
     stz  calibrated
     stz  motor
     stz  FDC_DOR
@@ -785,10 +789,12 @@ reset_controller:
     cpx  #7
     bne  @config
     jsr  motor_off               ; leave controller IRQ masked while idle
+    plp
     clc
     rts
 @fail:
     jsr  motor_off
+    plp
     sec
     rts
 

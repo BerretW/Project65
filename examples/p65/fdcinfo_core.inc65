@@ -499,7 +499,10 @@ print_results:
     bne :-
     jmp ROM_PUTNL
 
+; Keep the reset/SENSE sequence atomic, as in the resident driver.
 reset_controller:
+    php
+    sei
     stz FDC_DOR
     lda #1
     jsr delay
@@ -541,8 +544,12 @@ reset_controller:
     bne @config
     clc
 @done:
+    bcs @bad
+    plp
+    clc
     rts
 @bad:
+    plp
     sec
     rts
 
