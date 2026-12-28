@@ -263,3 +263,5 @@ VFSFIX.BIN to the root of a formatted floppy, load FAT12.P65 and FATTEST.P65,
 and run XRUN FATTEST. Expected FD0 SIZE 05DC CRC 79C6 and FATTEST PASS.
 FATTEST itself is read-only. Test COPY or BASIC SAVE on a backed-up spare floppy. See [VFS ABI](../../docs/p65/VFS_ABI.md#41-fat12p65-floppy-filesystem)
 for scope, workspace ABI and failure behaviour.
+
+- **SHELL.P65** — optional [external shell profile](../../docs/p65/EXTERNAL_SHELL.md); copy to SD:/SYSTEM/SHELL.P65 or SD:/SHELL.P65.

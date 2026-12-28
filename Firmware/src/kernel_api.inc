@@ -269,6 +269,32 @@ OS_IRQ_BIND_ACK   = $FFE0
 OS_IRQ_FAULT      = $FFE3 ; A=0 no fault, A=1..8 IRQ0..7 (read-only)
 IRQ_ACK_ABI_VERSION = 1
 IRQ_ACK_CODE_SIZE = 32
+; Optional external shell bridge ("SHLL",1); check all five signature bytes.
+; EXEC: A/Y points to a NUL-terminated uppercase line (max 63 bytes).
+; Returns C=0 when dispatched (command prints its own result), C=1 if invalid
+; or nested. Always restores caller's bank; XBANK is monitor-only.
+; GETLINE: A/Y points to a fixed RAM buffer of 64 bytes, returns Y=length,
+; C=1 overflow. Existing console history/echo/ESC behavior.
+; Reserved shell workspace $1000-$11FF on this profile only.
+OS_SHELL_SIG      = $FFE6
+OS_SHELL_EXEC     = $FFEB
+OS_SHELL_GETLINE  = $FFEE
+; Versioned module control gateway: X=operation. LOAD_PATH: A/Y points
+; to fixed-RAM VFS path, A=module ID on success, C=1, A=P65_ERR_* on failure;
+; Y=VFS error (0 for image error), X=retained descriptor if cleanup failed.
+; RUN_ID: A=module ID, C=1 refused. Both restore caller's selected bank.
+; Unknown operation returns C=1 and A=MOD_ERR_ENTRY.
+OS_MOD_CONTROL     = $FFF1
+MOD_CTL_LOAD_PATH  = 0
+MOD_CTL_RUN_ID     = 1
+; Exclusive shell workspace. ENTER/LEAVE use current module ID, no arguments.
+; Claim before touching $1000-$11FF or calling shell EXEC/GETLINE; release
+; before returning. RESET clears the claim, as does return from XRUN.
+MOD_CTL_SHELL_ENTER = 2
+MOD_CTL_SHELL_LEAVE = 3
+SHELL_ABI_VERSION = 1
+SHELL_WORKSPACE   = $1000
+
 VFS_PROVIDER_MIN  = $60   ; available general filesystem interface IDs
 VFS_PROVIDER_MAX  = $7F
 

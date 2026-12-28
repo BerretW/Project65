@@ -68,6 +68,7 @@ def build(output):
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basic = assemble("basic", True, "p65_basic.cfg")
+        shell = assemble("shell", True, "p65_shell.cfg")
         vfswrite = assemble("vfswrite", True)
         vfsram = assemble("vfswrite", True, flags=["-D", "VFS_RAM_TEST=1"])
         mockfs = assemble("mockfs", True)
@@ -81,6 +82,7 @@ def build(output):
         for name, banks, hardware, kind in (
             ("HELLO", [hello], 0, "app"),
             ("BASIC", [basic], 0, "app"),
+            ("SHELL", [shell], 0, "app"),
             ("BASICEXT", [basicext], 0, "basic_ext"),
             ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),
@@ -106,7 +108,7 @@ def build(output):
             ("FULL512", [hello.ljust(BANK_SIZE, b"\0")] + [bytes(BANK_SIZE)] * 30
              + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
-            options = {}
+            options = {"minimum_abi": 3} if name == "SHELL" else {}
             if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS", "FAT12"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}

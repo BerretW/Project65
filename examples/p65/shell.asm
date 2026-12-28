@@ -1,0 +1,269 @@
+; SHELL.P65 - first-stage external AppartusOS shell.
+; Native VFS clients are linked here, not in external-shell ROM.
+.setcpu "65C02"
+.macpack longbranch
+.include "kernel_api.inc"
+
+_acia_putc = ROM_PUTC
+_acia_puts = ROM_PUTS
+_acia_print_nl = ROM_PRINTNL
+_acia_put_newline = ROM_PUTNL
+_print_byte = ROM_PRTBYTE
+_vfs = OS_VFS
+_iface_call = OS_IFACE_CALL
+
+.segment "BSS"
+cmd_buf: .res 64
+cmd_token: .res 9
+parse_idx: .res 1
+run_path: .res 2
+run_id: .res 1
+.assert cmd_buf = SHELL_WORKSPACE, lderror, "Shell workspace moved"
+
+.segment "CODE"
+entry:
+    ; Do not use the fixed workspace or new calls on a legacy ROM.
+    LDX #4
+@check:
+    LDA OS_SHELL_SIG,X
+    CMP signature,X
+    BNE @unsupported
+    DEX
+    BPL @check
+    LDX #MOD_CTL_SHELL_ENTER
+    JSR OS_MOD_CONTROL
+    BCS @busy
+    LDA #<banner
+    LDX #>banner
+    JSR ROM_PRINTNL
+    JMP _shell_loop
+@busy:
+    LDA #<busy
+    LDX #>busy
+    BRA @report
+@unsupported:
+    LDA #<unsupported
+    LDX #>unsupported
+@report:
+    JSR ROM_PRINTNL
+    SEC
+    RTS
+
+_shell_loop:
+    LDA #<prompt
+    LDX #>prompt
+    JSR ROM_PUTS
+    LDA #<cmd_buf
+    LDY #>cmd_buf
+    JSR OS_SHELL_GETLINE
+    BCS @long
+    STZ parse_idx
+    JSR _tok_next
+    BEQ _shell_loop
+    LDX #0
+@next:
+    LDY #0
+@compare:
+    LDA commands,X
+    CMP cmd_token,Y
+    BNE @skip
+    CMP #0
+    BEQ @match
+    INX
+    INY
+    BRA @compare
+@match:
+    JMP (commands+1,X)
+@skip:
+    LDA commands,X
+    BEQ @advance
+    INX
+    BRA @skip
+@advance:
+    INX
+    INX
+    INX
+    CPX #(commands_end-commands)
+    BNE @next
+    BRA shell_rom
+@long:
+    LDA #<too_long
+    LDX #>too_long
+    BRA shell_print
+
+shell_rom:
+    LDA #<cmd_buf
+    LDY #>cmd_buf
+    JSR OS_SHELL_EXEC
+    BCC _shell_loop
+_shell_bad_args:
+    LDA #<args
+    LDX #>args
+shell_print:
+    JSR ROM_PRINTNL
+    JMP _shell_loop
+
+shell_dir:
+    ; DIR without a path retains the legacy RAMDisk listing.
+    LDX parse_idx
+@space:
+    LDA cmd_buf,X
+    jeq shell_rom
+    CMP #' '
+    BNE @vfs
+    INX
+    BRA @space
+@vfs:
+    JMP shell_vfs_dir
+
+shell_format:
+    JSR _tok_next
+    jeq shell_rom
+    JMP _cmd_format_fd
+
+; Qualified paths are loaded and run by returned ID, never by mod_last:
+; a failed load cannot accidentally execute a previous application.
+shell_xrun:
+    LDX parse_idx
+@scan:
+    LDA cmd_buf,X
+    BEQ @resident
+    CMP #':'
+    BEQ @path
+    INX
+    BRA @scan
+@resident:
+    JMP shell_rom
+@path:
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA run_path
+    STY run_path+1
+    JSR _tok_next
+    jne _shell_bad_args
+    LDA run_path
+    LDY run_path+1
+    LDX #MOD_CTL_LOAD_PATH
+    JSR OS_MOD_CONTROL
+    BCS @load_error
+    STA run_id
+    LDX #MOD_CTL_RUN_ID
+    JSR OS_MOD_CONTROL
+    BCC @ok
+    LDX run_id
+    JSR OS_MOD_UNLOAD
+@error:
+    LDA #<run_error
+    LDX #>run_error
+    JMP shell_print
+@load_error:
+    CPY #0
+    BEQ @error
+    PHX
+    PHY
+    LDA #<str_xload_vfs
+    LDX #>str_xload_vfs
+    JSR ROM_PUTS
+    PLA
+    JSR ROM_PRTBYTE
+    PLA
+    JSR copy_open_fd
+    JSR ROM_PUTNL
+    JMP _shell_loop
+@ok:
+    LDA #<run_ok
+    LDX #>run_ok
+    JMP shell_print
+
+shell_help:
+    LDA #<help
+    LDX #>help
+    JSR ROM_PUTS
+    JMP _shell_loop
+
+shell_exit:
+    JSR _tok_next
+    jne _shell_bad_args
+    LDX #MOD_CTL_SHELL_LEAVE
+    JSR OS_MOD_CONTROL
+    LDA #<monitor
+    LDX #>monitor
+    JSR ROM_PRINTNL
+    CLC
+    RTS
+
+_con_putc_space:
+    JSR ROM_PUTC
+_con_space:
+    LDA #' '
+    JMP ROM_PUTC
+
+; Shared COPY/DIR client uses the same bounded token parser semantics.
+_tok_next:
+    LDX parse_idx
+@space:
+    LDA cmd_buf,X
+    BEQ @start
+    CMP #' '
+    BNE @start
+    INX
+    BRA @space
+@start:
+    LDY #0
+@char:
+    LDA cmd_buf,X
+    BEQ @end
+    CMP #' '
+    BEQ @end
+    INX
+    CPY #8
+    BEQ @char
+    STA cmd_token,Y
+    INY
+    BRA @char
+@end:
+    LDA #0
+    STA cmd_token,Y
+    STX parse_idx
+    LDA cmd_token
+    RTS
+
+.macro cmd name, handler
+    .byte name,0
+    .word handler
+.endmacro
+commands:
+    cmd "HELP", shell_help
+    cmd "?", shell_help
+    cmd "COPY", _cmd_copy
+    cmd "DIR", shell_dir
+    cmd "EXIT", shell_exit
+    cmd "FORMAT", shell_format
+    cmd "FDCINFO", _cmd_fdcinfo
+    cmd "XRUN", shell_xrun
+commands_end:
+
+.segment "RODATA"
+signature: .byte "SHLL",1
+banner: .asciiz "AppartusOS SHELL.P65"
+unsupported: .asciiz "?EXTERNAL SHELL ABI REQUIRED"
+busy: .asciiz "?SHELL IN USE"
+monitor: .asciiz "ROM monitor."
+prompt: .asciiz "> "
+too_long: .asciiz "?Line too long."
+args: .asciiz "?Args."
+run_ok: .asciiz "EXRAM OK"
+run_error: .asciiz "?EXRAM/P65 ERROR"
+str_xload_vfs: .asciiz "?VFS "
+str_xload_fd: .asciiz " OPEN FD "
+help:
+    .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst>",13,10
+    .byte "DUMP FORMAT LOAD SAVE DEL RUN GO BASIC RESET EXIT",13,10
+    .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
+    .byte "XINFO [id|name] XTEST XMAP IRQ [ON]",13,10
+    .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
+    .byte "EXIT to ROM monitor for XBANK and destructive XTEST.",13,10,0
+
+.include "os/appartus_copy.inc"
+.segment "CODE"
+.include "os/appartus_shell_fdc.inc"
