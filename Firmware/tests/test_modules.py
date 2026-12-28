@@ -21,7 +21,7 @@ from build_examples import build
 
 IFACE_FLOPPY, IFACE_LIB, IFACE_PROBE = 0x10, 0x40, 0x20
 FIND, CALL, UNLOAD = 0xFFA5, 0xFFA8, 0xFFAB
-DOR, MOTORS_OFF = 0xC0E2, 0x0C
+DOR, MOTORS_OFF = 0xC0E2, 0x04
 SECTORS = 2880
 
 # A driver exporting $20 version 2 and requiring TESTLIB. init records its

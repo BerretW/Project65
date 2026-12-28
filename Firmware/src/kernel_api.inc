@@ -244,6 +244,19 @@ VFS_REG_NAME      = 2
 VFS_REQ_UNIT      = 14    ; kernel-supplied ONLY in provider scratch requests
 OS_VFS_PROVIDER_SIG = $FFC8 ; "VFSP",1 (check all 5 bytes) in capable ROMs
 VFS_PROVIDER_ABI  = 1
+
+; Optional deferred IRQ API ("IRQD",1). Expansion IRQ2..6 only.
+; BIND: A=low I/O port ($C030..$C07F or $C0A0..$C0FF), X=line,
+; Y=AND mask clearing the device-local IRQ enable in a readable register.
+; Must bind before enabling IRQ. C=1 means invalid or already owned.
+; UNBIND: X=line; masks source and releases ownership. TAKE: X=line,
+; C=0/A=0 or 1 (coalesced event, cleared on read); C=1 if not owned.
+; ISR masks the source; driver handles results, then re-arms if needed.
+OS_IRQ_SIG        = $FFCD
+OS_IRQ_BIND       = $FFD2
+OS_IRQ_UNBIND     = $FFD5
+OS_IRQ_TAKE       = $FFD8
+IRQ_ABI_VERSION   = 1
 VFS_PROVIDER_MIN  = $60   ; available general filesystem interface IDs
 VFS_PROVIDER_MAX  = $7F
 

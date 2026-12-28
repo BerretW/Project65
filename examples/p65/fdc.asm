@@ -1,6 +1,7 @@
 ; FDC.P65: 82077AA floppy driver. Block interface $10 version 1 (kernel_api.inc)
 ; for drive 0, standard PC floppy media, read/write. Polled, non-DMA; initialization never
-; touches the media. Interrupts are masked only while a sector is transferred.
+; touches the media. A capable kernel gates IRQ6 in fixed ROM; FIFO/result
+; processing remains polled. Legacy kernels use masked device IRQs.
 .setcpu "65C02"
 .macpack longbranch
 .include "kernel_api.inc"
@@ -9,8 +10,10 @@ FDC_DOR   = $C0E2
 FDC_MSR   = $C0E4
 FDC_FIFO  = $C0E5
 FDC_CCR   = $C0E7
-DOR_IDLE  = $0C                 ; controller enabled, motors off
-DOR_MOTOR = $1C                 ; drive 0 selected, motor on
+DOR_IDLE  = $04                 ; controller enabled, IRQ pin masked (AT mode)
+DOR_MOTOR = $14                 ; drive 0 selected, motor on
+FDC_IRQ_LINE = 6
+DOR_IRQ = $08
 ; Select the native drive/media profile at build time; all variants
 ; export the same block interface and module identity.
 .ifndef FDC_SPT
@@ -55,11 +58,53 @@ no_entry:
 init:
     cld
     stz detected
-    jmp  reset_controller
+    stz irq_enable
+    ldx #4
+@sig:
+    lda OS_IRQ_SIG,x
+    cmp irq_signature,x
+    bne @reset
+    dex
+    bpl @sig
+    lda #<FDC_DOR
+    ldx #FDC_IRQ_LINE
+    ldy #$F7
+    jsr OS_IRQ_BIND
+    bcs @fail
+    lda #DOR_IRQ
+    sta irq_enable
+@reset:
+    jmp reset_controller
+@fail:
+    sec
+    rts
 
 shutdown:
-    jsr  motor_off
+    jsr motor_off
+    lda irq_enable
+    beq @done
+    ldx #FDC_IRQ_LINE
+    jsr OS_IRQ_UNBIND
+    bcs @fail
+    stz irq_enable
+@done:
     clc
+@fail:
+    rts
+
+irq_signature: .byte "IRQD",IRQ_ABI_VERSION
+
+; Only arm at the start of a new mechanical operation. IRQ service masks
+; the pin; it never consumes FIFO or SENSE INTERRUPT STATUS results.
+arm_irq:
+    lda irq_enable
+    beq @done
+    ldx #FDC_IRQ_LINE
+    jsr OS_IRQ_TAKE
+    lda FDC_DOR
+    ora #DOR_IRQ
+    sta FDC_DOR
+@done:
     rts
 
 ; X = function, A/Y = request. C=0, A=0; C=1, A = BLK_ERR_*.
@@ -749,6 +794,7 @@ reset_controller:
     lda  #1
     jsr  delay
     lda  #DOR_IDLE
+    ora  irq_enable
     sta  FDC_DOR
     lda  media_rate
     sta  FDC_CCR
@@ -783,9 +829,11 @@ reset_controller:
     inx
     cpx  #7
     bne  @config
+    jsr  motor_off               ; leave controller IRQ masked while idle
     clc
     rts
 @fail:
+    jsr  motor_off
     sec
     rts
 
@@ -812,6 +860,7 @@ prepare:
     jsr motor_on
     lda calibrated
     bne @done
+    jsr arm_irq
     lda  #$07                   ; RECALIBRATE
     jsr  send
     bcs  @exit
@@ -892,6 +941,7 @@ seek:
     sta  seek_target
     cmp  cylinder
     beq  @done
+    jsr  arm_irq
     lda  #$0F
     jsr  send
     bcs  @exit
@@ -930,6 +980,7 @@ sectors_track: .byte FDC_SPT
 sectors_cyl: .byte 2*FDC_SPT
 step_mode: .byte FDC_DOUBLE_STEP
 detected: .byte 0
+irq_enable: .byte 0
 
 status      = FDC_ST0
 FDC_ST0:    .res 7              ; ST0 ST1 ST2 C H R N

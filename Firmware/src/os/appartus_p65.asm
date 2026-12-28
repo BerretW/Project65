@@ -15,7 +15,7 @@
 P65_EXTERNAL_BASIC = 0
 .endif
 .if P65_EXTERNAL_BASIC
-.import _provider_forget, _provider_reset_files, _vfs
+.import _provider_forget, _provider_reset_files, _vfs, _irq_forget
 .export _p65_vfs, xload_vfs_error, xload_vfs_req
 .endif
 .import _ex_probe, _ex_select, _ex_bank, _ex_count, _ex_nth
@@ -144,6 +144,7 @@ end_scratch:
 _mod_delete:
 .if P65_EXTERNAL_BASIC
     JSR _provider_forget
+    JSR _irq_forget
 .endif
     STZ mod_state,X
     INX

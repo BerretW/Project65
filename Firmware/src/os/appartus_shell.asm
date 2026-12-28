@@ -89,8 +89,167 @@ RDF_RUN = $02
 
 .segment "CODE"
 
-; VIA T1 is the only IRQ source enabled by the OS at boot.
+.if P65_EXTERNAL_BASIC
+; The IRQ code is sampled before any device is acknowledged. Expansion
+; handlers live in fixed ROM/RAM; never change the EXRAM window in an ISR.
+.import mod_current
+.export _irq_bind, _irq_unbind, _irq_take, _irq_forget
+
+.segment "BSS"
+irq_owner:   .res 7
+irq_port:    .res 7
+irq_mask:    .res 7
+irq_pending: .res 7
+.segment "CODE"
+
+_IRQ_Event:
+    LDA IRQ_STATUS
+    AND #$0E
+    LSR A
+    PHA
+    JSR _tick_irq                ; also tolerates legacy emulator IRQ encoding
+    PLA
+    TAY
+    CPY #2
+    BCC @done
+    CPY #7
+    BCS @done                    ; IRQ7 and no source share the same code
+    LDA irq_owner,Y
+    BEQ @done
+    JSR irq_gate
+    LDA #1
+    STA irq_pending,Y
+@done:
+    RTS
+
+; Y = registered line. Only registers with side-effect-free readback
+; and a device-local, active-high IRQ enable are suitable for this ABI.
+irq_gate:
+    LDX irq_port,Y
+    LDA $C000,X
+    AND irq_mask,Y
+    STA $C000,X
+    RTS
+
+; A = low byte of I/O port, X = IRQ2..6, Y = AND mask.
+; Register from the owning module before enabling its hardware IRQ.
+_irq_bind:
+    PHP
+    SEI
+    CPX #2
+    BCC @bad
+    CPX #7
+    BCS @bad
+    CMP #$30
+    BCC @bad
+    CMP #$80
+    BCC @port_ok
+    CMP #$A0
+    BCC @bad                     ; never access EXRAM bank registers
+@port_ok:
+    PHA
+    LDA mod_current
+    BEQ @pop_bad
+    CMP #9
+    BCS @pop_bad
+    LDA irq_owner,X
+    BNE @pop_bad
+    PLA
+    STA irq_port,X
+    TYA
+    STA irq_mask,X
+    STZ irq_pending,X
+    LDA mod_current
+    STA irq_owner,X
+    PLP
+    CLC
+    RTS
+@pop_bad:
+    PLA
+@bad:
+    PLP
+    SEC
+    RTS
+
+; X = line; C=0 if caller owns it. A = pending flag (take clears it).
+_irq_take:
+    PHP
+    SEI
+    JSR irq_check
+    BCS @bad
+    LDA irq_pending,X
+    STZ irq_pending,X
+    PLP
+    CLC
+    RTS
+@bad:
+    PLP
+    SEC
+    RTS
+
+_irq_unbind:
+    PHP
+    SEI
+    JSR irq_check
+    BCS @bad
+    TXA
+    TAY
+    JSR irq_gate
+    LDA #0
+    STA irq_owner,Y
+    STA irq_pending,Y
+    PLP
+    CLC
+    RTS
+@bad:
+    PLP
+    SEC
+    RTS
+
+irq_check:
+    CPX #2
+    BCC @bad
+    CPX #7
+    BCS @bad
+    LDA mod_current
+    BEQ @bad
+    CMP irq_owner,X
+    BNE @bad
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+; X = deleted slot (zero based). Mask before releasing its registration.
+_irq_forget:
+    PHP
+    SEI
+    PHX
+    INX
+    TXA
+    PHA
+    LDY #6
+@loop:
+    PLA
+    PHA
+    CMP irq_owner,Y
+    BNE @next
+    JSR irq_gate
+    LDA #0
+    STA irq_owner,Y
+    STA irq_pending,Y
+@next:
+    DEY
+    CPY #2
+    BCS @loop
+    PLA
+    PLX
+    PLP
+    RTS
+.else
 _IRQ_Event = _tick_irq
+.endif
 _NMI_Event:
     RTS
 

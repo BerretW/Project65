@@ -8,8 +8,8 @@ FDC_DOR = $C0E2
 FDC_MSR = $C0E4
 FDC_FIFO = $C0E5
 FDC_CCR = $C0E7
-DOR_IDLE = $0C
-DOR_MOTOR = $1C
+DOR_IDLE = $04                 ; diagnostic is polled, keep IRQ pin masked
+DOR_MOTOR = $14
 
 .segment "HEADER"
     .res 64
