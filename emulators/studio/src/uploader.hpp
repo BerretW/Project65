@@ -19,7 +19,7 @@ class Uploader : public QWidget {
 public:
     explicit Uploader(QWidget* parent = nullptr);
     bool startUpload(const QString& path);
-    bool startFileUpload(const QString& path, const QString& target);
+    bool startFileUpload(const QString& path, const QString& target, bool overwrite = false);
     bool startFileDownload(const QString& source, const QString& path);
     void receiveEmulator(const QByteArray& data);
     void emulatorInputFailed(const QString& error);
@@ -64,6 +64,7 @@ private:
     QPushButton* fileUpload_;
     QPushButton* fileDownload_;
     QCheckBox* autoRun_;
+    QCheckBox* overwriteFile_;
     QLabel* status_;
     QProgressBar* progress_;
     QSerialPort* serial_;

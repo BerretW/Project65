@@ -194,6 +194,7 @@ jobs:
           Invoke-Test tools/rom_report.py output/firmware/appartus_os_exram_external_shell.map --image $shellRom --profile external-shell
           Invoke-Test Firmware/tests/test_external_shell.py --cli $cli --rom $shellRom --legacy-rom $legacy --examples output/examples/p65
           Invoke-Test Firmware/tests/test_serial_file.py --cli $cli --rom $shellRom --examples output/examples/p65
+          Invoke-Test Firmware/tests/test_vfs_delete.py --cli $cli --rom $shellRom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_irq_devices.py --cli $cli --rom $shellRom
       - name: Verify all final AppartusOS build artifacts
         if: runner.os == 'Windows'

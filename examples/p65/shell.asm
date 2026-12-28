@@ -9,6 +9,7 @@ _acia_puts = ROM_PUTS
 _acia_print_nl = ROM_PRINTNL
 _acia_put_newline = ROM_PUTNL
 _print_byte = ROM_PRTBYTE
+SHELL_FILE_REPLACE = 1
 _vfs = OS_VFS
 _iface_call = OS_IFACE_CALL
 
@@ -115,6 +116,62 @@ shell_dir:
     BRA @space
 @vfs:
     JMP shell_vfs_dir
+
+; Preserve legacy DEL name/index. Explicit paths go through common VFS.
+shell_del:
+    LDX parse_idx
+@scan:
+    LDA cmd_buf,X
+    jeq shell_rom
+    CMP #':'
+    BEQ @path
+    INX
+    BRA @scan
+@path:
+    LDX #CP_REQ_SIZE-1
+@clear:
+    STZ copy_req,X
+    DEX
+    BPL @clear
+    STZ copy_src
+    STZ copy_dst
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA copy_req+CP_PATH
+    STY copy_req+CP_PATH+1
+    JSR _tok_next
+    jne _shell_bad_args
+    LDX #VFS_OP_DELETE
+    JSR copy_call
+    jcs copy_fail
+    LDA #<deleted
+    LDX #>deleted
+    JMP shell_print
+
+; No implicit overwrite. Accept exactly one optional /Y, no extra tokens.
+shell_write_mode:
+    JSR _tok_next
+    BEQ @create
+    CMP #'/'
+    BNE @bad
+    LDA cmd_token+1
+    CMP #'Y'
+    BNE @bad
+    LDA cmd_token+2
+    BNE @bad
+    JSR _tok_next
+    BNE @bad
+    LDA #VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE
+    BRA @set
+@create:
+    LDA #VFS_OPEN_WRITE|VFS_OPEN_CREATE
+@set:
+    STA copy_flags
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
 
 shell_format:
     JSR _tok_next
@@ -237,6 +294,7 @@ commands:
     cmd "?", shell_help
     cmd "COPY", _cmd_copy
     cmd "DIR", shell_dir
+    cmd "DEL", shell_del
     cmd "EXIT", shell_exit
     cmd "FORMAT", shell_format
     cmd "FDCINFO", _cmd_fdcinfo
@@ -255,16 +313,17 @@ monitor: .asciiz "ROM monitor."
 prompt: .asciiz "> "
 too_long: .asciiz "?Line too long."
 args: .asciiz "?Args."
+deleted: .asciiz "Deleted."
 run_ok: .asciiz "EXRAM OK"
 run_error: .asciiz "?EXRAM/P65 ERROR"
 str_xload_vfs: .asciiz "?VFS "
 str_xload_fd: .asciiz " OPEN FD "
 help:
-    .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst>",13,10
-    .byte "DUMP FORMAT LOAD SAVE DEL RUN GO BASIC RESET EXIT",13,10
+    .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst> [/Y]",13,10
+    .byte "DUMP FORMAT LOAD SAVE DEL <path> RUN GO BASIC RESET EXIT",13,10
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
-    .byte "XSAVE <id|name> <path>  (no overwrite)",13,10
-    .byte "RECV <path> <8hex size> | SEND <path>",13,10
+    .byte "XSAVE <id|name> <path> [/Y]",13,10
+    .byte "RECV <path> <8hex size> [/Y] | SEND <path>",13,10
     .byte "XINFO [id|name] XTEST XMAP IRQ [ON]",13,10
     .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
     .byte "EXIT to ROM monitor for XBANK and destructive XTEST.",13,10,0

@@ -9,8 +9,9 @@ from test_fat12 import load
 from test_fdc_universal import format_request
 from p65_format import build_image
 
-def receive(m, path, data, faults=False, steps=100000):
-    reply = m.send(f'RECV {path} {len(data):08X}\r', 1000000)
+def receive(m, path, data, faults=False, steps=100000, replace=False):
+    command = f"RECV {path} {len(data):08X}" + (" /Y" if replace else "")
+    reply = m.send(command + "\r", 1000000)
     marker = f'FILE RECV {len(data):08X}\r\nC'.encode()
     for _ in range(120):
         if reply.endswith(marker):

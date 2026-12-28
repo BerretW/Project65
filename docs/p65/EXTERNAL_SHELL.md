@@ -74,7 +74,7 @@ RAM targets follow the selected RAMDisk naming rules.
 The export reads exactly the declared image length in logical bank order
 (including the original 64-byte header) and validates CRC32 before creating
 the file and again before CLOSE. It does not include padding or reconstruct
-physical bank mappings. Existing destinations are refused (VFS error 06).
+physical bank mappings. Existing destinations are refused (VFS error 06) unless the optional final /Y is supplied.
 A missing module or ambiguous name is rejected; a changed resident image
 (e.g. self-modifying app or driver that initialized in-image state) reports
 `?P65 IMAGE CHANGED`. XSAVE cannot recover its original bytes; do not
@@ -129,7 +129,8 @@ file). The command is limited to 63 characters, as with COPY. Start a
 premature EOT and extra new blocks, checks packet number, complement and
 CRC16, and ACKs a new block only after VFS confirms the write. Duplicate
 blocks are ACKed without writing again, including sequence wrap.
-Existing targets are refused; this is CREATE, not TRUNCATE. EOT is
+Existing targets are refused unless the optional final `/Y` is supplied
+(to request explicit replacement). EOT is
 ACKed and `FILE RECEIVED` printed only after successful VFS CLOSE.
 
 SEND prints `FILE SEND`, waits for the receiver's `C`, then transmits
@@ -152,12 +153,37 @@ RAMDisk names, floppy capacity). SD errors/cancellation can leave an
 incomplete destination; RAM/FAT12 use their own VFS abort semantics.
 The sender/receiver never reports success without confirmation.
 
+## Delete and replace files
+
+```text
+DEL SD:/OLD.P65
+DEL FD0:/LONGFILENAME.P65
+DEL RAM:/TEST
+COPY SD:/HELLO.P65 FD0:/HELLO.P65 /Y
+XSAVE SHELL SD:/SHELL.P65 /Y
+RECV SD:/HELLO.P65 00000057 /Y
+```
+
+Qualified DEL calls VFS DELETE (operation 8, flags zero). It supports
+regular files on SD, RAM and writable FAT12 root directories, including
+validated long names and their SFN aliases. It does not recursively delete
+directories. Bare DEL retains the legacy RAMDisk behavior.
+COPY, XSAVE and RECV are create-only unless /Y is explicitly supplied.
+Same-volume SD COPY is still unsupported; open files and protected media
+cannot be deleted. SD replacement is not atomic: a failed replacement can
+lose old contents and leave a partial file. RAM and FAT12 stage replacements;
+FAT12 is not journaled and interrupted metadata writes can leak clusters.
+Use updated kernel, SHELL.P65 and FAT12.P65. Existing PicoVGA SD DELETE support
+is sufficient.
+
 ### Studio uploader (original Studio)
 
 Use **Upload file...** or **Download file...**, select a VFS path, and
 select the PC file. These work over the existing internal emulator,
 serial hardware or TCP connection; **Upload program...** still uses
 XLOAD SERIAL for .P65 and the previous program loaders for other formats.
+Check **Overwrite target file (/Y)** before uploading to explicitly replace
+an existing file; the checkbox resets after each transfer.
 File transfers preserve raw bytes, do not auto-run, and are limited to
 64 MiB per file in Studio's host buffer. Downloads replace the local
 destination atomically only after EOT, success marker and valid exact

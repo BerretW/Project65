@@ -94,9 +94,9 @@ shell_recv:
     BNE @hex
     LDA (OS_ZP_OSPTR),Y
     jne _shell_bad_args
-    JSR _tok_next
-    jne _shell_bad_args
-    LDA #VFS_OPEN_WRITE|VFS_OPEN_CREATE
+    JSR shell_write_mode
+    jcs _shell_bad_args
+    LDA copy_flags
     STA copy_req+CP_FLAGS
     LDX #CP_OPEN
     JSR copy_call

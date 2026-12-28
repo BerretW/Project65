@@ -35,7 +35,7 @@
 .if P65_ENABLE_VFS
 .export sd_mounted, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
-.export _sd_write_block, sd_written
+.export _sd_write_block, sd_written, _sd_delete
 .importzp rd_dst
 .endif
 .endif
@@ -372,6 +372,10 @@ _sd_open:
     CMP #34
     BEQ @valid
     CMP #43
+.if P65_EXTERNAL_BASIC
+    BEQ @valid
+    CMP #46
+.endif
     BNE _sd_fail
 @valid:
     PHA
@@ -531,6 +535,15 @@ sd_new_file:
     SEC
 sd_return:
     RTS
+
+; ST_REMOVE (46) checks that the target is a regular file in PicoVGA.
+.if P65_EXTERNAL_BASIC
+_sd_delete:
+    LDA #46
+    JSR _sd_open
+    BCS sd_return
+    JMP _sd_close
+.endif
 
 _sd_replace:
     LDA #46

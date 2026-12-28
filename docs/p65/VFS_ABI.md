@@ -495,7 +495,10 @@ Recoverable FAT write errors trigger best-effort rollback; a persistent
 I/O error, disk swap or power failure may leave leaked clusters or
 divergent mirrors. This is not a journaled filesystem. Back up the disk,
 use a disposable disk for hardware acceptance, and close before swapping.
-No subdirectories, deletion, rename, formatting, automatic repair,
+Root DELETE refuses open files and protected media, marks the SFN deleted
+first, removes validated LFN slots, then frees the chain in both FATs.
+An interrupted delete can leak clusters; it is not journaled.
+No subdirectories, rename, formatting, automatic repair,
 media-swap detection or arbitrary Unicode paths. Dates for newly created
 entries default to 1980-01-01 (no RTC).
 
@@ -583,8 +586,10 @@ added relative to the preceding modular kernel).
 COPY is a kernel shell client independent of BASIC. It opens the source
 READ and the destination WRITE|CREATE, then streams bounded 128-byte chunks
 between them until EOF. Short successful reads are accepted. It closes the
-source before committing the destination. It never requests TRUNCATE; an
-existing destination returns $06. Exactly two paths are required; optional
+source before committing the destination. Legacy ROM COPY never requests
+TRUNCATE; external SHELL.P65 accepts an optional final /Y for explicit
+replacement. Without /Y, an existing destination returns $06. Two paths
+are required; optional
 paired quotes allow spaces where the provider supports them. The 63-character
 shell input limit applies to the whole command. Bare names select RAM, not SD.
 
@@ -670,7 +675,10 @@ applications (section 3.1b). Do not
 assume RAM binary BASIC files and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
 Generic COPY and qualified DIR are implemented independently of BASIC;
-STAT, DELETE and RENAME remain future work.
+DELETE (operation 8, path, flags zero) is available on SD, RAM and writable
+FAT12 root files. External providers may implement DELETE without allocating
+a handle. The external shell exposes qualified DEL; bare DEL remains legacy
+RAMDisk. STAT and RENAME remain future work.
 
 ## 6. Implementation and acceptance gates
 
@@ -683,7 +691,7 @@ STAT, DELETE and RENAME remain future work.
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,
    dependency rejection and bank restoration.
-5. E: generic COPY and qualified DIR (implemented), DEL, RENAME, STAT and external utilities.
+5. E: generic COPY and qualified DIR (implemented); VFS DELETE and external-shell DEL implemented; RENAME, STAT and further external utilities pending.
 
 CI reports actual free ROM in A (standard), B (compact EXRAM), C (EXRAM+VFS)
 and D (all options), including separately the main ROM gap and jump-table

@@ -360,6 +360,9 @@ provider_open:
     JSR pv_match
     jcs pv_missing
     STX pv_index
+    LDA vfs_op
+    CMP #VFS_OP_DELETE
+    BEQ @path_only
     JSR _fd_alloc
     jcs ebusy
     LDX fd_tmp
@@ -375,6 +378,11 @@ provider_open:
     INY
     LDA vfs_hdr+VFS_REQ_FLAGS
     STA (fio_ptr),Y
+    BRA @prepare
+@path_only:
+    JSR pv_volume_pinned
+    jcs ebusy
+@prepare:
     JSR pv_copy_request
     LDA pv_req+VFS_REQ_PATH
     CLC
@@ -386,6 +394,8 @@ provider_open:
     STZ pv_req+VFS_REQ_FD
     LDA vfs_op
     STA pv_op
+    CMP #VFS_OP_DELETE
+    BEQ @direct
     JSR pv_invoke
     PHP
     PHA
@@ -407,6 +417,8 @@ provider_open:
     STA (fio_ptr)
     PLA
     JMP fail
+@direct:
+    JMP pv_invoke
 
 ; Initialise private request without leaking caller-reserved fields.
 pv_clear_request:

@@ -1,6 +1,7 @@
 ; Foreground COPY client of OS_VFS. No native device-specific branches.
 ; Two paths in the shell's 63-character line; quotes permit spaces.
-; Never request TRUNCATE. Do not publish a transactional destination
+; External shell permits explicit /Y (TRUNCATE); legacy COPY is create-only.
+; Do not publish a transactional destination
 ; until EOF and successful CLOSE of the source.
 ;
 ; Local offsets mirror kernel_api.inc (which clashes with io.inc65 here).
@@ -26,6 +27,9 @@ copy_path:  .res 2
 copy_start: .res 1
 copy_quote: .res 1
 copy_buf:   .res CP_CHUNK
+.ifdef SHELL_FILE_REPLACE
+copy_flags: .res 1
+.endif
 
 .segment "CODE"
 _cmd_copy:
@@ -44,8 +48,13 @@ _cmd_copy:
     jcs _shell_bad_args
     STA copy_path
     STY copy_path+1
+    .ifdef SHELL_FILE_REPLACE
+    JSR shell_write_mode
+    jcs _shell_bad_args
+    .else
     JSR _tok_next
     jne _shell_bad_args
+    .endif
     LDA #1                 ; READ
     STA copy_req+CP_FLAGS
     LDX #CP_OPEN
@@ -57,7 +66,11 @@ _cmd_copy:
     STA copy_req+CP_PATH
     LDA copy_path+1
     STA copy_req+CP_PATH+1
+    .ifdef SHELL_FILE_REPLACE
+    LDA copy_flags
+    .else
     LDA #6                 ; WRITE | CREATE, never TRUNCATE
+    .endif
     STA copy_req+CP_FLAGS
     LDX #CP_OPEN
     JSR copy_call

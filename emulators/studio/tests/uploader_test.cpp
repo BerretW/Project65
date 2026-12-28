@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
                 else if (data == QByteArray(1, '\x04')) response = "\x06" "?MISSING IFACE\r\n> ";
                 else if (data.size() == 133) response = "\x06";
             } else if (device == Device::FileUpload) {
-                if (data == "RECV \"SD:/RAW.BIN\" 00000081\r") response = "RECV \"SD:/RAW.BIN\" 00000081\r\nFILE RECV 00000081\r\nC";
+                if (data == "RECV \"SD:/RAW.BIN\" 00000081\r" || data == "RECV \"SD:/RAW.BIN\" 00000081 /Y\r") response = data + "\nFILE RECV 00000081\r\nC";
                 else if (data == QByteArray(1, '\x04')) response = "\x06" "FILE RECEIVED\r\n> ";
                 else if (data.size() == 133) response = ++frames == 1 ? "\x15" : "\x06";
             } else if (device == Device::FileRejected) {
@@ -182,6 +182,10 @@ int main(int argc, char** argv) {
                 sent.mid(filePrefix+133, 133) == sent.mid(filePrefix, 133) &&
                 sent.mid(filePrefix+266, 133) == fileFrame(2, raw.mid(128)) &&
                 sent.endsWith('\x04'), "file upload preserves exact binary and sequence");
+        done = false; sent.clear(); frames = 0;
+        require(uploader.startFileUpload(rawPath, "SD:/RAW.BIN", true) &&
+                waitFor([&] { return done; }) && success && frames == 3 &&
+                sent.startsWith("RECV \"SD:/RAW.BIN\" 00000081 /Y\r"), "explicit overwrite upload");
         done = false; sent.clear(); device = Device::FileRejected;
         require(uploader.startFileUpload(rawPath, "SD:/RAW.BIN") &&
                 waitFor([&] { return done; }) && !success && result.contains("?VFS 06"), "existing target refused");

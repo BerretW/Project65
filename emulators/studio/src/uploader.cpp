@@ -57,6 +57,7 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     upload_(new QPushButton("Upload program...")), cancel_(new QPushButton("Cancel upload")),
     fileUpload_(new QPushButton("Upload file...")), fileDownload_(new QPushButton("Download file...")),
     autoRun_(new QCheckBox("Run after LOAD (RAMDisk up to 7920 bytes, GO for larger games)")),
+    overwriteFile_(new QCheckBox("Overwrite target file (/Y)")),
     status_(new QLabel),
     progress_(new QProgressBar), serial_(new QSerialPort(this)),
     tcp_(new QTcpSocket(this)), timer_(new QTimer(this)), pump_(new QTimer(this)) {
@@ -93,6 +94,8 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
     fileDownload_->setObjectName("downloadFile");
     storage->addWidget(fileUpload_);
     storage->addWidget(fileDownload_);
+    overwriteFile_->setObjectName("overwriteFile");
+    storage->addWidget(overwriteFile_);
     layout->addLayout(storage);
     basicMode_->addItems({"BASIC: convert to RAMDisk from shell", "BASIC: enter text at BASIC prompt"});
     basicMode_->setObjectName("basicUploadMode");
@@ -129,7 +132,7 @@ Uploader::Uploader(QWidget* parent) : QWidget(parent),
         bool ok = false;
         const auto target = QInputDialog::getText(this, "Target file", "VFS path:",
             QLineEdit::Normal, "SD:/" + QFileInfo(path).fileName().toUpper(), &ok);
-        if (ok) startFileUpload(path, target);
+        if (ok) startFileUpload(path, target, overwriteFile_->isChecked());
     });
     connect(fileDownload_, &QPushButton::clicked, this, [this] {
         bool ok = false;
@@ -267,6 +270,8 @@ void Uploader::finish(bool success, const QString& text) {
     timer_->stop(); pump_->stop();
     stage_ = Stage::Idle;
     fileUploadMode_ = false;
+    overwriteFile_->setChecked(false);
+    overwriteFile_->setEnabled(true);
     fileUpload_->setEnabled(true);
     fileDownload_->setEnabled(true);
     mode_->setEnabled(true);
@@ -286,13 +291,14 @@ void Uploader::progress() {
 void Uploader::lockTransfer() {
     mode_->setEnabled(false); basicMode_->setEnabled(false); autoRun_->setEnabled(false);
     upload_->setEnabled(false); fileUpload_->setEnabled(false); fileDownload_->setEnabled(false);
+    overwriteFile_->setEnabled(false);
     cancel_->setEnabled(true); progress_->setRange(0, 100); progress_->setValue(0);
     timer_->start(30000);
 }
 void Uploader::abortFile(const QString& text) {
     if (send(QByteArray(2, '\x18'))) finish(false, text);
 }
-bool Uploader::startFileUpload(const QString& path, const QString& target) {
+bool Uploader::startFileUpload(const QString& path, const QString& target, bool overwrite) {
     if (stage_ != Stage::Idle || !connected()) { emit message("Connect to an idle target first."); return false; }
     const auto name = quotedPath(target);
     QFile file(path);
@@ -303,7 +309,8 @@ bool Uploader::startFileUpload(const QString& path, const QString& target) {
     if (file.error() != QFileDevice::NoError || bytes.size() != file.size() || bytes.size() > fileLimit) {
         emit message("Could not read the entire file."); return false;
     }
-    const auto command = "RECV " + name + " " + QByteArray::number(static_cast<qulonglong>(bytes.size()), 16).rightJustified(8, '0').toUpper();
+    auto command = "RECV " + name + " " + QByteArray::number(static_cast<qulonglong>(bytes.size()), 16).rightJustified(8, '0').toUpper();
+    if (overwrite) command += " /Y";
     if (command.size() > 63) { emit message("VFS command exceeds 63 characters."); return false; }
     pending_.clear(); payload_ = bytes; offset_ = 0; p65Retries_ = 0; p65Eot_ = false;
     fileUploadMode_ = true;

@@ -79,9 +79,11 @@ dispatch:
 
 perform:
     lda operation
-    beq open
+    jeq open
     cmp #VFS_OP_OPENDIR
     jeq opendir
+    cmp #VFS_OP_DELETE
+    jeq delete_path
     lda active
     jeq badfd
     lda (PTR)
@@ -153,6 +155,13 @@ open:
     cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE)
     beq open_path
     jmp invalid
+delete_path:
+    ldy #VFS_REQ_FLAGS
+    lda (PTR),y
+    jne invalid
+    lda #VFS_OPEN_TRUNCATE
+    sta open_flags
+    bra open_path
 opendir:
     ldy #VFS_REQ_FLAGS
     lda (PTR),y

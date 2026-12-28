@@ -222,6 +222,7 @@ VFS_OP_READ       = 2
 VFS_OP_WRITE      = 3
 VFS_OP_OPENDIR    = 5
 VFS_OP_READDIR    = 6
+VFS_OP_DELETE     = 8     ; file path, flags=0; no descriptor allocated
 VFS_DIRENT_SIZE   = 102
 VFS_DIRENT_ATTR   = 0
 VFS_DIRENT_LEN    = 1

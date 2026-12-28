@@ -3,6 +3,9 @@
 ; ABORT before CLOSE leaves the directory/FAT untouched. CLOSE I/O failure
 ; is not atomic across physical sectors; refuse further writes on this handle.
 writer_new:
+    lda operation
+    cmp #VFS_OP_DELETE
+    jeq not_found
     lda open_flags
     cmp #VFS_OPEN_READ
     jeq not_found
@@ -57,6 +60,16 @@ writer_existing:
     lda #1
     sta replacing
     sta slots
+    lda operation
+    cmp #VFS_OP_DELETE
+    bne :+
+    ; Only erase LFN entries that are validated against this exact SFN.
+    stz slot_check
+    jsr lfn_valid
+    bcs :+
+    lda lfn_slots
+    sta slot_check
+:
     lda dir_index
     sta slot_start
     ldy #31
@@ -106,6 +119,9 @@ writer_open:
     beq @ready
     jsr validate_old
     jcs error
+    lda operation
+    cmp #VFS_OP_DELETE
+    jeq delete_entry
 @ready:
     stz write_first
     stz write_first+1
@@ -892,6 +908,52 @@ finish_write:
 @fail:
     sta failed
     jmp error
+
+ ; Delete in safe ordering: hide the SFN first, then validated LFN slots,
+; then reclaim the old chain in both FAT copies. On a failure after the
+; SFN write the file is gone but clusters may leak; never expose a freed chain.
+delete_entry:
+    jsr validate_target
+    jcs error
+    lda #$E5
+    sta (PTR)
+    jsr sector_write
+    jcs error
+    lda slot_check
+    beq @free
+    stz lfn_emit
+@next:
+    dec dir_index
+    inc lfn_emit
+    jsr root_uncached
+    jcs error
+    ldy #11
+    lda (PTR),y
+    cmp #$0F
+    jne corrupt
+    ldy #13
+    lda (PTR),y
+    cmp lfn_sum
+    jne corrupt
+    lda lfn_emit
+    cmp slot_check
+    bne :+
+    ora #$40
+:
+    cmp (PTR)
+    jne corrupt
+    lda #$E5
+    sta (PTR)
+    jsr sector_write
+    jcs error
+    lda lfn_emit
+    cmp slot_check
+    bne @next
+@free:
+    jsr free_old
+    jsr commit_fat
+    jcs error
+    jmp ok
 
 free_old:
     lda old_first

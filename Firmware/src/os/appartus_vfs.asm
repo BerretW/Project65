@@ -21,8 +21,10 @@
 .import _sd_open, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
 .import _rdw_open, _rdw_write, _rd_dir_next, _rd_check, _rd_name_valid
+.import _rd_find, _rd_del
+.importzp MSG_BUSY, MSG_NOTFOUND
 .import _sd_readdir
-.import _sd_create, _sd_replace, _sd_close, _sd_write_block, sd_written, _fd_abort
+.import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written, _fd_abort
 .endif
 .endif
 .if (.not P65_ENABLE_VFS) .and P65_ENABLE_EXRAM
@@ -103,6 +105,8 @@ _vfs:
     jeq vfs_opendir
     CPX #VFS_OP_READDIR - VFS_OP_READ
     jeq vfs_read
+    CPX #VFS_OP_DELETE - VFS_OP_READ
+    jeq vfs_delete
     .endif
     CPX #VFS_OP_ABORT - VFS_OP_READ
     BEQ vfs_close               ; read-only: nothing to discard
@@ -208,6 +212,47 @@ vfs_open:
     LDA #VFS_ERR_UNSUPPORTED
 .endif
     BRA fail
+ .if P65_EXTERNAL_BASIC
+vfs_delete:
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    jne einval
+    LDA vfs_hdr+VFS_REQ_PATH
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_PATH+1
+    STA os_ptr+1
+    JSR _vfs_path
+    BCC @native
+    CMP #VFS_ERR_VOLUME
+    jeq provider_open
+    JMP fail
+@native:
+    CMP #VOL_SD
+    BEQ @sd
+    JSR _rd_find
+    BCS @ram_error
+    JSR _rd_del
+    BCC @ok
+@ram_error:
+    LDA #VFS_ERR_NOT_FOUND
+    CPX #MSG_NOTFOUND
+    BEQ @error
+    LDA #VFS_ERR_BUSY
+    CPX #MSG_BUSY
+    BEQ @error
+    LDA #VFS_ERR_CORRUPT
+@error:
+    JMP fail
+@sd:
+    LDA #$FF
+    STA sd_fat
+    LDX vfs_len
+    JSR _sd_delete
+    jcs sd_error
+@ok:
+    LDA #0
+    CLC
+    RTS
+.endif
 vfs_open_path:
     LDA vfs_hdr+VFS_REQ_PATH
     STA os_ptr
@@ -323,6 +368,10 @@ sd_errors:
     .byte 4, VFS_ERR_NOT_FOUND      ; FR_NO_FILE
     .byte 5, VFS_ERR_NOT_FOUND      ; FR_NO_PATH
     .byte 6, VFS_ERR_INVALID        ; FR_INVALID_NAME
+    .if P65_EXTERNAL_BASIC
+    .byte 7, VFS_ERR_READ_ONLY
+    .byte 10, VFS_ERR_READ_ONLY
+    .endif
     .byte 13, VFS_ERR_CORRUPT       ; FR_NO_FILESYSTEM
     .byte $41, VFS_ERR_VOLUME       ; no SD card interface
     .byte $43, VFS_ERR_BUSY
