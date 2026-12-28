@@ -23,7 +23,7 @@ def format_request(m, label, answer, expected):
             break
         result += m.output(2000000)
     assert expected in result and result.endswith(b'> '), result
-    assert m.read(0xC0E2, 1) == b'\x0c'
+    assert m.read(0xC0E2, 1) == b'\x04'
     return result
 
 
@@ -35,6 +35,7 @@ def test(cli, rom, examples):
         try:
             m.command('fdc on')
             load(m,(examples/'FDC.P65').read_bytes())
+            assert m.read(0xC0E2, 1) == b'\x04', 'FDC must initialize with IRQ masked'
             load(m,(examples/'FAT12.P65').read_bytes())
             for profile in PROFILES:
                 name,total,spt,spc,root,fats,media = profile
@@ -113,7 +114,7 @@ def test(cli, rom, examples):
                 m.shell('XDEL FAT12',b'EXRAM OK')
                 print(name,'FORMAT PASS',flush=True)
             m.shell('FORMAT FD0: BAD',b'?')
-            assert m.read(0xC0E2,1)==b'\x0c'
+            assert m.read(0xC0E2,1)==b'\x04'
         finally:
             m.close()
     print('UNIVERSAL FDC PASS')

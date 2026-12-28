@@ -35,12 +35,12 @@ def test(cli, rom, examples):
                 assert (b'DOUBLE STEP LIKELY' if driver == 'FDC360HD' else b'SINGLE STEP LIKELY') in result, result
                 m.command(f'fdc save {path}')
                 assert path.read_bytes() == image
-                assert m.read(0xC0E2, 1) == b'\x0c'
+                assert m.read(0xC0E2, 1) == b'\x04'
             m.command('fdc eject')
             m.command('fdc double-step 0')
             result = m.shell('XRUN FDCINFO', b'FDCINFO DONE')
             assert b'NO READABLE IDS' in result, result
-            assert m.read(0xC0E2, 1) == b'\x0c'
+            assert m.read(0xC0E2, 1) == b'\x04'
             load(m, (examples/'FDC.P65').read_bytes())
             m.shell('XRUN FDCINFO', b'FDCINFO DONE')
             m.shell('FDCINFO', b'FDCINFO DONE')

@@ -69,8 +69,10 @@ Nový kernel s externím BASICem nabízí volitelné ABI `IRQD` (viz
 T1, u registrovaného zdroje zamaskuje jeho místní IRQ a uloží příznak.
 Ovladač vyzvedne příznak přes `OS_IRQ_TAKE`, obslouží příčinu a případně
 znovu povolí zdroj. Registrace patří modulu a ruší se při jeho odstranění.
-FDC.P65 registruje IRQ6 na PC8477 DOR `$C0E2`, bit 3 (PC-AT režim);
-reset a mechanické operace mohou vyvolat IRQ, FIFO zůstává obsluhováno pollingem.
+FDC.P65 zatím IRQ6 neregistruje: PC8477 DOR `$C0E2`, bit 3 zůstává
+vypnutý (PC-AT režim). Reset, mechanické operace i FIFO jsou obsluhovány
+pollingem nezávisle na IRQD. Před povolením IRQ6 je nutné ověřit skutečné
+zapojení enkodéru a potvrzení zdroje na HW.
 IRQ0 (ACIA) zůstává polled, IRQ7 nelze rozlišit od neaktivního vstupu,
 a neregistrovaný aktivní zdroj může stále zablokovat CPU. Nepovoluj jej.
 VIA T1 je vyhrazený kernelu. Pouhé čtení `$C020` nepotvrzuje zdroj.
