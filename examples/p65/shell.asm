@@ -128,7 +128,7 @@ shell_del:
     INX
     BRA @scan
 @path:
-    LDX #CP_REQ_SIZE-1
+    LDX #VFS_REQ_SIZE-1
 @clear:
     STZ copy_req,X
     DEX
@@ -137,8 +137,8 @@ shell_del:
     STZ copy_dst
     JSR copy_arg
     jcs _shell_bad_args
-    STA copy_req+CP_PATH
-    STY copy_req+CP_PATH+1
+    STA copy_req+VFS_REQ_PATH
+    STY copy_req+VFS_REQ_PATH+1
     JSR _tok_next
     jne _shell_bad_args
     LDX #VFS_OP_DELETE
@@ -149,7 +149,7 @@ shell_del:
     JMP shell_print
 
 shell_stat:
-    LDX #CP_REQ_SIZE-1
+    LDX #VFS_REQ_SIZE-1
 :
     STZ copy_req,X
     DEX
@@ -158,20 +158,20 @@ shell_stat:
     STZ copy_dst
     JSR copy_arg
     jcs _shell_bad_args
-    STA copy_req+CP_PATH
-    STY copy_req+CP_PATH+1
+    STA copy_req+VFS_REQ_PATH
+    STY copy_req+VFS_REQ_PATH+1
     JSR _tok_next
     jne _shell_bad_args
     LDA #<copy_buf
-    STA copy_req+CP_BUFFER
+    STA copy_req+VFS_REQ_BUFFER
     LDA #>copy_buf
-    STA copy_req+CP_BUFFER+1
+    STA copy_req+VFS_REQ_BUFFER+1
     LDA #VFS_DIRENT_SIZE
-    STA copy_req+CP_COUNT
+    STA copy_req+VFS_REQ_COUNT
     LDX #VFS_OP_STAT
     JSR copy_call
     jcs copy_fail
-    LDA copy_req+CP_DONE
+    LDA copy_req+VFS_REQ_DONE
     CMP #VFS_DIRENT_SIZE
     BNE @bad
     LDA copy_buf
