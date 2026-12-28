@@ -305,6 +305,10 @@ classify_sector_error:
     rts
 
 timeout:
+    lda  fmt_phase
+    beq  :+
+    jsr  fmt_capture            ; preserve evidence before resetting hardware
+:
     jsr  reset_controller
     lda  #BLK_ERR_TIMEOUT
     sec

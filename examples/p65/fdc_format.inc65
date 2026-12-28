@@ -29,6 +29,7 @@ control_call:
 @finish:
     php
     pha
+    stz fmt_phase
     jsr motor_off
     pla
     plp
@@ -100,6 +101,13 @@ format_disk:
     rts
 :
     stz detected
+    stz fmt_captured
+    stz format_cyl
+    stz format_head
+    stz lba
+    stz lba+1
+    lda #1                     ; controller setup
+    sta fmt_phase
     ldx format_profile
     jsr select_profile
     jsr reset_controller
@@ -107,6 +115,8 @@ format_disk:
     jsr prepare
     jcs @failed
     ; Check the drive's physical write-protect sensor before issuing a write.
+    lda #2
+    sta fmt_phase
     lda #$04
     jsr send
     jcs @failed
@@ -120,6 +130,8 @@ format_disk:
     lda #BLK_ERR_PROTECTED
     jmp @failed
 :
+    lda #3                     ; seeking
+    sta fmt_phase
     stz command+1
     lda #1
     sta command+2
@@ -135,6 +147,8 @@ format_disk:
 :
     stz format_cyl
 @track:
+    lda #3
+    sta fmt_phase
     lda dir_supported
     beq :+
     lda FDC_CCR
@@ -148,6 +162,8 @@ format_disk:
     jsr seek
     jcs @failed
     stz format_head
+    lda #4                     ; FORMAT TRACK
+    sta fmt_phase
     jsr format_track
     jcs @failed
     lda #4
@@ -166,11 +182,16 @@ format_disk:
     jsr format_filesystem
     bcs @failed
     ; Re-probe instead of trusting the selected geometry.
+    lda #9
+    sta fmt_phase
     jsr detect_profile
     bcs @failed
     lda selected_profile
     cmp format_profile
-    bne @invalid
+    beq :+
+    lda #BLK_ERR_REQUEST
+    bra @failed
+:
     OS_PRINTLN fmt_done
     clc
     rts
@@ -178,6 +199,7 @@ format_disk:
     lda #BLK_ERR_TIMEOUT
 @failed:
     pha
+    jsr fmt_capture
     stz detected
     jsr reset_controller
     OS_PRINTLN fmt_failed
@@ -185,6 +207,7 @@ format_disk:
     pha
     jsr ROM_PRTBYTE
     jsr ROM_PUTNL
+    jsr fmt_print_diag
     pla
     sec
     rts
@@ -358,10 +381,14 @@ format_filesystem:
     sta media_buf+1
     sta media_buf+2
 @write:
+    lda #5                     ; FAT/root write (including seek)
+    sta fmt_phase
     jsr format_verify_change
     jcs @done
     jsr write_once
     jcs @done
+    lda #6                     ; FAT/root readback
+    sta fmt_phase
     jsr verify_metadata
     jcs @done
     inc lba
@@ -417,10 +444,14 @@ format_filesystem:
     lda #$AA
     sta media_buf+511
     stz lba
+    lda #7                     ; boot sector write
+    sta fmt_phase
     jsr format_verify_change
     bcs @done
     jsr write_once
     bcs @done
+    lda #8                     ; boot sector readback
+    sta fmt_phase
     jmp verify_metadata
 @done:
     rts
@@ -486,6 +517,88 @@ clear_media_buf:
     inx
     bne :-
     rts
+
+; Save the original MSR and most recent result bytes before controller reset.
+; Result bytes may be stale or partial on a timeout; never read FIFO here.
+fmt_capture:
+    lda fmt_captured
+    bne @done
+    lda FDC_MSR
+    sta fmt_diag_msr
+    ldx #6
+@copy:
+    lda status,x
+    sta fmt_diag_st,x
+    dex
+    bpl @copy
+    inc fmt_captured
+@done:
+    rts
+
+; Print only after execution has ended, never during FIFO transfers.
+fmt_print_diag:
+    OS_PRINT fmt_diag_phase_label
+    lda fmt_phase
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_track_label
+    lda format_cyl
+    jsr ROM_PRTBYTE
+    lda format_head
+    lsr a
+    lsr a
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_lba_label
+    lda lba+1
+    jsr ROM_PRTBYTE
+    lda lba
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_chs_label
+    lda command+2
+    jsr ROM_PRTBYTE
+    lda command+3
+    jsr ROM_PRTBYTE
+    lda command+4
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_seek_label
+    lda cylinder
+    jsr ROM_PRTBYTE
+    lda seek_target
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_msr_label
+    lda fmt_diag_msr
+    jsr ROM_PRTBYTE
+    jsr ROM_PUTNL
+    OS_PRINT fmt_diag_st_label
+    ; ROM printing can clobber X/Y; print each byte explicitly.
+    lda fmt_diag_st
+    jsr ROM_PRTBYTE
+    lda fmt_diag_st+1
+    jsr ROM_PRTBYTE
+    lda fmt_diag_st+2
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_id_label
+    lda fmt_diag_st+3
+    jsr ROM_PRTBYTE
+    lda fmt_diag_st+4
+    jsr ROM_PRTBYTE
+    lda fmt_diag_st+5
+    jsr ROM_PRTBYTE
+    lda fmt_diag_st+6
+    jsr ROM_PRTBYTE
+    jmp ROM_PUTNL
+
+fmt_diag_phase_label: .asciiz "FORMAT DIAG PHASE="
+fmt_diag_track_label: .asciiz " TRACK(CH)="
+fmt_diag_lba_label: .asciiz " LBA="
+fmt_diag_chs_label: .asciiz " CMD(CHR)="
+fmt_diag_seek_label: .asciiz " SEEK(FROM/TO)="
+fmt_diag_msr_label: .asciiz " MSR="
+fmt_diag_st_label: .asciiz "LAST ST0/1/2="
+fmt_diag_id_label: .asciiz " CHRN="
+fmt_phase: .byte 0
+fmt_captured: .byte 0
+fmt_diag_msr: .byte 0
+fmt_diag_st: .res 7
 
 boot_prefix: .byte $EB,$3C,$90,"P65 FAT "
 boot_label: .byte "NO NAME    FAT12   "

@@ -82,12 +82,15 @@ def test(cli, rom, examples):
                     m.command(f'fdc save {path}')
                     assert path.read_bytes()==image
                     m.command('fdc wp 1')
-                    format_request(m,label,b'Y',b'ERROR 07')
+                    result = format_request(m,label,b'Y',b'ERROR 07')
+                    assert b'FORMAT DIAG PHASE=02' in result, result
+                    assert b' MSR=' in result and b'LAST ST0/1/2=' in result, result
                     m.command(f'fdc save {path}')
                     assert path.read_bytes()==image
                     m.command('fdc wp 0')
                     m.command('fdc fail-write 0 1')
-                    format_request(m,label,b'Y',b'FORMAT FAILED')
+                    result = format_request(m,label,b'Y',b'FORMAT FAILED')
+                    assert b'FORMAT DIAG PHASE=04' in result, result
                     m.command(f'fdc save {path}')
                     assert path.read_bytes()==image
                 format_request(m,label,b'Y',b'FORMAT FD0 OK')

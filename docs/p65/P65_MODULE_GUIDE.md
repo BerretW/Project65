@@ -248,7 +248,7 @@ The driver issues MFM FORMAT TRACK ($4D), supplying CHRN for every sector
 of each head/cylinder, filling with E5. It constructs both FATs and the
 empty root, writes the boot sector last, reads each metadata sector back,
 then re-detects the geometry. A failed operation may leave a partially
-formatted disk; no automatic retry is attempted. This is not a full
+formatted disk; no automatic retry is attempted. On failure, `FORMAT DIAG` reports hexadecimal phase (01 setup, 02 write-protect check, 03 seek, 04 track format, 05 FAT/root write, 06 FAT/root readback, 07 boot write, 08 boot readback, 09 re-probe), last track/head, LBA and command CHR, cached/target cylinder and MSR captured before reset. `LAST ST0/1/2` and CHRN are the last result bytes and may be stale or partial after a timeout. This is not a full
 surface scan. The standalone `FORMAT` command with no arguments still
 formats RAMDisk only.
 
