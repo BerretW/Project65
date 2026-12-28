@@ -5,6 +5,7 @@
 .include "kernel_api.inc"
 
 REQUEST     = $1800             ; fixed RAM below BASIC
+RETURN_BANK = $18FF             ; fixed RAM, valid across EXRAM switches
 SUM_CODE    = $1900
 BUF_A       = $1A00
 BUF_B       = $1C00
@@ -356,6 +357,10 @@ sum_modules:
 
 ; Copied to SUM_CODE: A = bank, adds its 16 KiB to SUM. Position independent.
 sum_bank:
+    pha
+    lda  own_bank              ; still mapped to FDCTEST here
+    sta  RETURN_BANK
+    pla
     jsr  OS_EXRAM_SELECT
     stz  PTR
     lda  #$80
@@ -375,7 +380,7 @@ sum_bank:
     lda  PTR+1
     cmp  #$C0
     bne  @byte
-    lda  own_bank
+    lda  RETURN_BANK
     jmp  OS_EXRAM_SELECT        ; returns into the module's bank
 sum_end:
 

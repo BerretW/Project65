@@ -74,6 +74,10 @@ def test(cli, rom, examples):
             assert m.open('FD0:/VFSFIX.BIN') == -VOLUME
             load(m,(examples/'FDC.P65').read_bytes())
             load(m,image)
+            # FDCTEST must return to its own bank after checksumming FAT12.
+            load(m,(examples/'FDCTEST.P65').read_bytes())
+            m.shell('XRUN FDCTEST',b'FDCTEST PASSED')
+            m.shell('XDEL FDCTEST',b'EXRAM OK')
             m.shell('XDEL FDC',b'?IN USE')
             m.shell('XBANK 7',b'EXRAM OK')
             assert m.call(15)==(INVALID,1)  # shell cannot borrow provider workspace

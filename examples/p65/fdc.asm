@@ -264,6 +264,9 @@ read_sector:
 @again:
     jsr  prepare
     bcs  @done
+    lda  command
+    cmp  #$45
+    beq  @write
     jsr  read_once
     bcc  @done
     cmp  #BLK_ERR_READ
@@ -276,6 +279,8 @@ read_sector:
     sec
 @done:
     rts
+@write:
+    jmp  write_once
 
 read_once:
     jsr  chs
@@ -292,23 +297,14 @@ read_once:
     lda  buffer
     sta  @store0+1
     sta  @store1+1
-    sta  @load0+1
-    sta  @load1+1
     lda  buffer+1
     sta  @store0+2
-    sta  @load0+2
     inc  a
     sta  @store1+2
-    sta  @load1+2
     jsr  wait_long
     jcs  @no_data
     cmp  #$C0
-    jeq  @results               ; the command failed before any data
-    cmp  #$A0
-    jeq  @write_begin
-    lda  command
-    cmp  #$46
-    jne  timeout
+    beq  @results               ; the command failed before any data
     php
     sei                         ; a sector arrives in about 8 ms
     ldx  #0
@@ -320,10 +316,10 @@ read_once:
     cmp  #$E0
     beq  @byte0
     cmp  #$C0
-    jeq  @short
+    beq  @short
     dey
     bne  @wait0
-    jmp  @short
+    bra  @short
 @byte0:
     lda  FDC_FIFO
 @store0:
@@ -338,61 +334,16 @@ read_once:
     cmp  #$E0
     beq  @byte1
     cmp  #$C0
-    jeq  @short
+    beq  @short
     dey
     bne  @wait1
-    jmp  @short
+    bra  @short
 @byte1:
     lda  FDC_FIFO
 @store1:
     sta  $FFFF,x
     inx
     bne  @page1
-    bra  @complete
-@write_begin:
-    lda  command
-    cmp  #$45
-    jne  timeout
-    php
-    sei
-    ldx  #0
-@write0:
-    ldy  #0
-@waitw0:
-    lda  FDC_MSR
-    and  #$E0
-    cmp  #$A0
-    beq  @bytew0
-    cmp  #$C0
-    jeq  @short
-    dey
-    bne  @waitw0
-    jmp  @short
-@bytew0:
-@load0:
-    lda  $FFFF,x
-    sta  FDC_FIFO
-    inx
-    bne  @write0
-@write1:
-    ldy  #0
-@waitw1:
-    lda  FDC_MSR
-    and  #$E0
-    cmp  #$A0
-    beq  @bytew1
-    cmp  #$C0
-    jeq  @short
-    dey
-    bne  @waitw1
-    jmp  @short
-@bytew1:
-@load1:
-    lda  $FFFF,x
-    sta  FDC_FIFO
-    inx
-    bne  @write1
-@complete:
     plp
     jsr  fdc_results
     jcs  timeout
@@ -423,20 +374,6 @@ read_once:
     jsr  fdc_results
     jcs  timeout
 @bad:
-    lda  command
-    cmp  #$45
-    bne  @read_bad
-    lda  status+1
-    and  #$02
-    beq  @write_bad
-    lda  #BLK_ERR_PROTECTED
-    sec
-    rts
-@write_bad:
-    lda  #BLK_ERR_WRITE
-    sec
-    rts
-@read_bad:
     lda  #BLK_ERR_READ
     sec
     rts
@@ -452,7 +389,7 @@ read_once:
     rts
 
 ; Wait up to about 1.5 s at 4 MHz for the execution or result phase.
-; C=0: A = MSR & $E0, read/write execution or result. Preserves X.
+; C=0: A = MSR & $E0. Preserves X.
 wait_long:
     lda  #5
     sta  TIMEOUT_HI
@@ -463,6 +400,143 @@ wait_long:
     and  #$E0
     cmp  #$E0
     beq  @done
+    cmp  #$C0
+    beq  @done
+    dey
+    bne  @loop
+    dec  wait_mid
+    bne  @loop
+    dec  TIMEOUT_HI
+    bne  @loop
+    sec
+    rts
+@done:
+    clc
+    rts
+
+; Separate WRITE DATA path so the hardware-proven read timing and
+; READ ID/status wait state remain unchanged. No retry after a write error.
+write_once:
+    jsr  chs
+    jsr  seek
+    jcs  @done
+    lda  buffer
+    sta  @load0+1
+    sta  @load1+1
+    lda  buffer+1
+    sta  @load0+2
+    inc  a
+    sta  @load1+2
+    ldx  #0
+:
+    lda  command,x
+    jsr  send
+    jcs  @done
+    inx
+    cpx  #9
+    bne  :-
+    jsr  wait_write
+    jcs  @no_data
+    cmp  #$C0
+    beq  @results
+    php
+    sei
+    ldx  #0
+@page0:
+    ldy  #0
+@wait0:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @byte0
+    cmp  #$C0
+    beq  @short
+    dey
+    bne  @wait0
+    bra  @short
+@byte0:
+@load0:
+    lda  $FFFF,x
+    sta  FDC_FIFO
+    inx
+    bne  @page0
+@page1:
+    ldy  #0
+@wait1:
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$A0
+    beq  @byte1
+    cmp  #$C0
+    beq  @short
+    dey
+    bne  @wait1
+    bra  @short
+@byte1:
+@load1:
+    lda  $FFFF,x
+    sta  FDC_FIFO
+    inx
+    bne  @page1
+    plp
+    jsr  fdc_results
+    jcs  timeout
+    lda  status+2
+    bne  @bad
+    lda  status+1
+    and  #$7F
+    bne  @bad
+    lda  status
+    and  #$D8
+    beq  @ok
+    cmp  #$40
+    bne  @bad
+    lda  status+1
+    cmp  #$80
+    bne  @bad
+@ok:
+    clc
+@done:
+    rts
+@short:
+    plp
+    lda  FDC_MSR
+    and  #$E0
+    cmp  #$C0
+    jne  timeout
+@results:
+    jsr  fdc_results
+    jcs  timeout
+@bad:
+    lda  status+1
+    and  #$02
+    beq  @write_bad
+    lda  #BLK_ERR_PROTECTED
+    sec
+    rts
+@write_bad:
+    lda  #BLK_ERR_WRITE
+    sec
+    rts
+@no_data:
+    jsr  reset_controller
+    bcs  :+
+    lda  #BLK_ERR_NO_MEDIA
+    sec
+    rts
+:
+    lda  #BLK_ERR_TIMEOUT
+    sec
+    rts
+
+wait_write:
+    lda  #5
+    sta  TIMEOUT_HI
+    stz  wait_mid
+    ldy  #0
+@loop:
+    lda  FDC_MSR
+    and  #$E0
     cmp  #$A0
     beq  @done
     cmp  #$C0
