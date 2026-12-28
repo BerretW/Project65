@@ -332,14 +332,24 @@ def test_fdc_driver(machine, examples, work):
     lines(machine.command("XRUN FDCTEST", steps=4000000), "READ 0012 ERROR 05",
           "READ 0B3F OK", "FDCTEST FAILED")
     machine.studio.command("fdc fail 0 0")
+    # A missing requested sector with a readable ID is still a read error.
+    machine.studio.command("fdc fail-missing 18 3")
+    assert block(machine, 1, 18, 1, 0x40FF) == (1, 5)
+    machine.studio.command("fdc fail 0 0")
     machine.studio.command("fdc wp 1")
     lines(machine.command("XRUN FDCTEST", steps=4000000), "STATUS 07 MEDIA WRITE PROTECTED",
           "FDCTEST PASSED")
     machine.studio.command("fdc wp 0")
     machine.studio.command("fdc eject")
-    lines(machine.command("XRUN FDCTEST", steps=4000000), "STATUS 01 NO MEDIA",
-          "NO MEDIA READ 03", "FDCTEST PASSED")
-    assert machine.peek(DOR) == [MOTORS_OFF]
+    # The physical controller may return a result immediately instead of
+    # waiting forever for index pulses. Both forms mean unavailable media.
+    for mode in (0, 1, 2, 3):
+        machine.studio.command(f"fdc empty-mode {mode}")
+        lines(machine.command("XRUN FDCTEST", steps=4000000), "STATUS 01 NO MEDIA",
+              "NO MEDIA READ 03", "FDCTEST PASSED")
+        assert block(machine, 2, 17, 1, 0x40FF) == (1, 3)
+        assert machine.peek(DOR) == [MOTORS_OFF]
+    machine.studio.command("fdc empty-mode 0")
     machine.command("XDEL ALL")
 
 

@@ -86,7 +86,6 @@ void Fdc82077::write(std::uint16_t reg, std::uint8_t value) {
 }
 
 void Fdc82077::execute() {
-    const bool motor = dor_ & dorMotor0;
     switch (command_[0]) {
     case 0x08:                          // SENSE INTERRUPT STATUS
         if (pending_) {
@@ -105,7 +104,7 @@ void Fdc82077::execute() {
                                              | (cylinder_ ? 0 : 0x10) | (command_[1] & 7))};
         break;
     case 0x4a:
-        if (image_.empty() || !motor) { hung_ = true; break; }
+        if (unavailable(command_[1], cylinder_, (command_[1] >> 2) & 1, 1, 2)) break;
         result_ = {static_cast<std::uint8_t>(command_[1] & 7), 0, 0, cylinder_,
                    static_cast<std::uint8_t>((command_[1] >> 2) & 1), 1, 2};
         break;
@@ -116,10 +115,21 @@ void Fdc82077::execute() {
     }
 }
 
+bool Fdc82077::unavailable(std::uint8_t drive, std::uint8_t c, std::uint8_t h,
+                            std::uint8_t r, std::uint8_t n) {
+    if (!image_.empty() && (dor_ & dorMotor0)) return false;
+    if (emptyMode_ == 0) hung_ = true;
+    else result_ = {static_cast<std::uint8_t>(0x40 | (drive & 7) |
+                         (emptyMode_ == 2 ? 0x08 : 0)),
+                         static_cast<std::uint8_t>(emptyMode_ == 3 && command_[0] != 0x4a ? 0x20 : 0x04),
+                         0, c, h, r, n};
+    return true;
+}
+
 void Fdc82077::readData() {
-    if (image_.empty() || !(dor_ & dorMotor0)) { hung_ = true; return; }
     const std::uint8_t drive = command_[1], c = command_[2], h = command_[3],
                        r = command_[4], n = command_[5], eot = command_[6];
+    if (unavailable(drive,c,h,r,n)) return;
     const auto fail = [&](std::uint8_t st1, std::uint8_t st2) {
         result_ = {static_cast<std::uint8_t>(0x40 | (drive & 7)), st1, st2, c, h, r, n};
     };
@@ -130,6 +140,11 @@ void Fdc82077::readData() {
     }
     for (std::uint8_t sector = r; sector <= eot; ++sector) {
         const std::uint32_t lba = (c * 2u + h) * 18u + sector - 1;
+        if (faults_ && lba == faultLba_ && missingSector_) {
+            --faults_;
+            fail(0x04, 0);             // missing sector, READ ID still works
+            return;
+        }
         const std::size_t offset = std::size_t(lba) * 512;
         for (std::size_t i = 0; i < 512; ++i)
             data_.push_back(offset + i < image_.size() ? image_[offset + i] : 0);
@@ -143,9 +158,9 @@ void Fdc82077::readData() {
 }
 
 void Fdc82077::beginWrite() {
-    if (image_.empty() || !(dor_ & dorMotor0)) { hung_ = true; return; }
     const auto drive=command_[1], c=command_[2], h=command_[3],
                r=command_[4], n=command_[5], eot=command_[6];
+    if (unavailable(drive,c,h,r,n)) return;
     writeResult_ = {static_cast<std::uint8_t>(0x40 | (drive & 7)),0x80,0,c,h,r,n};
     if (writeProtected_) writeResult_[1] = 0x02;
     else if (c != cylinder_ || c>=80 || h>1 || h != ((drive>>2)&1) ||

@@ -106,7 +106,11 @@ def test(cli, rom, examples):
             m.shell('XRUN FATTEST',b'FATTEST PASS')
             assert hashlib.sha256(path.read_bytes()).digest()==digest
             m.command('fdc eject')
-            assert m.open('FD0:/VFSFIX.BIN')==-3
+            for mode in (0, 1, 2, 3):
+                m.command(f'fdc empty-mode {mode}')
+                assert m.open('FD0:/VFSFIX.BIN')==-3
+                m.shell('DIR FD0:/',b'?VFS 03')
+            m.command('fdc empty-mode 0')
             # Verify chain failures: loop, free, premature EOF, bad cluster.
             for link in (341, 0, 0xfff, 0xff7):
                 path.write_bytes(floppy(payload,corrupt=link))

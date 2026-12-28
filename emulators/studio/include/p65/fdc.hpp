@@ -8,8 +8,8 @@
 namespace p65 {
 
 // Minimal polled, non-DMA 82077AA with one 1.44 MB drive 0 at $C0E0-$C0E7.
-// Data is delivered without rotation delays. Without a disk, READ ID
-// and READ DATA never finish, as on hardware without index pulses.
+// Data is delivered without rotation delays. Empty drives can simulate no
+// index pulses or the immediate missing-ID/not-ready results seen on hardware.
 class Fdc82077 {
 public:
     static constexpr std::size_t imageSize = 2880 * 512;
@@ -18,7 +18,10 @@ public:
     void insert(std::vector<std::uint8_t> image);
     void setWriteProtected(bool value) { writeProtected_ = value; }
     // The next reads of this sector end with a data CRC error.
-    void failReads(std::uint32_t lba, unsigned count) { faultLba_ = lba; faults_ = count; }
+    void failReads(std::uint32_t lba, unsigned count, bool missing = false) {
+        faultLba_ = lba; faults_ = count; missingSector_ = missing;
+    }
+    void setEmptyMode(unsigned mode) { emptyMode_ = mode; }
     void failWrites(std::uint32_t lba, unsigned count) { writeFaultLba_ = lba; writeFaults_ = count; }
     const std::vector<std::uint8_t>& image() const { return image_; }
     bool connected() const { return connected_; }
@@ -29,12 +32,16 @@ public:
 
 private:
     void execute();
+    bool unavailable(std::uint8_t drive, std::uint8_t c, std::uint8_t h,
+                     std::uint8_t r, std::uint8_t n);
     void readData();
     void beginWrite();
     void writeData(std::uint8_t value);
     bool connected_ = false;
     bool writeProtected_ = false;
     bool hung_ = false;
+    unsigned emptyMode_ = 0;
+    bool missingSector_ = false;
     std::uint8_t dor_ = 0;
     std::uint8_t cylinder_ = 0;
     std::uint8_t pending_ = 0;          // drives reporting after a reset

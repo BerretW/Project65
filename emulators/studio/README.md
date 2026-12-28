@@ -72,7 +72,9 @@ without quotes. Byte strings are contiguous hexadecimal pairs.
 | `read-bank BANK ADDRESS COUNT` | Inspect a physical bank without switching it |
 | `sd-import NAME PATH` | Add a new root file to an idle volatile SD image (`sd-import-p65` also validates the P65) |
 | `sd-fault reset\|short OPCODE` | Once, at the next packet with this decimal opcode: reset the PicoVGA, or shorten the transfer |
-| `fdc on\|off\|insert PATH\|eject\|wp 0\|1\|fail LBA COUNT` | Optional polled 82077AA model at `$C0E0` with one read-only 1.44 MB drive (test aid, not cycle accurate; `fail` injects data CRC errors) |
+| `fdc on\|off\|insert PATH\|eject\|save PATH\|wp 0\|1` | Optional polled 82077AA model at `$C0E0` with one read/write 1.44 MB drive (not cycle accurate). Writes remain in the emulated image until explicitly saved. |
+| `fdc fail LBA COUNT\|fail-missing LBA COUNT\|fail-write LBA COUNT` | Inject read CRC, missing sector (readable ID), or write errors. |
+| `fdc empty-mode 0\|1\|2\|3` | Simulate empty drive: no index/timeout (0), immediate missing ID (1), not-ready (2), or CRC-like sector error with no readable ID (3). |
 | `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
 | `serial-send HEX` | Queue bytes for the emulated ACIA input |
 | `serial-read COUNT` | Remove up to COUNT bytes of ACIA output; returns `hex` |

@@ -323,7 +323,7 @@ bits until specified.
 |---:|---|
 | 1 | invalid request, path, mode or range |
 | 2 | unknown/unmounted volume |
-| 3 | no media |
+| 3 | no usable media (absent or unreadable) |
 | 4 | busy / no available descriptor |
 | 5 | not found |
 | 6 | already exists |
@@ -468,8 +468,9 @@ one sector/cluster, 224 root entries, two nine-sector FATs) is supported.
 READ crosses sector and fragmented cluster boundaries, including packed FAT12
 entries split across sectors. Loops, bad/reserved/free clusters, premature
 end-of-chain and unsupported BPBs return CORRUPT (12), media absence returns
-MEDIA (3), other block failures return IO (9); partial reads report their
-confirmed prefix and the failed handle must be closed/aborted. Empty files
+MEDIA (3), including an unreadable disk/track when READ ID fails; a readable
+ID with a failed sector transfer and other block failures return IO (9);
+partial reads report their confirmed prefix and the failed handle must be closed/aborted. Empty files
 and EOF are supported. FDC motor is kept on only for the current provider
 operation, then stopped via BLK_INFO.
 

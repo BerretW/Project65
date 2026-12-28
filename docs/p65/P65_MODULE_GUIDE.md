@@ -151,8 +151,12 @@ at `$C0E0`, with 1.44 MB media.
 
 - **Read/write:** `BLK_WRITE` transfers 512-byte sectors via WRITE DATA.
   `BLK_INFO` reports `BLK_INFO_REMOVABLE`, 2880 sectors of 512 bytes.
-  Write protection returns `BLK_ERR_PROTECTED`; other failed writes return
-  `BLK_ERR_WRITE` (9). Failed writes are not automatically retried.
+  Write protection returns `BLK_ERR_PROTECTED`. An abnormal read or write
+  probes READ ID on the addressed head: a readable ID preserves the read/write
+  error (5/9), while no usable ID or ST0 not-ready returns `BLK_ERR_NO_MEDIA` (3).
+  An empty drive and a wholly unreadable track cannot always be distinguished.
+  Controller communication failures remain TIMEOUT (4). Failed writes are not
+  automatically retried.
 - **Init** only resets the controller and checks the `$90` version byte. It does
   not touch the disk, so it loads with an empty drive. Without a controller it
   fails (`?INIT FAILED`).

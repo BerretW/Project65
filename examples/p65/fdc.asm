@@ -153,38 +153,90 @@ do_status:
     jsr  send
     bcs  @done
     jsr  fdc_result
-    bcs  timeout
+    jcs  timeout
     sta  st3
-    lda  #$4A                   ; READ ID: hangs without media
-    jsr  send
-    bcs  @done
     lda  #0
-    jsr  send
+    jsr  probe_id
     bcs  @done
-    ldx  #BLK_ST_READY
-    jsr  wait_long
-    bcc  :+
-    jsr  reset_controller
-    bcs  timeout
-    ldx  #BLK_ST_READY
-    bra  @store
-:
-    jsr  fdc_results
-    bcs  timeout
-    ldx  #BLK_ST_READY
-    lda  status
-    and  #$C0
-    bne  @store
-    ldx  #BLK_ST_READY | BLK_ST_MEDIA
     bit  st3
     bvc  @store
-    ldx  #BLK_ST_READY | BLK_ST_MEDIA | BLK_ST_WP
+    cmp  #BLK_ST_READY | BLK_ST_MEDIA
+    bne  @store
+    ora  #BLK_ST_WP
 @store:
-    txa
     ldy  #BLK_REQ_STATUS
     sta  (OS_ZP_OSPTR),y
     clc
 @done:
+    rts
+
+; A = head/drive select. C=0, A=READY or READY|MEDIA.
+; READ ID is the same non-destructive media probe for STATUS and failed I/O.
+; No readable ID (including no index pulses) means media unavailable; FDC
+; cannot reliably tell a blank/unreadable track from an empty drive.
+probe_id:
+    sta  probe_head
+    lda  #$4A
+    jsr  send
+    bcs  @done
+    lda  probe_head
+    jsr  send
+    bcs  @done
+    jsr  wait_long
+    bcc  @result
+    jsr  reset_controller
+    jcs  timeout
+    bra  @missing
+@result:
+    jsr  fdc_results
+    jcs  timeout
+    lda  status
+    and  #$C8                   ; IC and not-ready
+    bne  @missing
+    lda  status+1
+    ora  status+2
+    bne  @missing
+    lda  #BLK_ST_READY | BLK_ST_MEDIA
+    clc
+    rts
+@missing:
+    lda  #BLK_ST_READY
+    clc
+@done:
+    rts
+
+; A = default read/write error. Keep genuine CRC/overrun/sector errors
+; distinct from unavailable media and write protection. Controllers can
+; return several kinds of abnormal results for empty/unreadable media.
+; Re-probe the actual head after any failed transfer: a readable ID
+; preserves the original error, an unavailable ID reports media error.
+classify_sector_error:
+    sta  sector_error
+    lda  status
+    and  #$08                   ; ST0 NR
+    bne  @missing
+    lda  sector_error
+    cmp  #BLK_ERR_WRITE
+    bne  @check_id
+    lda  status+1
+    and  #$02                   ; ST1 NW: write protected
+    beq  @check_id
+    lda  #BLK_ERR_PROTECTED      ; confirm that a medium actually exists
+    sta  sector_error
+@check_id:
+    lda  command+1
+    jsr  probe_id
+    bcs  @done                 ; preserve real controller timeout
+    and  #BLK_ST_MEDIA
+    beq  @missing
+@default:
+    lda  sector_error
+    sec
+@done:
+    rts
+@missing:
+    lda  #BLK_ERR_NO_MEDIA
+    sec
     rts
 
 timeout:
@@ -375,8 +427,7 @@ read_once:
     jcs  timeout
 @bad:
     lda  #BLK_ERR_READ
-    sec
-    rts
+    jmp  classify_sector_error
 @no_data:                       ; no index pulses: no media
     jsr  reset_controller
     bcs  :+
@@ -508,16 +559,8 @@ write_once:
     jsr  fdc_results
     jcs  timeout
 @bad:
-    lda  status+1
-    and  #$02
-    beq  @write_bad
-    lda  #BLK_ERR_PROTECTED
-    sec
-    rts
-@write_bad:
     lda  #BLK_ERR_WRITE
-    sec
-    rts
+    jmp  classify_sector_error
 @no_data:
     jsr  reset_controller
     bcs  :+
@@ -730,6 +773,8 @@ request:    .res BLK_REQ_SIZE
 status      = FDC_ST0
 FDC_ST0:    .res 7              ; ST0 ST1 ST2 C H R N
 st3:        .res 1
+probe_head: .res 1
+sector_error: .res 1
 TIMEOUT_HI: .res 1
 wait_mid:   .res 1
 motor:      .res 1
