@@ -6,6 +6,24 @@ from test_basic_p65 import command
 from test_fat12 import floppy, load
 from test_vfs import Machine
 
+
+def floppy_command(machine, line, expected):
+    """Wait for a complete BASIC response, including the motor/seek/ID scan.
+
+    A fresh LBA-0 read can now probe all rates and both heads, and an empty
+    drive must time out at each rate. The former fixed 10M-instruction
+    window expired before valid operations had finished. Send the command
+    exactly once and use a bounded, 41M-instruction completion budget.
+    """
+    data = machine.send(line + "\r", 1000000)
+    for _ in range(20):
+        if data.endswith((b"BASIC> ", b"(Y/N): ")):
+            break
+        data += machine.output(2000000)
+    assert data.endswith((b"BASIC> ", b"(Y/N): ")), (line, "completion timeout", data)
+    assert expected in data, (line, data)
+    return data
+
 def test(cli, rom, examples):
     m = Machine(cli, rom, banks=8, sd=True)
     with tempfile.TemporaryDirectory() as d:
@@ -25,21 +43,21 @@ def test(cli, rom, examples):
                 load(m,(examples/(name+'.P65')).read_bytes())
             m.shell('XBANK 7',b'EXRAM OK')
             m.shell('BASIC',b'BASIC>')
-            command(m,'LOAD "FD0:/PROGRAM.BAS"',b'Loaded.',10000000)
+            floppy_command(m,'LOAD "FD0:/PROGRAM.BAS"',b'Loaded.')
             command(m,'RUN',b'FLOPPY BASIC')
-            command(m,'SAVE "FD0:/PROGRAM.BAS"',b'File exists.',10000000)
+            floppy_command(m,'SAVE "FD0:/PROGRAM.BAS"',b'File exists.')
             command(m,'N',b'BASIC>')
-            command(m,'SAVE "FD0:/LONGPROGRAM1.BAS"',b'Saved.',10000000)
+            floppy_command(m,'SAVE "FD0:/LONGPROGRAM1.BAS"',b'Saved.')
             command(m,'NEW',b'OK')
-            command(m,'LOAD "FD0:/LONGPROGRAM1.BAS"',b'Loaded.',10000000)
+            floppy_command(m,'LOAD "FD0:/LONGPROGRAM1.BAS"',b'Loaded.')
             command(m,'RUN',b'FLOPPY BASIC')
-            command(m,'LOAD "FD0:/MISSING.BAS"',b'?VFS 05',10000000)
+            floppy_command(m,'LOAD "FD0:/MISSING.BAS"',b'?VFS 05')
             assert b'\r\n'.join(line.encode() for line in lines) in command(m,'LIST',b'BASIC>',5000000)
             m.command('fdc eject')
-            command(m,'LOAD "FD0:/PROGRAM.BAS"',b'?VFS 03',10000000)
+            floppy_command(m,'LOAD "FD0:/PROGRAM.BAS"',b'?VFS 03')
             command(m,'RUN',b'FLOPPY BASIC')
             m.command(f'fdc insert {path}')
-            command(m,'LOAD "FD0:/PROGRAM.BAS"',b'Loaded.',10000000)
+            floppy_command(m,'LOAD "FD0:/PROGRAM.BAS"',b'Loaded.')
             command(m,'NEW',b'OK')
             command(m,'10 PRINT 123',b'BASIC>')
             # A writable external provider, not an SD-specific code path.
