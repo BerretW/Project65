@@ -102,6 +102,8 @@ format_disk:
 :
     stz detected
     stz fmt_captured
+    stz fmt_write_stage
+    stz fmt_write_offset
     stz format_cyl
     stz format_head
     stz lba
@@ -567,6 +569,12 @@ fmt_print_diag:
     OS_PRINT fmt_diag_msr_label
     lda fmt_diag_msr
     jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_write_label
+    lda fmt_write_stage
+    jsr ROM_PRTBYTE
+    OS_PRINT fmt_diag_offset_label
+    lda fmt_write_offset
+    jsr ROM_PRTBYTE
     jsr ROM_PUTNL
     OS_PRINT fmt_diag_st_label
     ; ROM printing can clobber X/Y; print each byte explicitly.
@@ -593,11 +601,15 @@ fmt_diag_lba_label: .asciiz " LBA="
 fmt_diag_chs_label: .asciiz " CMD(CHR)="
 fmt_diag_seek_label: .asciiz " SEEK(FROM/TO)="
 fmt_diag_msr_label: .asciiz " MSR="
+fmt_diag_write_label: .asciiz " WRITE_STAGE="
+fmt_diag_offset_label: .asciiz " BYTE_IN_PAGE="
 fmt_diag_st_label: .asciiz "LAST ST0/1/2="
 fmt_diag_id_label: .asciiz " CHRN="
 fmt_phase: .byte 0
 fmt_captured: .byte 0
 fmt_diag_msr: .byte 0
+fmt_write_stage: .byte 0
+fmt_write_offset: .byte 0
 fmt_diag_st: .res 7
 
 boot_prefix: .byte $EB,$3C,$90,"P65 FAT "

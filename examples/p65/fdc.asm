@@ -575,6 +575,9 @@ wait_long:
 ; Separate WRITE DATA path so the hardware-proven read timing and
 ; READ ID/status wait state remain unchanged. No retry after a write error.
 write_once:
+    stz  fmt_write_offset
+    lda  #1                     ; seek / send command
+    sta  fmt_write_stage
     jsr  chs
     jsr  seek
     jcs  @done
@@ -593,12 +596,16 @@ write_once:
     inx
     cpx  #9
     bne  :-
+    lda  #2                     ; wait for initial FIFO request
+    sta  fmt_write_stage
     jsr  wait_write
     jcs  @no_data
     cmp  #$C0
-    beq  @results
+    jeq  @results
     php
     sei
+    lda  #3                     ; first 256 bytes
+    sta  fmt_write_stage
     ldx  #0
 @page0:
     ldy  #0
@@ -608,9 +615,18 @@ write_once:
     cmp  #$A0
     beq  @byte0
     cmp  #$C0
-    beq  @short
+    jeq  @short
     dey
     bne  @wait0
+    ; In non-DMA mode the controller can accept initial bytes before
+    ; the sector arrives, then deassert RQM while its FIFO is full.
+    ; Allow up to ~2 revolutions ONLY during the initial FIFO prefill.
+    cpx  #$20
+    bcs  @short
+    jsr  wait_write_prefill
+    bcs  @short
+    cmp  #$A0
+    beq  @byte0
     bra  @short
 @byte0:
 @load0:
@@ -618,6 +634,8 @@ write_once:
     sta  FDC_FIFO
     inx
     bne  @page0
+    lda  #4                     ; second 256 bytes
+    sta  fmt_write_stage
 @page1:
     ldy  #0
 @wait1:
@@ -637,6 +655,8 @@ write_once:
     inx
     bne  @page1
     plp
+    lda  #5                     ; result phase after 512 bytes
+    sta  fmt_write_stage
     jsr  fdc_results
     jcs  timeout
     lda  status+2
@@ -657,6 +677,7 @@ write_once:
 @done:
     rts
 @short:
+    stx  fmt_write_offset
     plp
     lda  FDC_MSR
     and  #$E0
@@ -669,6 +690,10 @@ write_once:
     lda  #BLK_ERR_WRITE
     jmp  classify_sector_error
 @no_data:
+    lda  fmt_phase
+    beq  :+
+    jsr  fmt_capture
+:
     jsr  reset_controller
     bcs  :+
     lda  #BLK_ERR_NO_MEDIA
@@ -679,8 +704,13 @@ write_once:
     sec
     rts
 
+; Longer initial FIFO refill wait, bounded even if hardware stalls.
+wait_write_prefill:
+    lda  #2
+    bra  wait_write_count
 wait_write:
     lda  #5
+wait_write_count:
     sta  TIMEOUT_HI
     stz  wait_mid
     ldy  #0
