@@ -130,7 +130,7 @@ void editableIoDeviceMap() {
         "ACIA follows its configured chip select");
     board.write(0xc061, 0xa5);
     require(board.via2().ora == 0xa5, "VIA follows its configured chip select");
-    require(board.peek(0xc070) == 0x7f, "IRQ latch follows its configured chip select");
+    require(board.peek(0xc070) == 0x0e, "IRQ latch follows its configured chip select");
     board.write(0xc080, 'M');
     require(board.picoVga().characters[0] == 'M', "PicoVGA follows its configured chip select");
 
@@ -283,7 +283,7 @@ void peripherals() {
     p65::Board v11(p65::BoardRevision::V11_1_1);
     v11.write(0xc01e, 0xc0); v11.write(0xc014, 0); v11.write(0xc015, 0);
     lines = v11.tick(1);
-    require(lines.irq && !lines.nmi && v11.read(0xc020) == 0x81, "v11 VIA IRQ");
+    require(lines.irq && !lines.nmi && v11.read(0xc020) == 0x02, "v11 VIA IRQ");
 }
 void viaBehavior() {
     p65::BoardVia via;

@@ -200,7 +200,7 @@ if errorlevel 1 ( echo CHYBA: ca65 routines.asm & goto :build_failed )
 ca65 --cpu 65c02 vectors.asm -o "%WORK%\vectors.o"
 if errorlevel 1 ( echo CHYBA: ca65 vectors.asm & goto :build_failed )
 
-ca65 --cpu 65c02 interrupts.asm -o "%WORK%\interrupts.o" -l "%WORK%\interrupts.lst"
+ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% interrupts.asm -o "%WORK%\interrupts.o" -l "%WORK%\interrupts.lst"
 if errorlevel 1 ( echo CHYBA: ca65 interrupts.asm & goto :build_failed )
 
 ca65 --cpu 65c02 zeropage.asm -o "%WORK%\zeropage.o"
@@ -230,7 +230,7 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & goto :build_failed )
 ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% os\appartus_tick.asm -o "%WORK%\appartus_tick.o" -l "%WORK%\appartus_tick.lst"
+ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% os\appartus_tick.asm -o "%WORK%\appartus_tick.o" -l "%WORK%\appartus_tick.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_tick.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -I os -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_sd.asm -o "%WORK%\appartus_sd.o" -l "%WORK%\appartus_sd.lst"

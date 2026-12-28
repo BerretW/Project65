@@ -103,6 +103,7 @@ public:
     void enableSpriteProtocol(bool enabled);
     void enableVolatilePgaSd(std::uint32_t sectorCount = 131072);
     void setSdFence(bool supported);
+    bool setTestIrq(std::uint8_t line, bool asserted, std::optional<std::uint16_t> ack) { return board_.setTestIrq(line, asserted, ack); }
     void injectSdFault(bool cardReset, std::uint8_t opcode);
     void addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes);
     Fdc82077& fdc() { return board_.fdc(); }

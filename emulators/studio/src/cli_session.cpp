@@ -128,6 +128,21 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
         registers(out, machine.registers());
         if (machine.exramEnabled())
             out << ",\"exram_bank\":" << unsigned(machine.exramBank());
+    } else if (name == "irq") {
+        const auto line = number(token(in), 10, 7);
+        const auto asserted = number(token(in), 10, 1);
+        std::string ackText;
+        std::optional<std::uint16_t> ack;
+        if (in >> ackText) {
+            const auto address = number(ackText, 16, 0xffff);
+            if (!asserted || address < 0xc030 || address > 0xc0ff
+                || (address >= 0xc080 && address < 0xc0a0))
+                throw std::invalid_argument("Invalid synthetic IRQ ACK address");
+            ack = static_cast<std::uint16_t>(address);
+        }
+        endArguments(in);
+        if (!machine.setTestIrq(static_cast<std::uint8_t>(line), asserted != 0, ack))
+            throw std::invalid_argument("Synthetic IRQ requires V11 and line 2..7");
     } else if (name == "reset") {
         endArguments(in);
         machine.reset();

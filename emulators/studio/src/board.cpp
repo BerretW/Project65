@@ -991,9 +991,9 @@ bool Board::picoVgaSelected(std::uint16_t address, bool ioSelected) const {
     return ioSelected && slotSelected(ioDeviceMap_.picoVgaSlot, address);
 }
 std::uint8_t Board::irqEncoded() const {
-    if (!irqActive_) return 0x7f;
+    if (!irqActive_) return isV11Revision(revision_) ? 0x0e : 0x7f;
     std::uint8_t line=0; while (!(irqActive_ & (1u<<line))) ++line;
-    return 0x80 | line;
+    return isV11Revision(revision_) ? static_cast<std::uint8_t>(line << 1) : static_cast<std::uint8_t>(0x80 | line);
 }
 std::optional<std::uint8_t> Board::peek(std::uint16_t a) const {
     if (isV11Revision(revision_)) {
@@ -1069,6 +1069,12 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
             return;
         }
         if (!selects.io) return;
+        for (std::uint8_t line = 2; line <= 7; ++line) {
+            if (testIrqAck_[line] == a) {
+                setIrqLine(line, false);
+                testIrqAck_[line].reset();
+            }
+        }
 
         if (exramEnabled_ && a >= 0xc080 && a <= 0xc09f) {
             exramBank_ = static_cast<std::uint8_t>(a - 0xc080);
@@ -1118,6 +1124,11 @@ bool Board::setIrqLine(std::uint8_t line, bool asserted) {
     if (line > 7) return false;
     if (asserted) irqActive_ |= 1u << line; else irqActive_ &= ~(1u << line);
     return true;
+}
+bool Board::setTestIrq(std::uint8_t line, bool asserted, std::optional<std::uint16_t> ack) {
+    if (!isV11Revision(revision_) || line < 2 || line > 7) return false;
+    testIrqAck_[line] = asserted ? ack : std::nullopt;
+    return setIrqLine(line, asserted);
 }
 BoardLines Board::tick(std::uint32_t cycles) {
     pico_.tick();

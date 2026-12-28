@@ -127,6 +127,10 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     JMP _irq_bind                 ; $FFD2
     JMP _irq_unbind               ; $FFD5
     JMP _irq_take                 ; $FFD8
+    .assert * = $FFDB, lderror, "IRQ ACK ABI moved"
+    .byte "IRQA",1
+    JMP _irq_bind_ack             ; $FFE0
+    JMP _irq_fault_read           ; $FFE3
 .endif
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND

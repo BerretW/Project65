@@ -73,8 +73,30 @@ FDC.P65 zatím IRQ6 neregistruje: PC8477 DOR `$C0E2`, bit 3 zůstává
 vypnutý (PC-AT režim). Reset, mechanické operace i FIFO jsou obsluhovány
 pollingem nezávisle na IRQD. Před povolením IRQ6 je nutné ověřit skutečné
 zapojení enkodéru a potvrzení zdroje na HW.
-IRQ0 (ACIA) zůstává polled, IRQ7 nelze rozlišit od neaktivního vstupu,
-a neregistrovaný aktivní zdroj může stále zablokovat CPU. Nepovoluj jej.
+IRQ0 (ACIA) zůstává polled, IRQ7 nelze rozlišit od neaktivního vstupu.
+Externí kernel s rozhraním `IRQA` přidává následující možnosti:
+
+- `OS_IRQ_BIND_ACK` ($FFE0): A/Y = ukazatel na 32 bajtů kódu v aktuální
+  EXRAM bance, X = IRQ2–6. Kernel kód překopíruje do pevné RAM.
+- Kód je pozičně nezávislý a musí skončit RTS v předvídatelném čase.
+  Volání s A=0 potvrzuje IRQ, A=1 vypíná zdroj před odregistrováním,
+  Y je číslo IRQ. C=0 znamená úspěch, C=1 selhání. Nesmí měnit banku,
+  volat kernel, měnit sdílenou ZP, povolit IRQ ani zasahovat mimo vlastní
+  registry zařízení. A/X/Y jsou pro obsluhu volné.
+- `OS_IRQ_TAKE` vrací sloučený příznak události a funguje s oběma ABI.
+  `OS_IRQ_UNBIND` při selhání quiesce odmítne uvolnit registraci.
+- `OS_IRQ_FAULT` ($FFE3) vrací A=0 nebo číslo problematické linky + 1.
+  `IRQ` vypíše stav, `IRQ ON` po odstranění příčiny znovu povolí IRQ.
+  Nepotvrzený, neregistrovaný nebo stále aktivní zdroj vede k nastavení
+  I v přerušeném kontextu, aby IRQ neuvízlo v nekonečné smyčce. Nejde o
+  elektrické odpojení zdroje, IRQ LED může svítit dál. Do obnovení IRQ
+  neběží ani systémový čas; programy čekající na tick mohou stát.
+  Ruční CLI může IRQ znovu povolit. Krátký zaniklý IRQ může být kvůli
+  nerozlišitelnému kódu 7 vyhodnocen konzervativně jako chyba.
+
+Před zapnutím IRQ řadiče FDC je stále nutný test jeho potvrzení na HW.
+Rozhraní nezaručuje, že vadný nebo nekonečně běžící kód ovladače vrátí
+řízení kernelu; obsluha je důvěryhodný nízkoúrovňový kód.
 VIA T1 je vyhrazený kernelu. Pouhé čtení `$C020` nepotvrzuje zdroj.
 Minimal ROM tento systémový tick neposkytuje.
 
