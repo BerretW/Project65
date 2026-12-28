@@ -257,6 +257,18 @@ OS_IRQ_BIND       = $FFD2
 OS_IRQ_UNBIND     = $FFD5
 OS_IRQ_TAKE       = $FFD8
 IRQ_ABI_VERSION   = 1
+; Optional copied ACK code ("IRQA",1), IRQ2..6. A/Y=pointer to exactly 32
+; bytes in the current EXRAM bank, X=line. IRQD TAKE/UNBIND work for both modes.
+; Called from IRQ or unload with A=0 ACK / A=1 quiesce, Y=line.
+; Position independent, bounded, RTS, C=0 success/C=1 failure. No CLI,
+; bank changes, OS calls, shared ZP or state outside assigned device registers.
+; The IRQ ISR preserves foreground registers and banks. C=1 or a persistent
+; source quarantines CPU IRQ; IRQ ON explicitly retries from the shell.
+OS_IRQ_ACK_SIG    = $FFDB
+OS_IRQ_BIND_ACK   = $FFE0
+OS_IRQ_FAULT      = $FFE3 ; A=0 no fault, A=1..8 IRQ0..7 (read-only)
+IRQ_ACK_ABI_VERSION = 1
+IRQ_ACK_CODE_SIZE = 32
 VFS_PROVIDER_MIN  = $60   ; available general filesystem interface IDs
 VFS_PROVIDER_MAX  = $7F
 

@@ -78,6 +78,7 @@ without quotes. Byte strings are contiguous hexadecimal pairs.
 | `fdc empty-mode 0\|1\|2\|3` | Simulate empty drive: no index/timeout (0), immediate missing ID (1), not-ready (2), or CRC-like sector error with no readable ID (3). |
 | `disassemble ADDRESS` | Decode one instruction without I/O read side effects |
 | `serial-send HEX` | Queue bytes for the emulated ACIA input |
+| `irq LINE 0\|1 [ACK_HEX]` | Test-only V11 IRQ2–7 assertion/deassertion; optional I/O write address clears the asserted line |
 | `serial-read COUNT` | Remove up to COUNT bytes of ACIA output; returns `hex` |
 | `video` | Return the 40×25 PicoVGA character and attribute memories as `characters_hex` and `attributes_hex` |
 | `video-log on\|off\|fences` | Enable or disable capturing PicoVGA events (off by default); `fences` returns the captured `$C0FF` writes as `hex` |

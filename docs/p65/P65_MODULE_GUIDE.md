@@ -325,3 +325,22 @@ trust.
 
 BASIC extensions (type `BASIC_EXT`) have their own
 [ABI](BASIC_EXTENSION_ABI.md).
+
+### Optional expansion interrupts (external BASIC kernel)
+
+Check the five-byte signatures at `OS_IRQ_SIG` (`IRQD\x01`) and
+`OS_IRQ_ACK_SIG` (`IRQA\x01`) before calling their respective entries.
+IRQ2–6 are exclusive per module. The legacy mask-register registration
+is unchanged. For hardware requiring a dedicated ACK sequence, use
+`OS_IRQ_BIND_ACK` with A/Y pointing at 32 bytes of position-independent
+code in the currently selected module bank and X = IRQ line. The code
+is copied to fixed RAM and runs with IRQ masked, A=0 to acknowledge or
+A=1 to quiesce before removal, Y=line. Return via RTS, carry clear on
+success. No OS calls, shared zero page, bank switching or CLI; only
+access registers belonging to the device and keep execution bounded.
+The IRQ handler must not wait for a kernel tick. Use `OS_IRQ_TAKE`
+for deferred foreground work. Events coalesce.
+
+`IRQ` and `IRQ ON` expose fault containment; see
+[IRQ hardware and recovery](../../hardware/systemy/IRQ.md).
+FDC remains polling until its IRQ acknowledgement is verified on hardware.

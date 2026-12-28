@@ -1,6 +1,9 @@
 ; AppartusOS 100 Hz tick using VIA T1 on IRQ1.
 .setcpu "65C02"
 .include "../io.inc65"
+.ifndef P65_EXTERNAL_BASIC
+P65_EXTERNAL_BASIC = 0
+.endif
 
 .ifndef CPU_MHZ
 CPU_MHZ = 4
@@ -47,7 +50,11 @@ _tick_irq:
     LDA VIA_IFR
     AND VIA_IER
     AND #$40
+.if P65_EXTERNAL_BASIC
+    BEQ @none
+.else
     BEQ @done
+.endif
     LDA VIA_T1C_L
 .if TICK_DIVIDER > 1
     INC tick_half
@@ -60,6 +67,12 @@ _tick_irq:
     BNE @done
     INC tick_count+1
 @done:
+.if P65_EXTERNAL_BASIC
+    SEC
+    RTS
+@none:
+    CLC
+.endif
     RTS
 
 ; A = low byte, X = high byte; preserve caller's interrupt state and Y.

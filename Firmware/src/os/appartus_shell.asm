@@ -52,7 +52,7 @@ XS_AMBIGUOUS = 3
 
 .importzp   os_arg0, os_arg1, os_ptr
 .importzp   rd_ptr, rd_idx, rd_tmp
-.importzp   parse_idx, rd_src, rd_size_lo, rd_size_hi
+.importzp   parse_idx, rd_src, rd_dst, rd_size_lo, rd_size_hi
 .importzp   MSG_ARGS, MSG_SAVED, MSG_NOTFOUND, MSG_DELETED, MSG_DONE, MSG_CANCEL
 .importzp   MSG_LONG, MSG_HEXOK, MSG_DUMP, MSG_BUSY
 .importzp   MSG_XOK, MSG_XERR, MSG_XNONE, MSG_UNKNOWN, MSG_PROMPT
@@ -94,12 +94,17 @@ RDF_RUN = $02
 ; handlers live in fixed ROM/RAM; never change the EXRAM window in an ISR.
 .import mod_current
 .export _irq_bind, _irq_unbind, _irq_take, _irq_forget
+.export _irq_bind_ack, _irq_fault_read
 
 .segment "BSS"
 irq_owner:   .res 7
-irq_port:    .res 7
+irq_port:    .res 7            ; zero = copied ACK routine, else IRQD mask port
 irq_mask:    .res 7
 irq_pending: .res 7
+irq_sample:  .res 1
+irq_tick_handled: .res 1
+irq_fault:   .res 1            ; zero = no fault; line+1 otherwise
+irq_code:    .res 5*32         ; private fixed-RAM ISR code for IRQ2..6
 .segment "CODE"
 
 _IRQ_Event:
@@ -107,68 +112,155 @@ _IRQ_Event:
     AND #$0E
     LSR A
     PHA
-    JSR _tick_irq                ; also tolerates legacy emulator IRQ encoding
+    JSR _tick_irq              ; carry set when VIA timer was acknowledged
+    LDA #0
+    ROL A
+    STA irq_tick_handled
     PLA
     TAY
     CPY #2
-    BCC @done
+    BCC @system
     CPY #7
-    BCS @done                    ; IRQ7 and no source share the same code
+    BCS @system
     LDA irq_owner,Y
-    BEQ @done
-    JSR irq_gate
+    BEQ @fault
+    LDA #0                     ; acknowledge an event
+    JSR irq_service
+    BCS @fault
     LDA #1
     STA irq_pending,Y
+    ; A level that remains active after ACK cannot be allowed to storm.
+    LDA IRQ_STATUS
+    AND #$0E
+    LSR A
+    STA irq_sample
+    CPY irq_sample
+    BEQ @fault
 @done:
+    CLC
+    RTS
+@system:
+    ; CPY changed C; test the saved timer result instead (below).
+    LDA irq_tick_handled
+    BNE @done
+@fault:
+    TYA
+    INC A
+    STA irq_fault
+    SEC                         ; ISR sets I in interrupted status before RTI
     RTS
 
-; Y = registered line. Only registers with side-effect-free readback
-; and a device-local, active-high IRQ enable are suitable for this ABI.
-irq_gate:
+; A=0 ACK, A=1 quiesce. Y=line. Synchronous, no bank switching.
+irq_service:
     LDX irq_port,Y
+    BEQ irq_ack_code
     LDA $C000,X
     AND irq_mask,Y
     STA $C000,X
+    CLC
     RTS
+irq_ack_code:
+    PHY
+    PHA
+    TYA
+    ASL A
+    TAX
+    PLA
+    JSR irq_ack_jump
+    PLY
+    RTS
+irq_ack_jump:
+    JMP (irq_vectors,X)
+irq_vectors:
+    .word 0,0,irq_code,irq_code+32,irq_code+64,irq_code+96,irq_code+128
 
-; A = low byte of I/O port, X = IRQ2..6, Y = AND mask.
-; Register from the owning module before enabling its hardware IRQ.
-_irq_bind:
-    PHP
-    SEI
+; Shared validation: X=line; no shell registration or stealing ownership.
+irq_new:
     CPX #2
     BCC @bad
     CPX #7
     BCS @bad
+    LDA mod_current
+    BEQ @bad
+    CMP #9
+    BCS @bad
+    LDA irq_owner,X
+    BNE @bad
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+; A=low I/O port, X=line, Y=AND mask. Existing IRQD ABI.
+_irq_bind:
+    PHP
+    SEI
+    PHA
+    JSR irq_new
+    PLA
+    BCS irq_bind_bad
     CMP #$30
-    BCC @bad
+    BCC irq_bind_bad
     CMP #$80
     BCC @port_ok
     CMP #$A0
-    BCC @bad                     ; never access EXRAM bank registers
+    BCC irq_bind_bad
 @port_ok:
-    PHA
-    LDA mod_current
-    BEQ @pop_bad
-    CMP #9
-    BCS @pop_bad
-    LDA irq_owner,X
-    BNE @pop_bad
-    PLA
     STA irq_port,X
     TYA
     STA irq_mask,X
+irq_publish:
     STZ irq_pending,X
     LDA mod_current
     STA irq_owner,X
     PLP
     CLC
     RTS
-@pop_bad:
-    PLA
-@bad:
+irq_bind_bad:
     PLP
     SEC
+    RTS
+
+; A/Y=source pointer to 32 bytes in the selected owned EXRAM window, X=line.
+; Code is position independent, returns RTS, no kernel calls or bank changes.
+_irq_bind_ack:
+    PHP
+    SEI
+    STA os_ptr
+    STY os_ptr+1
+    JSR irq_new
+    BCS irq_bind_bad
+    CPY #$80
+    BCC irq_bind_bad
+    CPY #$C0
+    BCS irq_bind_bad
+    CPY #$BF
+    BNE @copy
+    LDA os_ptr
+    CMP #$E1
+    BCS irq_bind_bad
+@copy:
+    PHX
+    TXA
+    ASL A
+    TAX
+    LDA irq_vectors,X
+    STA rd_dst
+    LDA irq_vectors+1,X
+    STA rd_dst+1
+    LDY #31
+@byte:
+    LDA (os_ptr),Y
+    STA (rd_dst),Y
+    DEY
+    BPL @byte
+    PLX
+    STZ irq_port,X
+    BRA irq_publish
+
+_irq_fault_read:
+    LDA irq_fault
     RTS
 
 ; X = line; C=0 if caller owns it. A = pending flag (take clears it).
@@ -194,7 +286,9 @@ _irq_unbind:
     BCS @bad
     TXA
     TAY
-    JSR irq_gate
+    LDA #1
+    JSR irq_service
+    BCS @bad
     LDA #0
     STA irq_owner,Y
     STA irq_pending,Y
@@ -235,7 +329,13 @@ _irq_forget:
     PHA
     CMP irq_owner,Y
     BNE @next
-    JSR irq_gate
+    LDA #1
+    JSR irq_service
+    BCC :+
+    TYA
+    INC A
+    STA irq_fault
+:
     LDA #0
     STA irq_owner,Y
     STA irq_pending,Y
@@ -388,6 +488,7 @@ commands:
     shell_entry "FORMAT", _cmd_format
 .if P65_EXTERNAL_BASIC
     shell_entry "FDCINFO", _cmd_fdcinfo
+    shell_entry "IRQ", _cmd_irq
 .endif
     shell_entry "LOAD", _cmd_load
     shell_entry "SAVE", _cmd_save
@@ -412,6 +513,44 @@ commands_end:
 ; ---------------------------------------------------------------------------
 ; EXRAM and P65 commands
 ; ---------------------------------------------------------------------------
+.if P65_EXTERNAL_BASIC
+_cmd_irq:
+    JSR _tok_next
+    BEQ @report
+    LDA cmd_token
+    CMP #'O'
+    BNE @bad
+    LDA cmd_token+1
+    CMP #'N'
+    BNE @bad
+    LDA cmd_token+2
+    BNE @bad
+    JSR _tok_next
+    BNE @bad
+    STZ irq_fault
+    CLI
+@report:
+    LDA irq_fault
+    BEQ @ok
+    DEC A
+    PHA
+    LDA #<irq_fault_msg
+    LDX #>irq_fault_msg
+    JSR _acia_puts
+    PLA
+    JSR _print_byte
+    JSR _acia_put_newline
+    JMP _shell_loop
+@ok:
+    LDA #<irq_ok_msg
+    LDX #>irq_ok_msg
+    JMP shell_print
+@bad:
+    JMP _shell_bad_args
+irq_fault_msg: .asciiz "IRQ FAULT "
+irq_ok_msg:    .asciiz "IRQ OK"
+.endif
+
 .if P65_ENABLE_EXRAM
 ; Read-only apart from the probe, which restores what it touches.
 _cmd_xmap:
@@ -537,7 +676,7 @@ _cmd_xload:
     BNE :+
     INC os_ptr+1
 :
- .if P65_EXTERNAL_BASIC
+.if P65_EXTERNAL_BASIC
     JSR _p65_vfs
     BCC @loaded
     PHA
@@ -1556,6 +1695,9 @@ str_help:
 .endif
 .if P65_ENABLE_EXRAM
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name] XDEL id|name|ALL XINFO [id|name]",13,10
+.if P65_EXTERNAL_BASIC
+    .byte "IRQ [ON]",13,10
+.endif
 .if P65_EXTERNAL_BASIC
     .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
 .endif

@@ -240,8 +240,9 @@ public:
     std::optional<std::uint8_t> peek(std::uint16_t address) const;
     BoardLines tick(std::uint32_t cycles);
     void setCycleCount(std::uint64_t cycles) { cycles_ = cycles; }
-    // Lines 0-2 are updated by tick; 3-7 are available to external devices.
+    // Lines 0-1 are updated by tick; 2-7 are available to external devices.
     bool setIrqLine(std::uint8_t line, bool asserted);
+    bool setTestIrq(std::uint8_t line, bool asserted, std::optional<std::uint16_t> ack);
     std::uint8_t irqActive() const { return irqActive_; }
     void sendSerial(std::span<const std::uint8_t> bytes);
     std::size_t receiveSerial(std::span<std::uint8_t> bytes);
@@ -278,6 +279,7 @@ private:
     std::array<GalSelects, 512> galDecodeTable_{};
     IoDeviceMap ioDeviceMap_;
     std::uint8_t irqActive_ = 0;
+    std::array<std::optional<std::uint16_t>, 8> testIrqAck_{};
     std::uint8_t exramBank_ = 0;
     bool exramEnabled_ = false;
     bool videoLogEnabled_ = false;
