@@ -401,8 +401,31 @@ for %%F in ("%OUT%\%NAME%.bin") do if not "%%~zF"=="16384" (
 
 call :print_config > "%OUT%\%NAME%.build.txt"
 if errorlevel 1 goto :build_failed
-if exist "%OUT%\%NAME%.bin" del "%OUT%\%NAME%.bin"
-if exist "%OUT%\%NAME%.build.txt" del "%OUT%\%NAME%.build.txt"
+REM Verify the final artifacts before reporting success.
+if not exist "%OUT%\%NAME%.bin" (
+    echo CHYBA: ROM nebyla vytvorena.
+    goto :build_failed
+)
+for %%F in ("%OUT%\%NAME%.bin") do if not "%%~zF"=="16384" (
+    echo CHYBA: ROM musi mit presne 16384 bajtu.
+    goto :build_failed
+)
+if not exist "%OUT%\%NAME%.build.txt" (
+    echo CHYBA: Chybi zaznam konfigurace.
+    goto :build_failed
+)
+for %%F in ("%OUT%\%NAME%.build.txt") do if "%%~zF"=="0" (
+    echo CHYBA: Zaznam konfigurace je prazdny.
+    goto :build_failed
+)
+if not exist "%OUT%\%MAP%" (
+    echo CHYBA: Chybi mapa ROM.
+    goto :build_failed
+)
+for %%F in ("%OUT%\%MAP%") do if "%%~zF"=="0" (
+    echo CHYBA: Mapa ROM je prazdna.
+    goto :build_failed
+)
 popd
 
 echo.

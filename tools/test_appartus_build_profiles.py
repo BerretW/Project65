@@ -1,5 +1,6 @@
-"""Run the actual Windows batch profile selector without writing ROM files."""
+"""Check Windows build profile selection and final firmware artifacts."""
 import os
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -53,5 +54,26 @@ def test():
     assert "F - EXRAM" in run("--list", env=env)
     print("APPARTUS BUILD PROFILES PASS")
 
+def verify_built(output=ROOT / "output" / "firmware"):
+    for profile, (flags, name, _) in PROFILES.items():
+        if profile == "D":  # Alias of C; same files.
+            continue
+        rom = output / f"{name}.bin"
+        link_map = output / f"{name.lower()}.map"
+        manifest = output / f"{name}.build.txt"
+        assert rom.is_file() and rom.stat().st_size == 16384, f"Missing/invalid ROM: {rom}"
+        assert link_map.is_file() and link_map.stat().st_size > 0, f"Missing/empty map: {link_map}"
+        assert manifest.is_file(), f"Missing configuration: {manifest}"
+        config = manifest.read_text(encoding="ascii")
+        match = RE.search(config)
+        assert match and tuple(map(int, match.groups())) == (*flags, 4), config
+        assert f'\\{name}.bin"' in config, config
+    print("APPARTUS BUILD ARTIFACTS PASS")
+
 if __name__ == "__main__":
-    test()
+    if sys.argv[1:] == ["--verify-built"]:
+        verify_built()
+    elif not sys.argv[1:]:
+        test()
+    else:
+        raise SystemExit("Usage: test_appartus_build_profiles.py [--verify-built]")
