@@ -107,6 +107,8 @@ perform:
 :
     cmp #VFS_OP_READDIR
     jeq readdir
+    cmp #VFS_OP_SEEK
+    jeq seek
     cmp #VFS_OP_READ
     bne unsupported
     lda active
@@ -310,16 +312,16 @@ open_path:
     jne corrupt
     bra @opened
 @nonempty:
-    ldx #0
-    lda #0
-@clear:
-    sta seen,x
-    sta seen+256,x
-    inx
-    bne @clear
+    jsr clear_seen
     jsr mark_cluster
     jcs error
 @opened:
+    ldx #4
+@remember:
+    lda cluster,x               ; cluster followed by 3 byte left
+    sta origin,x
+    dex
+    bpl @remember
     stz loaded
     stz cluster_sector
     stz offset
@@ -375,6 +377,17 @@ path_missing:
 stat_root: .byte 0
 
 .include "fat12_names.inc65"
+
+; Geometry is limited to 2880 sectors, hence <3072 data clusters.
+clear_seen:
+    ldx #0
+    lda #0
+@clear:
+    sta seen,x
+    sta seen+128,x
+    inx
+    bne @clear
+    rts
 
 ; Track every traversed cluster to refuse loops before returning its data.
 mark_cluster:
@@ -497,6 +510,90 @@ next_cluster:
     jmp mark_cluster
 @end:
     rts
+
+seek:
+    lda active
+    cmp #1
+    jne badfd
+    lda failed
+    beq :+
+    sec
+    rts
+:
+    ldy #VFS_REQ_FLAGS
+    lda (PTR),y
+    jne invalid
+    ldy #VFS_REQ_OFFSET+3
+    lda (PTR),y
+    jne invalid
+    ; Three-byte subtraction with borrow preserved.
+    ldy #VFS_REQ_OFFSET
+    sec
+    lda origin+2
+    sbc (PTR),y
+    sta seek_left
+    iny
+    lda origin+3
+    sbc (PTR),y
+    sta seek_left+1
+    iny
+    lda origin+4
+    sbc (PTR),y
+    sta seek_left+2
+    jcc invalid
+    ; Reset cursor only after range check; seek to EOF needs no traversal.
+    ldx #2
+@left:
+    lda seek_left,x
+    sta left,x
+    dex
+    bpl @left
+    stz loaded
+    stz cluster_sector
+    lda left
+    ora left+1
+    ora left+2
+    jeq ok
+    ldy #VFS_REQ_OFFSET
+    lda (PTR),y
+    sta offset
+    iny
+    lda (PTR),y
+    and #1
+    sta offset+1
+    lda (PTR),y
+    sta count
+    iny
+    lda (PTR),y
+    lsr
+    sta count+1
+    ror count
+    lda origin
+    sta cluster
+    lda origin+1
+    sta cluster+1
+    jsr clear_seen
+    jsr mark_cluster
+    bcs @failed
+@walk:
+    lda count
+    sec
+    sbc cluster_spc
+    tax
+    lda count+1
+    sbc #0
+    bcc @at
+    sta count+1
+    stx count
+    jsr next_cluster
+    bcc @walk
+@failed:
+    sta failed
+    jmp error
+@at:
+    lda count
+    sta cluster_sector
+    jmp ok
 
 read:
     lda failed
@@ -879,7 +976,9 @@ keep: .byte 0
 mask: .byte 0
 fat_low: .byte 0
 name: .res 11,0
-seen: .res 512,0
+seen: .res 384,0
+origin: .res 5,0
+seek_left = dest              ; scratch until count is computed
 cache: .res 512,0
 dir_index: .byte 0
 dir_name_len: .byte 0

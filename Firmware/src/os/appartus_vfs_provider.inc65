@@ -549,6 +549,21 @@ provider_transfer:
     LDY #PV_FD_FLAGS
     AND (fio_ptr),Y
     jeq @badf
+ .if P65_EXTERNAL_SHELL
+    LDA pv_op
+    CMP #VFS_OP_SEEK
+    BNE @span
+    ; os_ptr still points at caller request (fd selection uses fio_ptr).
+    LDY #VFS_REQ_OFFSET+3
+@offset:
+    LDA (os_ptr),Y
+    STA pv_req,Y
+    DEY
+    CPY #VFS_REQ_OFFSET
+    BCS @offset
+    JSR pv_invoke
+    RTS
+ .endif
 @span:
     ; fixed RAM buffer and full span, including the zero-count case
     LDA pv_req+VFS_REQ_BUFFER+1

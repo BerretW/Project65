@@ -25,7 +25,7 @@
 .importzp MSG_BUSY, MSG_NOTFOUND
 .import _sd_readdir
 .if P65_EXTERNAL_SHELL
-.import _sd_stat, _sd_dir_close, _sd_rename, _rd_rename
+.import _sd_stat, _sd_dir_close, _sd_rename, _rd_rename, _sd_seek
 .importzp rd_idx
 .endif
 .import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written, _fd_abort
@@ -113,6 +113,8 @@ _vfs:
     CPX #VFS_OP_READDIR - VFS_OP_READ
     jeq vfs_read
     .if P65_EXTERNAL_SHELL
+    CPX #VFS_OP_SEEK - VFS_OP_READ
+    jeq vfs_seek
     CPX #VFS_OP_STAT - VFS_OP_READ
     jeq vfs_stat
     CPX #VFS_OP_RENAME - VFS_OP_READ
@@ -576,9 +578,76 @@ sd_errors_end:
 
 .segment "CODE"
 
+.if P65_EXTERNAL_SHELL
+vfs_seek:
+    LDY #VFS_REQ_DONE
+    LDA #0
+    STA (os_ptr),Y
+    INY
+    STA (os_ptr),Y
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    BNE @invalid
+    LDX vfs_hdr
+    JSR _fd_user
+    BCS @badf
+    CMP #FDT_PROVIDER
+    jeq provider_transfer
+    CMP #FDT_FILE
+    BEQ @ram
+    CMP #FDT_SD
+    BNE @badf
+    JSR _fd_live
+    BNE @badf
+    CLC
+    LDA os_ptr
+    ADC #VFS_REQ_OFFSET
+    STA os_ptr
+    BCC :+
+    INC os_ptr+1
+:
+    JMP _sd_seek
+@ram:
+    LDY #VFS_REQ_OFFSET+2
+    LDA (os_ptr),Y
+    INY
+    ORA (os_ptr),Y
+    BNE @invalid
+    LDY #VFS_REQ_OFFSET
+    LDA (os_ptr),Y
+    TAX
+    INY
+    LDA (os_ptr),Y
+    STA fd_tmp
+    LDY #5
+    LDA (fio_ptr),Y
+    STX rd_size_lo
+    CMP rd_size_lo
+    INY
+    LDA (fio_ptr),Y
+    SBC fd_tmp
+    BCC @invalid
+@valid:
+    LDA fd_tmp
+    LDY #4
+    STA (fio_ptr),Y
+    DEY
+    TXA
+    STA (fio_ptr),Y
+    LDA #0
+    CLC
+    RTS
+@invalid:
+    LDA #VFS_ERR_INVALID
+    BRA @error
+@badf:
+    LDA #VFS_ERR_BADF
+@error:
+    SEC
+    RTS
+.endif
+
 vfs_read:
 .if P65_EXTERNAL_BASIC
-    BRA vfs_transfer
 vfs_write:
 vfs_transfer:
 .endif

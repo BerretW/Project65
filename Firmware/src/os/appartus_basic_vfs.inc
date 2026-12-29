@@ -7,6 +7,9 @@ host_io_count: .res 1
 host_line_len: .res 1
 host_is_sd: .res 1
 host_quoted: .res 1
+bas_data_fds: .res 3
+bas_seek_tmp: .res 4
+bas_seek_digit: .res 1
 .segment "CODE"
 
 ; C=0 legacy RAM name; C=1 device-qualified text file.
@@ -593,3 +596,229 @@ native_file_error:
 native_vfs_error: .asciiz "?VFS "
 native_open_fd: .asciiz "?OPEN FD "
 .segment "CODE"
+
+
+; Data files are independent of LOAD/SAVE and use logical channels 1..3.
+; All opens are read-only; GET(channel) returns -1 at EOF, 0..255 otherwise.
+bas_file_channel:
+    JSR _bas_expr
+bas_file_acc_channel:
+    LDA bas_acc+1
+    jne _bas_range
+    LDX bas_acc
+    jeq _bas_range
+    CPX #4
+    jcs _bas_range
+    DEX
+    RTS
+
+bas_data_request:
+    PHX
+    LDX #VFS_REQ_SIZE-1
+@clear:
+    STZ host_req,X
+    DEX
+    BPL @clear
+    PLX
+    LDA bas_data_fds,X
+    STA host_req+VFS_REQ_FD
+    RTS
+
+_bas_file_open:
+    JSR bas_file_channel
+    LDA bas_data_fds,X
+    BNE @busy
+    PHX
+    JSR _bas_comma
+    JSR native_parse_path
+    LDX #0
+@path:
+    LDA bas_name,X
+    STA host_path,X
+    INX
+    CMP #0
+    BNE @path
+    JSR native_sd_flag
+    LDA #VFS_OPEN_READ
+    JSR native_open
+    jcs native_file_error
+    PLX
+    LDA host_req+VFS_REQ_FD
+    STA bas_data_fds,X
+    CLC
+    RTS
+@busy:
+    LDA #VFS_ERR_BUSY
+    JMP bas_data_error
+
+bas_data_error:
+    STZ host_is_sd
+    JMP native_file_error
+
+bas_data_open_channel:
+    JSR bas_data_request
+    BNE :+
+    LDA #VFS_ERR_BADF
+    JMP bas_data_error
+:
+    RTS
+
+_bas_file_close:
+    JSR bas_file_channel
+    PHX
+    JSR _bas_stmt_end
+    jne _bas_syntax
+    PLX
+bas_close_channel:
+    JSR bas_data_open_channel
+    PHX
+    LDX #VFS_OP_CLOSE
+    JSR host_vfs
+    PLX
+    jcs bas_data_error
+    STZ bas_data_fds,X
+    CLC
+    RTS
+
+bas_close_all:
+    LDX #2
+@next:
+    LDA bas_data_fds,X
+    BEQ :+
+    JSR bas_close_channel
+:
+    DEX
+    BPL @next
+    RTS
+
+_bas_fn_file_get:
+    JSR _bas_paren
+    JSR bas_file_acc_channel
+    JSR bas_data_open_channel
+    LDA #>HOST_IO
+    STA host_req+VFS_REQ_BUFFER+1
+    LDA #1
+    STA host_req+VFS_REQ_COUNT
+    LDX #VFS_OP_READ
+    JSR host_vfs
+    jcs bas_data_error
+    LDA host_req+VFS_REQ_DONE
+    BEQ @eof
+    LDA HOST_IO
+    STA bas_acc
+    STZ bas_acc+1
+    RTS
+@eof:
+    LDA #$FF
+    STA bas_acc
+    STA bas_acc+1
+    RTS
+
+; SEEK ch,offset: full unsigned decimal literal, or SEEK ch,(lo),(hi)
+; using two unsigned 16-bit expressions (high word optional).
+_bas_file_seek:
+    JSR bas_file_channel
+    PHX
+    JSR _bas_comma
+    CMP #'('
+    BEQ @words
+    PLX
+    JSR bas_data_open_channel
+    LDA (bas_ip)
+    JSR _bas_is_digit
+    jcs _bas_syntax
+@digit:
+    STA bas_seek_digit
+    ; 10*n = 2*n + 8*n, check every carry to reject uint32 overflow.
+    LDX #3
+@copy:
+    LDA host_req+VFS_REQ_OFFSET,X
+    STA bas_seek_tmp,X
+    DEX
+    BPL @copy
+    JSR @double
+    LDX #3
+@shift:
+    ASL bas_seek_tmp
+    ROL bas_seek_tmp+1
+    ROL bas_seek_tmp+2
+    ROL bas_seek_tmp+3
+    jcs _bas_range
+    DEX
+    BNE @shift
+    CLC
+    LDX #0
+    LDY #4
+@add:
+    LDA host_req+VFS_REQ_OFFSET,X
+    ADC bas_seek_tmp,X
+    STA host_req+VFS_REQ_OFFSET,X
+    INX
+    DEY
+    BNE @add
+    jcs _bas_range
+    CLC
+    LDA host_req+VFS_REQ_OFFSET
+    ADC bas_seek_digit
+    STA host_req+VFS_REQ_OFFSET
+    LDX #1
+    LDY #3
+@carry:
+    LDA host_req+VFS_REQ_OFFSET,X
+    ADC #0
+    STA host_req+VFS_REQ_OFFSET,X
+    INX
+    DEY
+    BNE @carry
+    jcs _bas_range
+    JSR _bas_skip_ip
+    LDA (bas_ip)
+    JSR _bas_is_digit
+    BCC @digit
+    BRA @finish
+@words:
+    JSR _bas_paren
+    LDA bas_acc
+    PHA
+    LDA bas_acc+1
+    PHA
+    JSR _bas_skip_spaces
+    CMP #','
+    BNE @zero
+    JSR _bas_comma
+    JSR _bas_paren
+    BRA @word_done
+@zero:
+    STZ bas_acc
+    STZ bas_acc+1
+@word_done:
+    PLA
+    TAY
+    PLA
+    PLX
+    PHA
+    PHY
+    JSR bas_data_open_channel
+    PLY
+    PLA
+    STA host_req+VFS_REQ_OFFSET
+    STY host_req+VFS_REQ_OFFSET+1
+    LDA bas_acc
+    STA host_req+VFS_REQ_OFFSET+2
+    LDA bas_acc+1
+    STA host_req+VFS_REQ_OFFSET+3
+@finish:
+    JSR _bas_stmt_end
+    jne _bas_syntax
+    LDX #VFS_OP_SEEK
+    JSR host_vfs
+    jcs bas_data_error
+    CLC
+    RTS
+@double:
+    ASL host_req+VFS_REQ_OFFSET
+    ROL host_req+VFS_REQ_OFFSET+1
+    ROL host_req+VFS_REQ_OFFSET+2
+    ROL host_req+VFS_REQ_OFFSET+3
+    jcs _bas_range
+    RTS

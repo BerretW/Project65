@@ -220,6 +220,7 @@ VFS_OP_OPEN       = 0
 VFS_OP_CLOSE      = 1
 VFS_OP_READ       = 2
 VFS_OP_WRITE      = 3
+VFS_OP_SEEK       = 4     ; read descriptor, absolute unsigned byte offset
 VFS_OP_OPENDIR    = 5
 VFS_OP_READDIR    = 6
 VFS_OP_STAT       = 7     ; path, flags=0, dirent buffer/count; done=102
@@ -314,6 +315,7 @@ VFS_REQ_PATH      = 2     ; word, OPEN: NUL-terminated path
 VFS_REQ_BUFFER    = 4     ; word, READ/WRITE: buffer in fixed RAM
 VFS_REQ_COUNT     = 6     ; word, READ/WRITE: bytes wanted
 VFS_REQ_DONE      = 8     ; word, output: confirmed bytes transferred
+VFS_REQ_OFFSET    = 10    ; dword, SEEK absolute position
 VFS_REQ_RESERVED  = 15    ; must be 0
 VFS_REQ_SIZE      = 16
 VFS_PATH_MAX      = 95    ; bytes without the NUL, device prefix included

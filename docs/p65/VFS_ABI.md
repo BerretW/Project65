@@ -312,6 +312,18 @@ replacement across media/power loss is not promised; document media-specific
 failure behavior. Initially support only absolute SEEK; unsupported
 operations return a defined error, not a pretend success.
 
+Profile F implements SEEK on open read descriptors for RAM, SD and FAT12.
+Set flags=0 and the unsigned little-endian 32-bit absolute byte offset at
+request bytes 10–13; zero unused input fields. Position 0 is the first
+byte, and exactly file size is legal (next READ returns done=0).
+Positions beyond EOF return INVALID (1), leaving the old cursor intact.
+Writes and directories return BADF (11); older profiles return UNSUPPORTED
+(10). SEEK always returns done=0 after request validation. SD uses ST_SEEK
+(39) and invalidates the native read-ahead buffer only on success. FAT12
+walks the validated cluster chain, invalidates the sector cache and latches
+I/O or corrupt-chain failures until CLOSE. There is no sparse extension,
+relative seek or read/write mode in this release.
+
 READDIR and STAT record: minimum buffer count 102; byte 0 attributes
 (bit 0 directory, bit 1 read-only), byte 1 name length 0..95, bytes 2..5
 32-bit byte size, bytes 6..101 NUL-terminated basename in a 96-byte field.
@@ -426,8 +438,9 @@ unconfirmed byte count. The current kernel accepts OPEN READ, WRITE|CREATE
 and WRITE|CREATE|TRUNCATE, consistent with the native SD implementation.
 
 Supported here: OPEN, READ, WRITE, CLOSE, ABORT, directory operations,
-STAT, DELETE and RENAME when implemented by the provider. SEEK and explicit
-mount/unmount operations remain provider-dependent or future work. A driver may
+STAT, DELETE, RENAME and SEEK when implemented by the provider. SEEK is
+forwarded with the translated descriptor and all four offset bytes. Explicit
+mount/unmount operations remain future work. A driver may
 refuse unsupported modes or operations with the existing VFS error codes.
 Provider calls use the module gate with owner and interface resolution on
 each operation; existing nested `OS_IFACE_CALL` to block drivers is supported.

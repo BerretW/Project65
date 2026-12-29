@@ -486,13 +486,7 @@ validate_old:
     clc
     rts
 @nonempty:
-    ldx #0
-    lda #0
-@clear:
-    sta seen,x
-    sta seen+256,x
-    inx
-    bne @clear
+    jsr clear_seen
     lda old_first
     sta cluster
     lda old_first+1

@@ -806,7 +806,33 @@ _sd_dir_close:
 :
     JMP _sd_cleanup
  .if P65_EXTERNAL_SHELL
-.export _sd_stat, _sd_rename
+.export _sd_stat, _sd_rename, _sd_seek
+; Absolute byte position; device rejects positions past EOF without moving.
+_sd_seek:
+    LDA #39
+    LDX #4
+    JSR _sd_do
+    BCC @ack
+    CMP #5
+    BNE @failed
+    JSR sd_register
+    BCS @failed
+    CMP #3                      ; ST_RANGE
+    BNE @failed
+    JSR _sd_ack
+    BCS @failed
+    LDA #1                      ; VFS_ERR_INVALID
+    SEC
+    RTS
+@ack:
+    STZ sd_count
+    STZ sd_index
+    RTS
+@failed:
+    JSR _sd_cleanup
+    LDA #9                      ; VFS_ERR_IO
+    SEC
+    RTS
 ; os_ptr=source, rd_dst=destination, both stripped absolute paths.
 _sd_rename:
     JSR _sd_mount
