@@ -1,0 +1,281 @@
+; Recursive copy creates a NEW directory tree. Depth is bounded; no open
+; directory survives a child operation, so SD's exclusive session is fine.
+; All path steps originate in validated provider entries, never user shell text.
+TREE_DEPTH = 8
+.segment "BSS"
+tree_active: .res 1
+tree_depth: .res 1
+tree_sl: .res TREE_DEPTH
+tree_tl: .res TREE_DEPTH
+tree_next_l: .res TREE_DEPTH
+tree_next_h: .res TREE_DEPTH
+tree_skip_l: .res 1
+tree_skip_h: .res 1
+tree_name_len: .res 1
+tree_read_attr: .res 1
+.segment "CODE"
+tree_start:
+    ; Protect the source itself and descendants. Panel paths are assembled
+    ; from actual dirent names and contain neither aliases nor dot traversal.
+    LDX #0
+@prefix:
+    LDA source,X
+    BEQ @source_end
+    JSR fold_ascii
+    STA tree_skip_l
+    LDA target,X
+    JSR fold_ascii
+    CMP tree_skip_l
+    BNE @safe
+    INX
+    BRA @prefix
+@source_end:
+    LDA target,X
+    CMP #'/'
+    jeq self_copy
+    CMP #0
+    jeq self_copy
+@safe:
+    STZ tree_depth
+    JSR tree_mkdir
+    jcs op_error
+    INC tree_active
+    JSR tree_remember
+    JMP tree_next
+tree_mkdir:
+    JSR clear_req
+    JSR request_target
+    LDX #VFS_OP_MKDIR
+    JMP vfs
+tree_remember:
+    LDX tree_depth
+    STZ tree_next_l,X
+    STZ tree_next_h,X
+    LDY #0
+:
+    LDA source,Y
+    BEQ :+
+    INY
+    BRA :-
+:
+    TYA
+    STA tree_sl,X
+    LDY #0
+:
+    LDA target,Y
+    BEQ :+
+    INY
+    BRA :-
+:
+    TYA
+    STA tree_tl,X
+    RTS
+tree_next:
+    ; Truncate source/target back to current directory after child success.
+    LDX tree_depth
+    LDY tree_sl,X
+    LDA #0
+    STA source,Y
+    LDY tree_tl,X
+    STA target,Y
+    LDA tree_next_l,X
+    STA tree_skip_l
+    LDA tree_next_h,X
+    STA tree_skip_h
+    JSR clear_req
+    JSR request_source
+    LDX #VFS_OP_OPENDIR
+    JSR vfs
+    jcs tree_io_error
+    LDA req+VFS_REQ_FD
+    STA dirfd
+@read:
+    LDA dirfd
+    STA req+VFS_REQ_FD
+    LDA #<extra
+    STA req+VFS_REQ_BUFFER
+    LDA #>extra
+    STA req+VFS_REQ_BUFFER+1
+    LDA #VFS_DIRENT_SIZE
+    STA req+VFS_REQ_COUNT
+    STZ req+VFS_REQ_COUNT+1
+    LDX #VFS_OP_READDIR
+    JSR vfs
+    jcs tree_io_error
+    LDA req+VFS_REQ_DONE
+    ORA req+VFS_REQ_DONE+1
+    BEQ @eof
+    LDA req+VFS_REQ_DONE+1
+    jne tree_invalid
+    LDA req+VFS_REQ_DONE
+    CMP #VFS_DIRENT_SIZE
+    jne tree_invalid
+    LDA tree_skip_l
+    ORA tree_skip_h
+    BEQ @record
+    LDA tree_skip_l
+    BNE :+
+    DEC tree_skip_h
+:
+    DEC tree_skip_l
+    BRA @read
+@eof:
+    JSR tree_close
+    jcs tree_io_error
+    LDA tree_depth
+    BEQ @done
+    DEC tree_depth
+    JMP tree_next
+@done:
+    STZ tree_active
+    JMP batch_continue
+@record:
+    JSR tree_close
+    jcs tree_io_error
+    LDX tree_depth
+    INC tree_next_l,X
+    BNE :+
+    INC tree_next_h,X
+    jeq tree_invalid
+:
+    LDA extra+VFS_DIRENT_LEN
+    jeq tree_invalid
+    CMP #VFS_PATH_MAX+1
+    jcs tree_invalid
+    STA tree_name_len
+    LDA extra+VFS_DIRENT_ATTR
+    STA tree_read_attr
+    LDA extra+VFS_DIRENT_NAME
+    CMP #'.'
+    BNE @append
+    LDA tree_name_len
+    CMP #1
+    jeq tree_next
+    CMP #2
+    BNE @append
+    LDA extra+VFS_DIRENT_NAME+1
+    CMP #'.'
+    jeq tree_next
+@append:
+    LDX tree_depth
+    LDA tree_sl,X
+    CLC
+    ADC tree_name_len
+    ADC #1
+    CMP #VFS_PATH_MAX+1
+    jcs tree_invalid
+    LDA tree_tl,X
+    CLC
+    ADC tree_name_len
+    ADC #1
+    CMP #VFS_PATH_MAX+1
+    jcs tree_invalid
+    LDY tree_sl,X
+    LDA #'/'
+    STA source,Y
+    INY
+    LDY tree_tl,X
+    STA target,Y
+    STZ tree_skip_l
+@name:
+    LDX tree_skip_l
+    LDA extra+VFS_DIRENT_NAME,X
+    CMP #32
+    jcc tree_invalid
+    CMP #127
+    jcs tree_invalid
+    CMP #'/'
+    jeq tree_invalid
+    CMP #':'
+    jeq tree_invalid
+    CMP #$5C
+    jeq tree_invalid
+    PHA
+    LDX tree_depth
+    LDA tree_sl,X
+    CLC
+    ADC #1
+    ADC tree_skip_l
+    TAY
+    PLA
+    STA source,Y
+    PHA
+    LDA tree_tl,X
+    CLC
+    ADC #1
+    ADC tree_skip_l
+    TAY
+    PLA
+    STA target,Y
+    INC tree_skip_l
+    LDA tree_skip_l
+    CMP tree_name_len
+    BCC @name
+    TAX
+    LDA extra+VFS_DIRENT_NAME,X
+    jne tree_invalid
+    LDX tree_depth
+    LDA tree_sl,X
+    CLC
+    ADC #1
+    ADC tree_name_len
+    TAY
+    LDA #0
+    STA source,Y
+    LDA tree_tl,X
+    CLC
+    ADC #1
+    ADC tree_name_len
+    TAY
+    LDA #0
+    STA target,Y
+    LDA tree_read_attr
+    AND #VFS_ATTR_DIR
+    BEQ @file
+    LDA tree_depth
+    CMP #TREE_DEPTH-1
+    jcs tree_invalid
+    JSR tree_mkdir
+    jcs tree_io_error
+    INC tree_depth
+    JSR tree_remember
+    JMP tree_next
+@file:
+    STZ replace_mode
+    STZ copy_mode
+    STZ created
+    JMP copy_prepared
+
+tree_close:
+    LDA dirfd
+    STA req+VFS_REQ_FD
+    LDX #VFS_OP_CLOSE
+    JSR vfs
+    BCS :+
+    STZ dirfd
+:
+    RTS
+tree_invalid:
+    LDA #VFS_ERR_INVALID
+tree_io_error:
+    STA failure
+    LDA dirfd
+    JSR abort_fd
+    BCC :+
+    INC cleanup_failed
+    JMP key_loop
+:
+    STZ dirfd
+tree_failed:
+    STZ tree_active
+    STZ batch_mode
+    JSR reload_both
+    JSR paint
+    LDA #<tree_partial
+    LDY #>tree_partial
+    JSR status
+    JMP key_loop
+.segment "RODATA"
+tree_prompt: .asciiz "Copy directory and all contents into a new directory? Y/N"
+tree_partial: .asciiz "Tree copy stopped. Destination may contain partial results."
+.segment "CODE"

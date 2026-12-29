@@ -77,6 +77,7 @@ def build(output):
         basic = assemble("basic", True, "p65_basic.cfg")
         shell = assemble("shell", True, "p65_shell.cfg")
         termtest = assemble("termtest", True)
+        commander = assemble("p65cmd", True, "p65_commander.cfg")
         vfswrite = assemble("vfswrite", True)
         vfsram = assemble("vfswrite", True, flags=["-D", "VFS_RAM_TEST=1"])
         mockfs = assemble("mockfs", True)
@@ -92,6 +93,7 @@ def build(output):
             ("BASIC", [basic], 0, "app"),
             ("SHELL", [shell], 0, "app"),
             ("TERMTEST", [termtest], 0, "app"),
+            ("P65CMD", [commander], 0, "app"),
             ("BASICEXT", [basicext], 0, "basic_ext"),
             ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),
@@ -121,7 +123,7 @@ def build(output):
             if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS", "FAT12"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}
-            elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT", "SHELL", "TERMTEST"):
+            elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT", "SHELL", "TERMTEST", "P65CMD"):
                 options = {"extension_address": 0x8043}
             emit(name, banks, name, 0, 0x8080 if kind == "basic_ext" else 0x8040,
                 required_hardware=hardware, module_type=MODULE_TYPES[kind], **options)

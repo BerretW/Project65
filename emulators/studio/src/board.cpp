@@ -321,7 +321,7 @@ void BoardPicoVga::initializePgaPalette() {
     }
 }
 void BoardPicoVga::reset() {
-    characters.fill(' '); attributes.fill(2);
+    characters.fill(' '); attributes.fill(2); characters80.fill(' '); attributes80.fill(2);
     std::fill(sprites.begin(), sprites.end(), BoardPicoSprite{});
     for (auto& sprite : sprites) sprite.width = sprite.height = 16;
     address = 0; x = y = 0; color = 2; control = 5; colorMemory = false;
@@ -374,7 +374,7 @@ void BoardPicoVga::injectSdFault(SdFault fault, std::uint8_t opcode) {
 void BoardPicoVga::apply(std::uint8_t reg, std::uint8_t value) {
     if (reg == 0) put(value);
     else if (reg == 14) {
-        if (value <= 11) responseBank_ = value;
+        if (value <= 11 || (value == 12 && text80Supported)) responseBank_ = value;
     } else if (value < 16) pgaTextPalette_ = value;
 }
 std::uint8_t BoardPicoVga::liveResponse() const {
@@ -388,6 +388,7 @@ std::uint8_t BoardPicoVga::liveResponse() const {
     case 9: return 83;
     case 10: return pgaTransformStatus_;
     case 11: return pgaCollisionResult_;
+    case 12: return text80Supported ? 0xc8 : 0xff;
     default: return 0xff;
     }
 }
@@ -445,17 +446,24 @@ const std::uint8_t* BoardPicoVga::pgaTarget(std::uint8_t target, std::size_t& si
     }
 }
 std::uint8_t BoardPicoVga::attribute() const { return (color & 0x77) | ((control & 2) ? 8 : 0); }
-void BoardPicoVga::clear() { characters.fill(' '); attributes.fill(color & 0x77); x = y = 0; }
+void BoardPicoVga::clear() {
+    auto chars = activeCharacters(), attrs = activeAttributes();
+    std::fill(chars.begin(), chars.end(), ' ');
+    std::fill(attrs.begin(), attrs.end(), color & 0x77);
+    x = y = 0;
+}
 void BoardPicoVga::nextRow() {
     if (y < 24) { ++y; return; }
-    std::move(characters.begin() + 40, characters.end(), characters.begin());
-    std::move(attributes.begin() + 40, attributes.end(), attributes.begin());
-    std::fill(characters.end() - 40, characters.end(), ' ');
-    std::fill(attributes.end() - 40, attributes.end(), static_cast<std::uint8_t>(color & 0x77));
+    auto chars = activeCharacters(), attrs = activeAttributes();
+    auto width = columns();
+    std::move(chars.begin() + width, chars.end(), chars.begin());
+    std::move(attrs.begin() + width, attrs.end(), attrs.begin());
+    std::fill(chars.end() - width, chars.end(), ' ');
+    std::fill(attrs.end() - width, attrs.end(), static_cast<std::uint8_t>(color & 0x77));
 }
-void BoardPicoVga::right() { if (++x == 40) { x = 0; nextRow(); } }
-void BoardPicoVga::left() { if (x) --x; else if (y) { x = 39; --y; } }
-void BoardPicoVga::advance() { if (++address >= cells) address = 0; }
+void BoardPicoVga::right() { if (++x == columns()) { x = 0; nextRow(); } }
+void BoardPicoVga::left() { if (x) --x; else if (y) { x = columns() - 1; --y; } }
+void BoardPicoVga::advance() { if (++address >= activeCharacters().size()) address = 0; }
 std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
     const auto index = reg & 15;
     if (index == 14) return sd_ ? cache_.response() : liveResponse();
@@ -467,8 +475,8 @@ std::uint8_t BoardPicoVga::peek(std::uint16_t reg) const {
         return static_cast<std::uint8_t>(0x80 | (us % 16667 >= 15238 ? 1 : 0));
     }
     case 1: return static_cast<std::uint8_t>(address);
-    case 2: return ((address >> 8) & 3) | (colorMemory ? 0x80 : 0);
-    case 3: return address < cells ? (colorMemory ? attributes[address] : characters[address]) : 0;
+    case 2: return ((address >> 8) & (columns() == 80 ? 7 : 3)) | (colorMemory ? 0x80 : 0);
+    case 3: return address < activeCharacters().size() ? (colorMemory ? activeAttributes()[address] : activeCharacters()[address]) : 0;
     case 4: return x; case 5: return y; case 6: return color; default: return control;
     }
 }
@@ -499,18 +507,24 @@ void BoardPicoVga::write(std::uint16_t reg, std::uint8_t value) {
     }
     switch (index & 7) {
     case 0: put(value); break;
-    case 1: address = (address & 0x300) | value; break;
-    case 2: address = (address & 0xff) | ((value & 3) << 8); colorMemory = value & 0x80; break;
+    case 1: address = (address & (columns() == 80 ? 0x700 : 0x300)) | value; break;
+    case 2: address = (address & 0xff) | ((value & (columns() == 80 ? 7 : 3)) << 8); colorMemory = value & 0x80; break;
     case 3:
-        if (address < cells) {
-            if (colorMemory) attributes[address] = value;
-            else { characters[address] = value; attributes[address] = attribute(); }
+        if (address < activeCharacters().size()) {
+            if (colorMemory) activeAttributes()[address] = value;
+            else { activeCharacters()[address] = value; activeAttributes()[address] = attribute(); }
         }
         advance(); break;
-    case 4: if (value < 40) x = value; break;
+    case 4: if (value < columns()) x = value; break;
     case 5: if (value < 25) y = value; break;
     case 6: color = value; break;
-    case 7: if (value & 0x80) clear(); if (value != 0x80) control = value & 0x7f; break;
+    case 7: {
+        const auto oldWidth = columns();
+        if (value != 0x80) control = value & 0x7f;
+        if (oldWidth != columns()) { address = 0; colorMemory = false; clear(); }
+        else if (value & 0x80) clear();
+        break;
+    }
     }
 }
 std::optional<BoardSpriteCommand> BoardPicoVga::takeSpriteEvent() {
@@ -839,7 +853,7 @@ void BoardPicoVga::put(std::uint8_t v) {
     }
     if (spriteProtocol && receiveSprite(v)) return;
     switch (v) {
-    case 0x08: case 0x14: { left(); auto i = std::size_t(y)*40+x; characters[i]=' '; attributes[i]=color&0x77; break; }
+    case 0x08: case 0x14: { left(); auto i = std::size_t(y)*columns()+x; activeCharacters()[i]=' '; activeAttributes()[i]=color&0x77; break; }
     case 0x0a: case 0x11: nextRow(); break;
     case 0x0c: case 0x93: clear(); break;
     case 0x0d: x=0; if (control&4) nextRow(); break;
@@ -853,7 +867,7 @@ void BoardPicoVga::put(std::uint8_t v) {
     default:
         if (v>=0x80 && v<=0x87) color=(color&7)|((v&7)<<4);
         else if ((v>=0x20 && v<=0x7f) || v>=0xa0) {
-            const auto i=std::size_t(y)*40+x; characters[i]=v; attributes[i]=attribute(); right();
+            const auto i=std::size_t(y)*columns()+x; activeCharacters()[i]=v; activeAttributes()[i]=attribute(); right();
         }
     }
 }

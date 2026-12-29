@@ -1,0 +1,690 @@
+; Commander viewer/editor. Buffer holds raw bytes. Viewer streams using SEEK;
+; editor loads and validates the entire file (8 KiB), never truncates on load.
+.segment "BSS"
+view_offset: .res 4
+view_len: .res 2
+view_index: .res 2
+view_hex: .res 1
+view_active: .res 1
+text_subpage: .res 2
+view_row: .res 1
+view_col: .res 1
+edit_mode: .res 1
+edit_pos: .res 2
+edit_top: .res 2
+edit_dirty: .res 1
+edit_key: .res 1
+edit_cursor_x: .res 1
+edit_cursor_y: .res 1
+edit_visible: .res 1
+.segment "CODE"
+view_selected:
+    STZ edit_mode
+    BRA file_view_begin
+edit_selected:
+    LDA #1
+    STA edit_mode
+file_view_begin:
+    JSR selected
+    jcs op_error
+    LDA selected_attr
+    AND #VFS_ATTR_DIR
+    jne invalid_action
+    INC view_active
+    STZ srcfd
+    STZ dstfd
+    STZ created
+    STZ view_hex
+    STZ view_offset
+    STZ view_offset+1
+    STZ view_offset+2
+    STZ view_offset+3
+    STZ edit_pos
+    STZ edit_pos+1
+    STZ edit_top
+    STZ edit_top+1
+    STZ edit_dirty
+    JSR clear_req
+    JSR request_source
+    LDA #VFS_OPEN_READ
+    STA req+VFS_REQ_FLAGS
+    LDX #VFS_OP_OPEN
+    JSR vfs
+    jcs copy_error
+    LDA req+VFS_REQ_FD
+    STA srcfd
+    LDA edit_mode
+    jne editor_load
+viewer_read:
+    JSR clear_req
+    LDA srcfd
+    STA req+VFS_REQ_FD
+    LDX #3
+:
+    LDA view_offset,X
+    STA req+VFS_REQ_OFFSET,X
+    DEX
+    BPL :-
+    LDX #VFS_OP_SEEK
+    JSR vfs
+    jcs copy_error
+    JSR stage_start
+    STZ chunk_lo
+    LDA #1
+    STA chunk_hi
+    JSR read_chunk
+    jcs copy_error
+    LDA req+VFS_REQ_DONE
+    STA view_len
+    LDA req+VFS_REQ_DONE+1
+    STA view_len+1
+    STZ view_index
+    STZ view_index+1
+    STZ text_subpage
+    STZ text_subpage+1
+viewer_draw:
+    JSR file_view_header
+    LDA view_hex
+    BEQ @text
+    JSR viewer_hex_draw
+    BRA @key
+@text:
+    JSR viewer_text_draw
+@key:
+    term TERM_GETKEY
+    BCS @key
+    CMP #27
+    jeq viewer_exit
+    CMP #TERM_KEY_F1+9
+    jeq viewer_exit
+    CMP #'h'
+    jeq @toggle
+    CMP #'H'
+    jeq @toggle
+    CMP #TERM_KEY_PAGEUP
+    jeq @previous
+    CMP #TERM_KEY_UP
+    jeq @previous
+    CMP #TERM_KEY_HOME
+    jeq @home
+    CMP #TERM_KEY_PAGEDOWN
+    BEQ @next
+    CMP #TERM_KEY_DOWN
+    BNE @key
+@next:
+    LDA view_hex
+    BNE @next_page
+    JSR viewer_at_end
+    BCS @next_page
+    LDA view_index
+    STA text_subpage
+    LDA view_index+1
+    STA text_subpage+1
+    JMP viewer_draw
+@next_page:
+    LDA view_len+1
+    jeq @key
+    INC view_offset+1
+    jne viewer_read
+    INC view_offset+2
+    jne viewer_read
+    INC view_offset+3
+    JMP viewer_read
+@previous:
+    LDA text_subpage
+    ORA text_subpage+1
+    BEQ @prev_page
+    JMP viewer_read
+@prev_page:
+    LDA view_offset+1
+    ORA view_offset+2
+    ORA view_offset+3
+    jeq @key
+    LDA view_offset+1
+    BNE :++
+    LDA view_offset+2
+    BNE :+
+    DEC view_offset+3
+:
+    DEC view_offset+2
+:
+    DEC view_offset+1
+    JMP viewer_read
+@home:
+    STZ view_offset+1
+    STZ view_offset+2
+    STZ view_offset+3
+    JMP viewer_read
+@toggle:
+    LDA view_hex
+    EOR #1
+    STA view_hex
+    JMP viewer_read
+viewer_exit:
+    JSR close_source
+    jcs copy_error
+    JMP done_action
+
+file_view_header:
+    LDA vga_enabled
+    BEQ :+
+    LDA #1
+    term TERM_VGA_VIEW
+:
+    term TERM_CLEAR
+    LDA #0
+    term TERM_CURSOR
+    LDA #7
+    LDY #0
+    term TERM_COLOR
+    LDA #<selected_name
+    LDY #>selected_name
+    JSR string_line
+    LDA #0
+    LDY #0
+    term TERM_GOTOXY
+    JSR print_line
+    LDA edit_mode
+    BNE @editor
+    LDA #<view_help
+    LDY #>view_help
+    BRA @help
+@editor:
+    LDA #<edit_help
+    LDY #>edit_help
+@help:
+    JSR string_line
+    LDA #0
+    LDY #23
+    term TERM_GOTOXY
+    JMP print_line
+
+; 16 lines of 16 bytes, hex and printable character representation.
+viewer_hex_draw:
+    LDA #2
+    STA view_row
+@row:
+    JSR viewer_at_end
+    BCS @done
+    JSR blank_view_line
+    LDX #0
+    LDA view_offset+3
+    JSR hex_byte
+    LDA view_offset+2
+    JSR hex_byte
+    LDA view_offset+1
+    JSR hex_byte
+    LDA view_index
+    JSR hex_byte
+    LDA #10
+    STA view_col
+    STZ edit_cursor_x
+@byte:
+    JSR viewer_at_end
+    BCS @print
+    JSR view_byte
+    PHA
+    LDX view_col
+    JSR hex_byte
+    INX
+    STX view_col
+    PLA
+    JSR safe_char
+    LDX edit_cursor_x
+    STA line+60,X
+    INC edit_cursor_x
+    JSR view_advance
+    LDA edit_cursor_x
+    CMP #16
+    BCC @byte
+@print:
+    JSR view_print_row
+    INC view_row
+    LDA view_row
+    CMP #18
+    BCC @row
+@done:
+    RTS
+
+; Text pages handle CRLF and wrap; dense short lines use additional subpages.
+viewer_text_draw:
+    LDA #2
+    STA view_row
+@row:
+    JSR viewer_at_end
+    BCS @done
+    JSR blank_view_line
+    STZ view_col
+@byte:
+    JSR viewer_at_end
+    BCS @print
+    JSR view_byte
+    JSR view_advance
+    CMP #13
+    BNE :+
+    JSR viewer_at_end
+    BCS @print
+    JSR view_byte
+    CMP #10
+    BNE @print
+    JSR view_advance
+    BRA @print
+:
+    CMP #10
+    BEQ @print
+    CMP #9
+    BNE :+
+    LDA #' '
+:
+    JSR safe_char
+    LDX view_col
+    STA line,X
+    INC view_col
+    LDA view_col
+    CMP #78
+    BCC @byte
+@print:
+    JSR view_print_row
+    INC view_row
+    LDA view_row
+    CMP #22
+    BCC @row
+@done:
+    RTS
+
+blank_view_line:
+    LDX #78
+    LDA #' '
+:
+    STA line,X
+    DEX
+    BPL :-
+    STZ line+79
+    RTS
+view_print_row:
+    LDA #0
+    LDY view_row
+    term TERM_GOTOXY
+    JMP print_line
+viewer_at_end:
+    LDA view_index
+    CMP view_len
+    LDA view_index+1
+    SBC view_len+1
+    RTS
+view_byte:
+    CLC
+    LDA #<stage
+    ADC view_index
+    STA ptr
+    LDA #>stage
+    ADC view_index+1
+    STA ptr+1
+    LDA (ptr)
+    RTS
+view_advance:
+    INC view_index
+    BNE :+
+    INC view_index+1
+:
+    RTS
+
+editor_load:
+    JSR stage_start
+    LDA #<STAGE_SIZE
+    STA chunk_lo
+    LDA #>STAGE_SIZE
+    STA chunk_hi
+    JSR read_chunk
+    jcs copy_error
+    LDA req+VFS_REQ_DONE
+    STA view_len
+    LDA req+VFS_REQ_DONE+1
+    STA view_len+1
+    ; Probe EOF even on a short read, safety before any editing.
+    LDA #<extra
+    STA stage_ptr
+    LDA #>extra
+    STA stage_ptr+1
+    LDA #1
+    STA chunk_lo
+    STZ chunk_hi
+    JSR read_chunk
+    jcs copy_error
+    LDA req+VFS_REQ_DONE
+    ORA req+VFS_REQ_DONE+1
+    jne editor_refuse
+    JSR close_source
+    jcs copy_error
+    STZ view_index
+    STZ view_index+1
+@validate:
+    JSR viewer_at_end
+    BCS editor_draw
+    JSR view_byte
+    CMP #9
+    BEQ @next
+    CMP #10
+    BEQ @next
+    CMP #13
+    BEQ @next
+    CMP #32
+    BCC editor_refuse_closed
+    CMP #127
+    BCS editor_refuse_closed
+@next:
+    JSR view_advance
+    BRA @validate
+editor_refuse:
+    JSR close_source
+    jcs copy_error
+editor_refuse_closed:
+    STZ view_active
+    LDA #<edit_refuse_msg
+    LDY #>edit_refuse_msg
+    JSR status
+    JMP key_loop
+
+editor_draw:
+    JSR file_view_header
+@restart:
+    STZ edit_visible
+    LDA edit_top
+    STA view_index
+    LDA edit_top+1
+    STA view_index+1
+    LDA #2
+    STA view_row
+@row:
+    JSR blank_view_line
+    STZ view_col
+@char:
+    JSR editor_caret_check
+    JSR viewer_at_end
+    BCS @print_last
+    JSR view_byte
+    JSR view_advance
+    CMP #13
+    BEQ @cr
+    CMP #10
+    BEQ @print
+    CMP #9
+    BNE :+
+    LDA #' '
+:
+    LDX view_col
+    STA line,X
+    INC view_col
+    LDA view_col
+    CMP #78
+    BCC @char
+    BRA @print
+@cr:
+    ; CRLF is drawn as one line break (raw bytes retained).
+    JSR viewer_at_end
+    BCS @print
+    JSR view_byte
+    CMP #10
+    BNE @print
+    JSR editor_caret_check
+    JSR view_advance
+@print:
+    JSR view_print_row
+    INC view_row
+    LDA view_row
+    CMP #22
+    BCC @row
+    BRA @finish
+@print_last:
+    JSR view_print_row
+@finish:
+    LDA edit_visible
+    BNE @caret
+    ; If a caret moved outside the visible page, begin a new view there.
+    LDA edit_pos
+    STA edit_top
+    LDA edit_pos+1
+    STA edit_top+1
+    term TERM_CLEAR
+    JMP editor_draw
+@caret:
+    LDA edit_cursor_x
+    LDY edit_cursor_y
+    term TERM_GOTOXY
+    LDA #1
+    term TERM_CURSOR
+editor_key:
+    term TERM_GETKEY
+    BCS editor_key
+    CMP #27
+    jeq editor_exit
+    CMP #TERM_KEY_F1+1
+    jeq editor_save
+    CMP #TERM_KEY_F1+9
+    jeq editor_exit
+    CMP #TERM_KEY_LEFT
+    BEQ editor_left
+    CMP #TERM_KEY_RIGHT
+    BEQ editor_right
+    CMP #TERM_KEY_HOME
+    jeq editor_home
+    CMP #TERM_KEY_END
+    jeq editor_end
+    CMP #TERM_KEY_PAGEUP
+    jeq editor_home
+    CMP #TERM_KEY_PAGEDOWN
+    jeq editor_end
+    CMP #8
+    jeq editor_backspace
+    CMP #TERM_KEY_DELETE
+    jeq editor_delete
+    CMP #13
+    BNE :+
+    LDA #10
+    JMP editor_insert
+:
+    CMP #9
+    jeq editor_insert
+    CMP #32
+    BCC editor_key
+    CMP #127
+    BCS editor_key
+    JMP editor_insert
+editor_caret_check:
+    LDA view_index
+    CMP edit_pos
+    BNE @no
+    LDA view_index+1
+    CMP edit_pos+1
+    BNE @no
+    INC edit_visible
+    LDA view_row
+    STA edit_cursor_y
+    LDA view_col
+    STA edit_cursor_x
+@no:
+    RTS
+editor_left:
+    LDA edit_pos
+    ORA edit_pos+1
+    jeq editor_key
+    LDA edit_pos
+    BNE :+
+    DEC edit_pos+1
+:
+    DEC edit_pos
+    JMP editor_draw
+editor_right:
+    JSR editor_at_end
+    jcs editor_key
+    INC edit_pos
+    BNE :+
+    INC edit_pos+1
+:
+    JMP editor_draw
+editor_home:
+    STZ edit_pos
+    STZ edit_pos+1
+    STZ edit_top
+    STZ edit_top+1
+    JMP editor_draw
+editor_end:
+    LDA view_len
+    STA edit_pos
+    LDA view_len+1
+    STA edit_pos+1
+    JMP editor_draw
+editor_at_end:
+    LDA edit_pos
+    CMP view_len
+    LDA edit_pos+1
+    SBC view_len+1
+    RTS
+editor_insert:
+    STA edit_key
+    LDA view_len+1
+    CMP #>STAGE_SIZE
+    jcs editor_key
+    ; Shift [caret,len) right one byte, backwards, without crossing buffer.
+    CLC
+    LDA #<stage
+    ADC view_len
+    STA dst
+    LDA #>stage
+    ADC view_len+1
+    STA dst+1
+    JSR editor_pointer
+@shift:
+    LDA dst
+    CMP ptr
+    BNE @more
+    LDA dst+1
+    CMP ptr+1
+    BEQ @insert
+@more:
+    LDA dst
+    BNE :+
+    DEC dst+1
+:
+    DEC dst
+    LDA (dst)
+    LDY #1
+    STA (dst),Y
+    BRA @shift
+@insert:
+    LDA edit_key
+    STA (ptr)
+    INC view_len
+    BNE :+
+    INC view_len+1
+:
+    LDA #1
+    STA edit_dirty
+    JMP editor_right
+editor_backspace:
+    LDA edit_pos
+    ORA edit_pos+1
+    jeq editor_key
+    LDA edit_pos
+    BNE :+
+    DEC edit_pos+1
+:
+    DEC edit_pos
+editor_delete:
+    JSR editor_at_end
+    jcs editor_key
+    JSR editor_pointer
+    CLC
+    LDA #<stage
+    ADC view_len
+    STA dst
+    LDA #>stage
+    ADC view_len+1
+    STA dst+1
+@shift:
+    LDA ptr
+    CLC
+    ADC #1
+    CMP dst
+    BNE @next
+    LDA ptr+1
+    ; Recompute high byte of ptr+1 (CMP above changed carry).
+    LDX ptr
+    CPX #$FF
+    BNE :+
+    INC A
+:
+    CMP dst+1
+    BEQ @done
+@next:
+    LDY #1
+    LDA (ptr),Y
+    STA (ptr)
+    INC ptr
+    BNE @shift
+    INC ptr+1
+    BRA @shift
+@done:
+    LDA view_len
+    BNE :+
+    DEC view_len+1
+:
+    DEC view_len
+    LDA #1
+    STA edit_dirty
+    JMP editor_draw
+editor_pointer:
+    CLC
+    LDA #<stage
+    ADC edit_pos
+    STA ptr
+    LDA #>stage
+    ADC edit_pos+1
+    STA ptr+1
+    RTS
+editor_exit:
+    LDA edit_dirty
+    jeq done_action
+    LDA #<discard_prompt
+    LDY #>discard_prompt
+    JSR status
+    JSR confirm
+    jcs editor_draw
+    JMP done_action
+editor_save:
+    LDA edit_dirty
+    jeq editor_draw
+    LDA #<save_prompt
+    LDY #>save_prompt
+    JSR status
+    JSR confirm
+    jcs editor_draw
+    ; Original is not touched until an explicit save confirmation.
+    LDX #0
+:
+    LDA source,X
+    STA target,X
+    INX
+    CMP #0
+    BNE :-
+    LDA #1
+    STA replace_mode
+    STZ copy_mode
+    STZ created
+    JSR open_target
+    jcs copy_error
+    JSR stage_start
+    LDA view_len
+    STA chunk_lo
+    LDA view_len+1
+    STA chunk_hi
+    JSR write_chunk
+    jcs copy_error
+    JMP copy_finish
+.segment "RODATA"
+view_help: .asciiz "PgUp/PgDn Page | H Text/Hex | ESC Back"
+edit_help: .asciiz "Left/Right Insert/Delete | Home/End | F2 Save | ESC Back"
+edit_refuse_msg: .asciiz "Editor: binary file or larger than 8 KiB. Use F3 viewer."
+discard_prompt: .asciiz "Discard unsaved edits? Y/N"
+save_prompt: .asciiz "Save changes and replace original file? Y/N"
+.segment "CODE"

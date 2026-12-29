@@ -1,8 +1,21 @@
-; Stateless, serial ANSI/VT100-compatible terminal service.
-; Uses the existing module gate; never writes its resident image or shell BSS.
+; Serial ANSI/VT100 terminal service with optional 40-column PicoVGA viewport.
+; Mirror state is private shell BSS; the resident module image is immutable.
+.segment "BSS"
+term_vga_view: .res 1
+term_vga_x: .res 1
+term_vga_y: .res 1
+term_vga_fg: .res 1
+term_vga_bg: .res 1
+term_vga_char: .res 1
+term_vga_ptr: .res 2
+term_vga_offset: .res 1
+term_vga_native: .res 1
+term_vga_probed: .res 1
+term_vga_old_control: .res 1
+term_vga_cols: .res 1
 .segment "CODE"
 terminal_call:
-    CPX #13
+    CPX #14
     jcs term_invalid
     PHA
     TXA
@@ -12,6 +25,11 @@ terminal_call:
     JMP (term_dispatch,X)
 
 term_init:
+    STZ term_vga_view
+    STZ term_vga_native
+    STZ term_vga_probed
+    STZ term_vga_x
+    STZ term_vga_y
     LDA #<term_init_seq
     LDX #>term_init_seq
     JSR ROM_PUTS
@@ -22,14 +40,29 @@ term_size:
     RTS
 
 term_clear:
+    LDA term_vga_view
+    BEQ :+
+    JSR PICO_CLEAR
+:
+    STZ term_vga_x
+    STZ term_vga_y
     LDA #<term_clear_seq
     LDX #>term_clear_seq
     BRA term_print
 term_reset:
+    LDA term_vga_view
+    BEQ :+
+    LDA #7
+    JSR PICO_COLOR
+    JSR PICO_CLEAR
+    JSR term_vga_restore_mode
+:
+    STZ term_vga_view
     LDA #<term_reset_seq
     LDX #>term_reset_seq
     BRA term_print
 term_erase_line:
+    JSR term_vga_erase
     LDA #<term_line_seq
     LDX #>term_line_seq
 term_print:
@@ -49,7 +82,10 @@ term_bad_key:
     RTS
 
 term_putc:
+    PHA
     JSR ROM_PUTC
+    PLA
+    JSR term_vga_putc
     BRA term_ok
 
 ; Print only validated printable ASCII, NUL within 255 bytes. Fixed app RAM
@@ -81,9 +117,31 @@ term_puts:
     BNE @check
     BRA term_invalid
 @emit:
+    LDA term_vga_view
+    BEQ @serial
+    LDA OS_ZP_OSPTR
+    STA term_vga_ptr
+    LDA OS_ZP_OSPTR+1
+    STA term_vga_ptr+1
+    STZ term_vga_offset
+@mirror:
+    LDA term_vga_ptr
+    STA OS_ZP_OSPTR
+    LDA term_vga_ptr+1
+    STA OS_ZP_OSPTR+1
+    LDY term_vga_offset
+    LDA (OS_ZP_OSPTR),Y
+    jeq term_ok
+    PHA
+    JSR ROM_PUTC
+    PLA
+    JSR term_vga_putc
+    INC term_vga_offset
+    BRA @mirror
+@serial:
     LDA OS_ZP_OSPTR
     LDX OS_ZP_OSPTR+1
-    BRA term_print
+    JMP term_print
 
 ; Emit CSI without altering A/Y, then unsigned decimal A (0..99).
 term_csi:
@@ -119,6 +177,8 @@ term_gotoxy:
     jcs term_invalid
     CPY #24
     jcs term_invalid
+    STA term_vga_x
+    STY term_vga_y
     PHA
     JSR term_csi
     TYA
@@ -137,6 +197,13 @@ term_color:
     jcs term_invalid
     CPY #8
     jcs term_invalid
+    STA term_vga_fg
+    STY term_vga_bg
+    PHA
+    PHY
+    JSR term_vga_color
+    PLY
+    PLA
     JSR term_csi
     CLC
     ADC #30
@@ -333,10 +400,180 @@ term_drain:
     BNE @next
     JMP term_bad_key
 
+; Viewport only: physical hardware exposes 40x25 cells. Rows 1..19 show
+; selected half of 80-column screen; title/footer/status use left half.
+; All input remains the serial ACIA, no USB or Pico firmware assumptions.
+term_vga_select:
+    CMP #3
+    jcs term_invalid
+    CMP #0
+    BEQ @off
+    PHA
+    JSR PICO_CLEAR
+    PLA
+    jcs term_invalid
+    STA term_vga_view
+    JSR term_vga_probe
+    LDA term_vga_native
+    BEQ @legacy
+    LDA PICO_CONTROL
+    ORA #$08
+    STA PICO_CONTROL
+    LDA #80
+    BRA @columns
+@legacy:
+    LDA #40
+@columns:
+    STA term_vga_cols
+    LDA #7
+    STA term_vga_fg
+    STZ term_vga_bg
+    JSR term_vga_color
+    JMP term_ok
+@off:
+    JSR term_vga_restore_mode
+    STZ term_vga_view
+    JMP term_ok
+
+; Probe once per TERM_INIT. Bank 12 is an optional A6 capability selector;
+; old devices ignore it. Select bank 0 first so an old device returns 255,
+; never a stale capability from the preceding SD operation. F0/F1 fences
+; acknowledge queued writes before reading the response, F2 restores ID.
+term_vga_probe:
+    LDA term_vga_probed
+    BNE @done
+    INC term_vga_probed
+    LDA PICO_BASE+15
+    CMP #$A6
+    BNE @done
+    LDA PICO_CONTROL
+    STA term_vga_old_control
+    STZ PICO_BASE+14
+    LDA #$F0
+    JSR term_vga_fence
+    BCS @restore
+    LDA #12
+    STA PICO_BASE+14
+    LDA #$F1
+    JSR term_vga_fence
+    BCS @restore
+    LDA PICO_BASE+14
+    CMP #$C8
+    BNE @restore
+    INC term_vga_native
+@restore:
+    STZ PICO_BASE+14
+    LDA #$F2
+    STA PICO_BASE+15
+    LDA #$A6
+    JSR term_vga_await
+    BCC @done
+    STZ term_vga_native
+@done:
+    RTS
+term_vga_fence:
+    STA PICO_BASE+15
+term_vga_await:
+    LDX #0
+    LDY #0
+@wait:
+    CMP PICO_BASE+15
+    BEQ @ack
+    DEX
+    BNE @wait
+    DEY
+    BNE @wait
+    SEC
+    RTS
+@ack:
+    CLC
+    RTS
+term_vga_restore_mode:
+    LDA term_vga_view
+    BEQ @done
+    LDA term_vga_native
+    BEQ @done
+    LDA term_vga_old_control
+    STA PICO_CONTROL
+@done:
+    RTS
+term_vga_color:
+    LDA term_vga_view
+    BEQ @done
+    LDA term_vga_bg
+    ASL A
+    ASL A
+    ASL A
+    ASL A
+    ORA term_vga_fg
+    JSR PICO_COLOR
+@done:
+    RTS
+term_vga_putc:
+    STA term_vga_char
+    LDA term_vga_view
+    BEQ @done
+    LDA term_vga_char
+    CMP #32
+    BCC @done
+    CMP #127
+    BCS @done
+    LDX term_vga_x
+    CPX #80
+    BCS @done
+    LDY term_vga_y
+    LDA term_vga_cols
+    CMP #80
+    BEQ @out
+    CPY #1
+    BCC @left
+    CPY #20
+    BCS @left
+    LDA term_vga_view
+    CMP #2
+    BNE @left
+    TXA
+    SEC
+    SBC #40
+    BCC @advance
+    TAX
+    BRA @out
+@left:
+    CPX #40
+    BCS @advance
+@out:
+    JSR PICO_CURSOR
+    LDA term_vga_char
+    JSR PICO_PUTC
+@advance:
+    INC term_vga_x
+@done:
+    RTS
+term_vga_erase:
+    LDA term_vga_view
+    BEQ @done
+    LDX #0
+    LDY term_vga_y
+    JSR PICO_CURSOR
+    LDX term_vga_cols
+@space:
+    LDA #' '
+    JSR PICO_PUTC
+    ; Pace the burst independently of serial output. 32 cycles at 4 MHz.
+    LDY #6
+:
+    DEY
+    BNE :-
+    DEX
+    BNE @space
+@done:
+    RTS
+
 .segment "RODATA"
 term_dispatch:
     .addr term_init,term_clear,term_gotoxy,term_color,term_attr,term_cursor
     .addr term_puts,term_getkey,term_size,term_scroll,term_reset,term_putc,term_erase_line
+    .addr term_vga_select
 term_clear_seq: .byte 27,"[2J",27,"[H",0
 term_init_seq:  .byte 27,"[?1049h",27,"[0m",27,"[?25h",0
 term_reset_seq: .byte 27,"[0m",27,"[?25h",27,"[?1049l",0
