@@ -726,7 +726,7 @@ _sd_list:
     JSR _acia_put_newline
     BRA @next
 @end:
-    JMP _sd_dir_close
+    BRA _sd_dir_close
 .else
 @next:
     LDA #44

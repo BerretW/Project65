@@ -361,12 +361,13 @@ vfs_open_path:
 .endif
 @opened:
 vfs_opened:
+.if P65_EXTERNAL_BASIC
     LDA fd_tmp
 vfs_return_fd:                  ; A = descriptor stored in request byte 0
-.if P65_EXTERNAL_BASIC
     STA (vfs_req)
 .else
-    JSR request
+    JSR request                 ; clobbers A
+    LDA fd_tmp
     STA (os_ptr)
 .endif
     LDA #0

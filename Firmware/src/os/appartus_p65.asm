@@ -1240,7 +1240,7 @@ _mod_control:
     DEX
     CPX #MOD_SLOTS
     BCS @bad
-    JMP _mod_run
+    BRA _mod_run
 @rd_reply:
     CMP #MSG_RUNERR+1
     BCS @bad

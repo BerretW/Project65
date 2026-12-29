@@ -44,6 +44,11 @@ _irq_init:  LDA #$7F
 
 _nmi_init:  RTS
 
+_print_hex:       PHA               ; preserve byte
+                  LDA #$24         ; '$'
+                  JSR _acia_putc
+                  PLA               ; restore original byte
+                                    ; falls through
 _print_byte:      PHA ;Save A for LSD.
                   LSR
                   LSR
@@ -61,12 +66,6 @@ _PRHEX:           AND #$0F        ;Mask LSD for hex print.
                   JSR _acia_putc    ;*ACIA not done yet, wait.
                   PLA ;*Restore A
                   RTS ;*Done, over and out...
-
-_print_hex:       PHA               ; preserve byte
-                  LDA #$24         ; '$'
-                  JSR _acia_putc
-                  PLA               ; restore original byte
-                  JMP _print_byte
 
 ; Decode one ASCII hex digit in A (upper or lower case).
 ; C=0 and A=0..15, or C=1 when A was not a hex digit. X and Y preserved.

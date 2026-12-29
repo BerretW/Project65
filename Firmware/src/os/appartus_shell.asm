@@ -1192,7 +1192,7 @@ _cmd_dir:
     BEQ :+
     LDA #<shell_module_only
     LDX #>shell_module_only
-    JMP shell_print
+    BRA shell_print
 :
 .endif
     JSR _rd_list
@@ -1317,7 +1317,7 @@ _cmd_format:
 .if P65_EXTERNAL_SHELL
     LDA #<shell_module_only
     LDX #>shell_module_only
-    JMP shell_print
+    BRA shell_print
 .else
     JMP _cmd_format_fd
 .endif

@@ -65,6 +65,10 @@ _acia_puts:         phay
                     bra @next_char  ; continue from Y=0
 @eos:               play
                     rts
+;---------------
+; print string then new line (falls through)
+;---------------
+_acia_print_nl:  JSR     _acia_puts
 ; void acia_put_newline()
 ; Send a newline character
 _acia_put_newline:  PHA
@@ -74,12 +78,6 @@ _acia_put_newline:  PHA
                     JSR _acia_putc
                     PLA
                     RTS
-
-;---------------
-; print string then new line
-;---------------
-_acia_print_nl:  JSR     _acia_puts
-                 JMP     _acia_put_newline
 
 
 ; Non-blocking receive that can tell a received NUL from "nothing waiting".
