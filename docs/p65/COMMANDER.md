@@ -1,6 +1,6 @@
 # P65 Commander 0.2
 
-`P65CMD.P65` je samostatná dvoupanelová správa souborů pro AppartusOS. Používá veřejné VFS ABI a terminálovou službu `SHELL.P65`, nikoliv přímý přístup k médiím či VGA. ROM se kvůli aplikaci nemění. Terminál Studia musí podporovat ANSI/VT100 klávesy a režim 80 × 24. Nový SHELL.P65 navíc zrcadlí aktivní panel na stávající 40×25 PicoVGA; vstup zůstává sériový.
+`P65CMD.P65` je samostatná dvoupanelová správa souborů pro AppartusOS. Používá veřejné VFS ABI a terminálovou službu `SHELL.P65`, nikoliv přímý přístup k médiím či VGA. ROM se kvůli aplikaci nemění. Terminál Studia musí podporovat ANSI/VT100 klávesy a režim 80 × 24. Nový SHELL.P65 navíc zrcadlí oba panely na novém 80×25 PicoVGA (RP2350) a aktivní panel na starším 40×25 PicoVGA; vstup zůstává sériový.
 
 ## Sestavení a spuštění
 
@@ -45,6 +45,6 @@ Případně `XRUN SD:/P65CMD.P65`. Pro FD0 musí být předem nahrané moduly `F
 - Označení platí pouze pro aktuální 16položkovou stránku. F5/F8/F11 postupně zpracují označené položky s potvrzením každé; zrušení nebo chyba přeruší dávku. F6 zůstává jednotlivé přejmenování.
 - Rekurzivní kopie vytváří nový strom adresářů (nejvýše 8 úrovní), odmítne existující cílový adresář i kopii do sebe. Při selhání mohou zůstat částečné výsledky. Přesun adresářového stromu, přejmenování adresářů a rekurzivní mazání nejsou podporovány.
 - F3 čte soubor po 256 B a používá SEEK pro listování; H přepíná text/hex. F4 načte celý textový soubor do 8 KiB, zachovává původní bajty a vložený Enter používá LF. Binární data a delší soubory odmítá. F2 ukládá po potvrzení přímo do původního souboru, Esc zahodí změny po potvrzení. Editor zatím nemá vyhledávání ani undo.
-- PicoVGA používá existující 40×25 režim: aktivní panel na monitoru, oba panely na sériovém terminálu. F12 zrcadlení vypne/zapne, Tab na VGA přepne panel. Textové náhledy na VGA ukazují levou polovinu; celý 80sloupcový náhled je na sériovém terminálu. USB vstup není součástí tohoto rozšíření.
+- SHELL.P65 automaticky detekuje schopnost 80×25 (RP2350). Oba panely i celý náhled jsou na VGA i sériovém terminálu. Starší FW zachová 40×25: Tab přepíná aktivní panel a náhled ukazuje levou polovinu. F12 zrcadlení vypne/zapne; při ukončení se obnoví předchozí režim VGA. USB vstup není součástí tohoto rozšíření.
 - Po spuštění jiného P65 programu se Commander ukončí do shellu, protože program může použít stejnou pracovní RAM.
 - Modul potřebuje jednu 16KiB EXRAM banku, pracovní RAM v aplikačním rozsahu a volné banky při kopírování na stejném médiu.

@@ -122,6 +122,13 @@ struct BoardPicoVga {
     static constexpr std::size_t pgaTilesetBytes = 256 * 32;
     static constexpr std::size_t pgaBitmapBytes = 640 * 480;
     std::array<std::uint8_t, cells> characters{}, attributes{};
+    std::array<std::uint8_t, 2000> characters80{}, attributes80{};
+    bool text80Supported = false;
+    unsigned columns() const { return text80Supported && (control & 8) ? 80 : 40; }
+    std::span<std::uint8_t> activeCharacters() { return columns() == 80 ? std::span<std::uint8_t>(characters80) : std::span<std::uint8_t>(characters); }
+    std::span<std::uint8_t> activeAttributes() { return columns() == 80 ? std::span<std::uint8_t>(attributes80) : std::span<std::uint8_t>(attributes); }
+    std::span<const std::uint8_t> activeCharacters() const { return columns() == 80 ? std::span<const std::uint8_t>(characters80) : std::span<const std::uint8_t>(characters); }
+    std::span<const std::uint8_t> activeAttributes() const { return columns() == 80 ? std::span<const std::uint8_t>(attributes80) : std::span<const std::uint8_t>(attributes); }
     std::vector<BoardPicoSprite> sprites = std::vector<BoardPicoSprite>(spriteCount);
     std::uint16_t address = 0;
     std::uint8_t x = 0, y = 0, color = 2, control = 5;

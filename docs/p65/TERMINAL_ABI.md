@@ -39,7 +39,7 @@ P65 image; it does not allocate EXRAM. The optional VGA mirror uses private shel
 | 10 | TERM_RESET | Reset attributes, show cursor, end screen session |
 | 11 | TERM_PUTC | A=raw byte (including control characters) |
 | 12 | TERM_ERASE_LINE | Erase entire line without moving cursor |
-| 13 | TERM_VGA_VIEW (optional) | A=0 disable, 1 mirror left 40 columns, 2 mirror right 40 columns; C=1 when unavailable |
+| 13 | TERM_VGA_VIEW (optional) | A=0 disable, 1 mirror left half, 2 mirror right half (both mirror full width on native 80-column hardware); C=1 when unavailable |
 
 TERM_PUTS validates the complete string before emitting characters. Since
 the calling application's bank is not mapped during OS_IFACE_CALL, copy
@@ -72,7 +72,7 @@ cursor, erase, scroll), keeping the serial transcript separate. Their local
 "Return to serial transcript" buttons recovers the normal view if an
 application crashes before TERM_RESET. This does not abort code on the
 target computer. Their function and navigation keys send ANSI input sequences.
-The PicoVGA text bus uses the existing native register protocol; no raw ANSI bytes are sent there. Optional TERM_VGA_VIEW mirrors positioned printable ASCII and colors to its 40×25 screen (rows 1–19 show the selected half, title/footer use the left half). TERM_CLEAR/ERASE_LINE are mirrored. Serial remains 80×24 and is the only input. Advanced SGR, scrolling and visible cursor are serial-only in this initial mirror. TERM_INIT defaults to serial-only; TERM_RESET disables the mirror and clears VGA. Older SHELL modules reject op 13 and applications can fall back to serial. No Pico firmware or ROM changes are necessary for the 40-column mirror.
+The PicoVGA text bus uses the existing native register protocol; no raw ANSI bytes are sent there. Optional TERM_VGA_VIEW mirrors positioned printable ASCII and colors. Shell probes the A6 response bank 12 capability ($C8), then enables CONTROL bit 3 for native 80×25 text. On old cards the 40×25 fallback shows the selected half in rows 1–19; title/footer use the left half. TERM_CLEAR/ERASE_LINE are mirrored. Serial remains 80×24 and is the only input. Advanced SGR, scrolling and visible cursor are serial-only in this initial mirror. TERM_INIT defaults to serial-only; TERM_RESET disables the mirror, clears VGA and restores the previous video mode. Older SHELL modules reject op 13 and applications can fall back to serial. No Pico firmware or ROM changes are necessary for the 40-column mirror.
 
 ## Hardware test
 

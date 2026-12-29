@@ -329,9 +329,42 @@ def test(cli, rom, examples):
         finally:
             m.close()
 
+def test_text80(cli, rom, examples):
+    m = BootMachine(cli, rom, banks=8, sd=True)
+    s = Screen()
+    try:
+        m.command("text80")
+        for name in ("SHELL", "P65CMD"):
+            m.command(f"sd-import-p65 /{name}.P65 {(examples/(name+'.P65')).resolve()}")
+        m.until_prompt(b"")
+        m.shell("XLOAD SD:/P65CMD.P65", b"EXRAM OK")
+        s.feed(m.send("XRUN P65CMD\r", 5000000))
+        for _ in range(12):
+            if "Ready" in s.row(21):
+                break
+            s.feed(m.output(3000000))
+        assert "Ready" in s.row(21)
+        def video():
+            v = m.command("video")
+            return v["width"], bytes.fromhex(v["characters_hex"])
+        width, v = video()
+        assert width == 80 and len(v) == 2000, (width, len(v))
+        assert b"SD:/" in v[80:120] and b"RAM:/" in v[120:160], v[80:160]
+        m.send(F12, 3000000)
+        assert video()[0] == 40
+        m.send(F12, 5000000)
+        width, v = video()
+        assert width == 80 and b"RAM:/" in v[120:160]
+        m.until_prompt(F10)
+        assert video()[0] == 40
+        print("P65 COMMANDER NATIVE TEXT80 + MODE RESTORE PASS")
+    finally:
+        m.close()
+
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for arg in ("cli","rom","examples"):
         p.add_argument("--"+arg,type=Path,required=True)
     a=p.parse_args()
+    test_text80(a.cli,a.rom,a.examples)
     test(a.cli,a.rom,a.examples)

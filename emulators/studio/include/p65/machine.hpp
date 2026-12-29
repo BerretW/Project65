@@ -123,6 +123,10 @@ public:
     bool setRegister(Register8 reg, std::uint8_t value);
     void renderVideo(std::span<std::uint32_t> pixels) const;
     PicoMemory videoMemory() const;
+    void enableVideoText80() { board_.picoVga().text80Supported = true; }
+    unsigned videoColumns() const { return board_.picoVga().columns(); }
+    std::span<const std::uint8_t> videoCharacters() const { return board_.picoVga().activeCharacters(); }
+    std::span<const std::uint8_t> videoAttributes() const { return board_.picoVga().activeAttributes(); }
     bool editVideoCell(std::size_t index, std::uint8_t character, std::uint8_t attribute);
     void setViaPortInput(ViaId via, BoardPort port, std::uint8_t value);
     void setViaControlLine(ViaId via, BoardControlLine line, bool level);

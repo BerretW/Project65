@@ -436,3 +436,5 @@ alternate screen with colors and decoded function/navigation keys. The
 original transcript and its encoding/scrollback are kept separately.
 The terminal automatically switches views on DEC ?1049h/l; use Return to
 serial transcript for local recovery if the program crashes.
+
+The CLI command `text80` enables emulation of the optional RP2350 native text capability (A6 response bank 12). Use before boot with SD enabled; `video` then returns the active width and matching character/attribute buffers. The default CLI and desktop model remain 40 columns.

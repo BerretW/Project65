@@ -359,11 +359,13 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
                 << '}';
         }
         out << ']';
+    } else if (name == "text80") {
+        endArguments(in);
+        machine.enableVideoText80();
     } else if (name == "video") {
         endArguments(in);
-        const auto video = machine.videoMemory();
-        out << ",\"width\":40,\"height\":25,\"characters_hex\":" << jsonString(hexString(video.characters))
-            << ",\"attributes_hex\":" << jsonString(hexString(video.attributes));
+        out << ",\"width\":" << machine.videoColumns() << ",\"height\":25,\"characters_hex\":" << jsonString(hexString(machine.videoCharacters()))
+            << ",\"attributes_hex\":" << jsonString(hexString(machine.videoAttributes()));
     } else if (name == "disassemble") {
         const auto address = number(token(in), 16, 0xffff);
         endArguments(in);

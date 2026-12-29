@@ -9,6 +9,10 @@ term_vga_bg: .res 1
 term_vga_char: .res 1
 term_vga_ptr: .res 2
 term_vga_offset: .res 1
+term_vga_native: .res 1
+term_vga_probed: .res 1
+term_vga_old_control: .res 1
+term_vga_cols: .res 1
 .segment "CODE"
 terminal_call:
     CPX #14
@@ -22,6 +26,8 @@ terminal_call:
 
 term_init:
     STZ term_vga_view
+    STZ term_vga_native
+    STZ term_vga_probed
     STZ term_vga_x
     STZ term_vga_y
     LDA #<term_init_seq
@@ -49,6 +55,7 @@ term_reset:
     LDA #7
     JSR PICO_COLOR
     JSR PICO_CLEAR
+    JSR term_vga_restore_mode
 :
     STZ term_vga_view
     LDA #<term_reset_seq
@@ -406,14 +413,90 @@ term_vga_select:
     PLA
     jcs term_invalid
     STA term_vga_view
+    JSR term_vga_probe
+    LDA term_vga_native
+    BEQ @legacy
+    LDA PICO_CONTROL
+    ORA #$08
+    STA PICO_CONTROL
+    LDA #80
+    BRA @columns
+@legacy:
+    LDA #40
+@columns:
+    STA term_vga_cols
     LDA #7
     STA term_vga_fg
     STZ term_vga_bg
     JSR term_vga_color
     JMP term_ok
 @off:
+    JSR term_vga_restore_mode
     STZ term_vga_view
     JMP term_ok
+
+; Probe once per TERM_INIT. Bank 12 is an optional A6 capability selector;
+; old devices ignore it. Select bank 0 first so an old device returns 255,
+; never a stale capability from the preceding SD operation. F0/F1 fences
+; acknowledge queued writes before reading the response, F2 restores ID.
+term_vga_probe:
+    LDA term_vga_probed
+    BNE @done
+    INC term_vga_probed
+    LDA PICO_BASE+15
+    CMP #$A6
+    BNE @done
+    LDA PICO_CONTROL
+    STA term_vga_old_control
+    STZ PICO_BASE+14
+    LDA #$F0
+    JSR term_vga_fence
+    BCS @restore
+    LDA #12
+    STA PICO_BASE+14
+    LDA #$F1
+    JSR term_vga_fence
+    BCS @restore
+    LDA PICO_BASE+14
+    CMP #$C8
+    BNE @restore
+    INC term_vga_native
+@restore:
+    STZ PICO_BASE+14
+    LDA #$F2
+    STA PICO_BASE+15
+    LDA #$A6
+    JSR term_vga_await
+    BCC @done
+    STZ term_vga_native
+@done:
+    RTS
+term_vga_fence:
+    STA PICO_BASE+15
+term_vga_await:
+    LDX #0
+    LDY #0
+@wait:
+    CMP PICO_BASE+15
+    BEQ @ack
+    DEX
+    BNE @wait
+    DEY
+    BNE @wait
+    SEC
+    RTS
+@ack:
+    CLC
+    RTS
+term_vga_restore_mode:
+    LDA term_vga_view
+    BEQ @done
+    LDA term_vga_native
+    BEQ @done
+    LDA term_vga_old_control
+    STA PICO_CONTROL
+@done:
+    RTS
 term_vga_color:
     LDA term_vga_view
     BEQ @done
@@ -439,6 +522,9 @@ term_vga_putc:
     CPX #80
     BCS @done
     LDY term_vga_y
+    LDA term_vga_cols
+    CMP #80
+    BEQ @out
     CPY #1
     BCC @left
     CPY #20
@@ -469,7 +555,7 @@ term_vga_erase:
     LDX #0
     LDY term_vga_y
     JSR PICO_CURSOR
-    LDX #40
+    LDX term_vga_cols
 @space:
     LDA #' '
     JSR PICO_PUTC
