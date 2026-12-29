@@ -8,7 +8,7 @@ REM        F externi BASIC + SHELL, R servisni RDPACK.
 REM  build_appartus.bat F 4  (profil, CPU/VIA MHz); --list pro prehled.
 REM  Kazdy profil ma vlastni ROM, mapu, listing a zaznam funkci.
 REM
-REM  Pozadavky: cc65 (cc65, ca65, ld65) na PATH
+REM  Pozadavky: cc65 (cc65, ca65, ld65) a Python 3.9+ na PATH
 REM ============================================================
 
 REM Named profiles are deterministic: inherited feature switches cannot
@@ -257,6 +257,11 @@ for %%T in (cc65.exe ca65.exe ld65.exe) do if "%%~$PATH:T"=="" (
     echo CHYBA: %%T neni na PATH. Nainstaluj cc65 a pridej jeho adresar bin na PATH.
     exit /b 1
 )
+python -c "import sys; sys.exit(sys.version_info < (3, 9))" >nul 2>&1
+if errorlevel 1 (
+    echo CHYBA: Pro vypis volne ROM je potreba Python 3.9 nebo novejsi na PATH.
+    exit /b 1
+)
 pushd "%~dp0Firmware\src" || (
     echo CHYBA: Nelze otevrit adresar firmwaru.
     exit /b 1
@@ -399,7 +404,12 @@ for %%F in ("%OUT%\%NAME%.bin") do if not "%%~zF"=="16384" (
     goto :build_failed
 )
 
+REM Measure linker gaps, not the fixed length of the padded ROM image.
+python "%~dp0tools\rom_report.py" "%OUT%\%MAP%" --image "%OUT%\%NAME%.bin" --profile "%P65_BUILD_PROFILE%" > "%WORK%\rom_budget.txt"
+if errorlevel 1 ( echo CHYBA: Nepodarilo se overit volnou ROM. & goto :build_failed )
 call :print_config > "%OUT%\%NAME%.build.txt"
+if errorlevel 1 goto :build_failed
+type "%WORK%\rom_budget.txt" >> "%OUT%\%NAME%.build.txt"
 if errorlevel 1 goto :build_failed
 REM Verify the final artifacts before reporting success.
 if not exist "%OUT%\%NAME%.bin" (
@@ -433,6 +443,7 @@ echo ============================================================
 echo  Hotovo: "%OUT%\%NAME%.bin"
 echo  Map:    "%OUT%\%MAP%"
 echo  Funkce: "%OUT%\%NAME%.build.txt"
+type "%WORK%\rom_budget.txt"
 echo ============================================================
 exit /b 0
 

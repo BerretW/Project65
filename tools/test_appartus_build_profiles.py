@@ -1,9 +1,13 @@
 """Check Windows build profile selection and final firmware artifacts."""
 import os
+from contextlib import redirect_stdout
+from io import StringIO
 import sys
 from pathlib import Path
 import re
 import subprocess
+
+from rom_report import print_current
 
 ROOT = Path(__file__).resolve().parents[1]
 # EXRAM, VFS, PACK, external BASIC, external shell
@@ -68,6 +72,12 @@ def verify_built(output=ROOT / "output" / "firmware"):
         match = RE.search(config)
         assert match and tuple(map(int, match.groups())) == (*flags, 4), config
         assert f'\\{name}.bin"' in config, config
+        actual_profile = re.search(r"^Profil: (\w+) -", config, re.MULTILINE)
+        assert actual_profile and actual_profile[1] in (("C", "D") if profile == "C" else (profile,)), config
+        expected = StringIO()
+        with redirect_stdout(expected):
+            print_current(link_map, rom, actual_profile[1])
+        assert expected.getvalue() in config, f"Missing or incorrect ROM budget: {manifest}"
     print("APPARTUS BUILD ARTIFACTS PASS")
 
 if __name__ == "__main__":

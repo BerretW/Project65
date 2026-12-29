@@ -80,8 +80,14 @@ and `VPRINT` are also provided by that package and require the resident
 
 All options fit together in the standard profile. In the legacy EXRAM profile `PACK`
 and VFS no longer fit together, so profile D is the same as C. E/F support both.
-Free ROM is measured with [rom_report.py](../tools/rom_report.py). CI reports
-single-build budgets for A/B/C/D (main and jump-table tail gaps separately).
+Every successful `build_appartus.bat` build automatically reports free ROM
+using [rom_report.py](../tools/rom_report.py) and saves the same report in
+the profile's `.build.txt` manifest. Python 3.9+ on PATH is required.
+The report verifies the gaps against the linked binary and distinguishes
+`main` (space below $FF00 available to normal code/data) from `tail`
+(fixed ABI/vector area; not normal code space). `free` is their sum.
+The reserved I/O page $C000-$C0FF is excluded. It also reports BSS and
+zero-page usage. `--config` does not build or report a ROM budget.
 Historical numbers are in the [memory budget](../docs/p65/EXRAM_MEMORY_MANAGEMENT.md#budget).
 See the [VFS 2.0 ABI and rollout](../docs/p65/VFS_ABI.md) for what is
 implemented and the next storage phases.
