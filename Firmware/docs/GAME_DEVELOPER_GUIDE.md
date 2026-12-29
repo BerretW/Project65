@@ -63,7 +63,9 @@ Ve Studiu vyberte profil V11 a ověřte, že je PicoVGA přiřazena na CS15.
 Rozsah hry `$1800-$5DFF` zahrnuje program i jeho data a má přesně 17 920
 bajtů. Aplikační linker má hlídat, aby žádný segment nepřesáhl `$5DFF`.
 Vlastní zero-page proměnné umisťujte do `$80-$FF`; OS ABI zabírá `$40-$53` a
-runtime/BASIC používají další nižší adresy. Paměť v `$8000-$BFFF` nepovažujte
+runtime/BASIC používají další nižší adresy. Profily s externím BASICem (E, F)
+využívají pro pracovní proměnné kernelu i zbytek oblasti `$00-$3F`, proto pod
+`$80` nespoléhejte na žádnou „volnou“ adresu. Paměť v `$8000-$BFFF` nepovažujte
 za rozšířenou RAM, kterou lze bezpečně použít.
 
 ## EXRAM a formát P65
