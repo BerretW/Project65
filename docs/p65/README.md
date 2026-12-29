@@ -14,3 +14,5 @@ Pro sestavení ROM zapni [profil EXRAM](../../Firmware/README.md#exram-and-p65).
 Zdrojové kódy příkladů jsou v [examples/p65](../../examples/p65/).
 
 - [Experimental external BASIC.P65 firmware](BASIC_P65_MIGRATION.md)
+
+- [P65 Commander](COMMANDER.md) – dvoupanelový správce souborů.
