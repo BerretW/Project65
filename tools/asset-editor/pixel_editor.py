@@ -1,9 +1,10 @@
 """Pixel editor for a single source cell."""
 
 import tkinter as tk
+from dataclasses import replace
 from tkinter import messagebox, ttk
 
-from assets import Project, render_asset_rgba, rgb333_hex
+from assets import render_asset_rgba, rgb333_hex
 
 
 def key_to_alpha(image, key):
@@ -140,9 +141,8 @@ class PixelEditor(tk.Toplevel):
         image.paste(self.image, (self.asset.x * self.size, self.asset.y * self.size))
         if self.new:
             self.source.image = image
-            candidate = Project(self.parent.project.sources + [self.source],
-                                self.parent.project.assets + [self.asset],
-                                self.parent.project.palettes, self.parent.project.metas)
+            candidate = replace(self.parent.project, sources=self.parent.project.sources + [self.source],
+                                assets=self.parent.project.assets + [self.asset])
             try:
                 candidate.validate()
             except ValueError as exc:

@@ -79,6 +79,40 @@ class EditorTests(unittest.TestCase):
             error.assert_called_once()
         self.assertEqual(load_project(path)[0].assets[0].palette, 3)
 
+    def test_game_editor_stages_changes_and_preserves_references(self):
+        from game_editor import GameEditor
+        from game_data import Animation, make_mask, new_map
+        project = Project([Source("tile", "tile", Image.new("RGBA", (8,8), "red"))],
+                          [Asset("wall",0,0,0,0)])
+        project.tilemaps = [new_map("level",2,2)]
+        project.animations = [Animation("flash","tile",True,[["wall",6]])]
+        project.masks = [make_mask(project,"hit",project.assets[0])]
+        self.editor.project = project
+        self.editor.refresh()
+        dlg = GameEditor(self.editor)
+        dlg.withdraw()
+        dlg.map_panel.brush.set("wall")
+        dlg.map_panel.paint(type("Event", (), {"x":1,"y":1})(),False)
+        dlg.anim_panel.ticks.set(10)
+        dlg.anim_panel.change_frame(True)
+        dlg.mask_panel.paint(type("Event", (), {"x":1,"y":1})(),0)
+        self.assertIsNone(project.tilemaps[0].cells[0])
+        dlg.apply()
+        self.assertEqual(self.editor.project.tilemaps[0].cells[0],"wall")
+        self.assertEqual(self.editor.project.animations[0].frames,[["wall",10]])
+        self.assertEqual(self.editor.project.masks[0].pixels[0],0)
+        self.editor.output.selection_set(0)
+        with patch("editor.simpledialog.askstring",return_value="brick"):
+            self.editor.rename_asset()
+        self.assertEqual(self.editor.project.tilemaps[0].cells[0],"brick")
+        self.assertEqual(self.editor.project.animations[0].frames,[["brick",10]])
+        self.assertEqual(self.editor.project.masks[0].asset,"brick")
+        self.editor.output.selection_set(0)
+        with patch("editor.messagebox.showerror") as error:
+            self.editor.remove_asset()
+            error.assert_called_once()
+        self.assertEqual(len(self.editor.project.assets),1)
+
     def test_unsaved_changes_are_not_discarded_without_confirmation(self):
         self.editor.project.palettes[0][1] = (1, 2, 3)
         with patch("editor.messagebox.askyesno", return_value=False):

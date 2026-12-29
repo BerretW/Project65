@@ -14,6 +14,7 @@ from assets import (Asset, Meta, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_META_CELLS, MA
 from meta_editor import MetaEditor
 from palette_picker import choose_rgb333
 from pixel_editor import PixelEditor, key_to_alpha
+from game_data import referenced_assets, referenced_metas, remap_refs
 from project_io import load_project, save_project, atomic_write, export_bundle
 
 
@@ -58,7 +59,7 @@ class Editor(tk.Tk):
         bar.pack(fill="x")
         for label, command in (("Nový", self.new_project), ("Otevřít projekt", self.open_project),
                                ("Uložit (Ctrl+S)", self.save_project), ("Uložit jako…", lambda: self.save_project(save_as=True)),
-                               ("Export assets.inc65", self.export), ("Export balíčku…", self.export_all)):
+                               ("Export assets.inc65", self.export), ("Export balíčku…", self.export_all), ("Herní data…", self.game_editor)):
             ttk.Button(bar, text=label, command=command).pack(side="left", padx=(0, 6))
         panes = ttk.Panedwindow(self, orient="horizontal")
         panes.pack(fill="both", expand=True, padx=8)
@@ -265,7 +266,7 @@ class Editor(tk.Tk):
                 if path.stat().st_size > MAX_IMAGE_BYTES:
                     raise ValueError("Obrázek je příliš velký (maximum 16 MB).")
                 source = Source(path.name, self.kind.get(), decode_image(path.read_bytes()), self.key.get())
-                candidate = Project(self.project.sources + [source], self.project.assets, self.project.palettes, self.project.metas)
+                candidate = replace(self.project, sources=self.project.sources + [source])
                 candidate.validate()
                 self.project = candidate
             except (OSError, ValueError) as exc:
@@ -450,7 +451,7 @@ class Editor(tk.Tk):
         if len(additions) + len(self.project.assets) > MAX_ASSETS:
             messagebox.showerror("Assety", "Příliš mnoho assetů v projektu.", parent=self)
             return
-        candidate = Project(self.project.sources, self.project.assets + additions, self.project.palettes, self.project.metas)
+        candidate = replace(self.project, assets=self.project.assets + additions)
         try:
             candidate.validate()
         except ValueError as exc:
@@ -484,8 +485,7 @@ class Editor(tk.Tk):
         cells = name_new_meta_assets(name, source.kind, additions, cells,
                                      self.project.assets, self.project.sources)
         meta = Meta(name, source.kind, width, height, cells)
-        candidate = Project(self.project.sources, self.project.assets + additions,
-                            self.project.palettes, self.project.metas + [meta])
+        candidate = replace(self.project, assets=self.project.assets + additions, metas=self.project.metas + [meta])
         try:
             candidate.validate()
         except ValueError as exc:
@@ -510,6 +510,9 @@ class Editor(tk.Tk):
         index = self.asset_index()
         if index is not None:
             name = self.project.assets[index].name
+            if name in referenced_assets(self.project):
+                messagebox.showerror("Assety", "Asset používá mapa, animace nebo maska.", parent=self)
+                return
             if any(name in meta.cells for meta in self.project.metas):
                 messagebox.showerror("Assety", "Asset používá metaobjekt. Nejprve jej z něj odeberte.", parent=self)
                 return
@@ -529,8 +532,7 @@ class Editor(tk.Tk):
         size = SIZES[kind]
         source = Source(f"{name}.png", kind, Image.new("RGBA", (size, size)))
         asset = Asset(name, len(self.project.sources), 0, 0, self.palette.get())
-        candidate = Project(self.project.sources + [source], self.project.assets + [asset],
-                            self.project.palettes, self.project.metas)
+        candidate = replace(self.project, sources=self.project.sources + [source], assets=self.project.assets + [asset])
         try:
             candidate.validate()
         except ValueError as exc:
@@ -573,8 +575,10 @@ class Editor(tk.Tk):
                     for i, cell in enumerate(meta.cells) if cell == old]
         for meta, i in affected:
             meta.cells[i] = name
+        candidate = remap_refs(self.project, {old:name})
         try:
-            self.project.validate()
+            candidate.validate()
+            self.project = candidate
         except ValueError as exc:
             asset.name = old
             for meta, i in affected:
@@ -627,8 +631,10 @@ class Editor(tk.Tk):
             return
         old = meta.name
         meta.name = name
+        candidate = remap_refs(self.project, {old:name}, meta=True)
         try:
-            self.project.validate()
+            candidate.validate()
+            self.project = candidate
         except ValueError as exc:
             meta.name = old
             messagebox.showerror("Název metaobjektu", str(exc), parent=self)
@@ -660,7 +666,7 @@ class Editor(tk.Tk):
         assets = [replace(asset, name=mapping.get(asset.name, asset.name)) for asset in self.project.assets]
         metas = [replace(item, cells=[mapping.get(name, name) for name in item.cells])
                  for item in self.project.metas]
-        candidate = Project(self.project.sources, assets, self.project.palettes, metas)
+        candidate = remap_refs(replace(self.project, assets=assets, metas=metas), mapping)
         try:
             candidate.validate()
         except ValueError as exc:
@@ -676,12 +682,16 @@ class Editor(tk.Tk):
             asset.name = mapping.get(asset.name, asset.name)
         for item in self.project.metas:
             item.cells = [mapping.get(name, name) for name in item.cells]
+        self.project = remap_refs(self.project, mapping)
         self.refresh()
         self.status.set(f"Přejmenováno částí: {len(mapping)}; sdílených ponecháno: {skipped}.")
 
     def remove_meta(self):
         selected = self.metas.curselection()
         if selected:
+            if self.project.metas[selected[0]].name in referenced_metas(self.project):
+                messagebox.showerror("Metaobjekt", "Metaobjekt používá animace.", parent=self)
+                return
             del self.project.metas[selected[0]]
             self.metas.selection_clear(0, "end")
             self.meta_preview_palette = None
@@ -891,6 +901,10 @@ class Editor(tk.Tk):
         self.saved_state = self.project.dumps()
         self.title(f"P65 Asset Editor — {path.name}")
         self.status.set(f"Projekt uložen: {name}")
+
+    def game_editor(self):
+        from game_editor import GameEditor
+        GameEditor(self)
 
     def export_all(self):
         directory = filedialog.askdirectory(title="Výstupní adresář balíčku")

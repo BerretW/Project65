@@ -10,6 +10,8 @@ from PIL import Image
 from assets import (Asset, Meta, Project, Source, SIZES, MAX_IMAGE_BYTES, MAX_META_CELLS,
                     MAX_ASSETS, auto_palette, decode_image, name_new_meta_assets,
                     rectangle_assets, render_asset_rgba)
+from game_data import (Animation, KINDS, new_map, map_set, cell_index, stamp_meta, make_mask,
+                       render_map, render_mask, frame_image, referenced_assets, referenced_metas, remap_refs)
 from project_io import atomic_write, export_bundle, load_project, manifest, read_limited, save_project
 
 
@@ -55,8 +57,81 @@ def add_rectangle(project, index, x, y, width, height, palette, name=None, meta=
     return cells
 
 
+def update_refs(project, mapping, *, meta=False):
+    changed = remap_refs(project, mapping, meta=meta)
+    project.tilemaps, project.animations, project.masks = changed.tilemaps, changed.animations, changed.masks
+
+
+def game_edit(project, a):
+    cmd = a.command
+    if cmd == "map-create":
+        project.tilemaps.append(new_map(a.name, a.width, a.height))
+    elif cmd.startswith("map-"):
+        m = named(project.tilemaps, a.map)
+        if cmd == "map-remove":
+            project.tilemaps.remove(m)
+        elif cmd == "map-rename":
+            m.name = a.name
+        elif cmd == "map-stamp":
+            stamp_meta(project, m, named(project.metas, a.meta), a.x, a.y)
+        elif cmd == "map-collision":
+            m.collision[cell_index(m,a.x,a.y)] = a.flags
+        elif cmd in ("map-set", "map-fill"):
+            name = None if a.asset == "-" else named(project.assets, a.asset).name
+            if cmd == "map-set":
+                map_set(m,a.x,a.y,name,a.palette)
+            else:
+                m.cells = [name]*len(m.cells)
+                m.palettes = [a.palette]*len(m.cells)
+    elif cmd == "anim-create":
+        items = project.metas if a.kind.startswith("meta") else project.assets
+        project.animations.append(Animation(a.name,a.kind,not a.once,[[named(items,a.frame).name,a.ticks]]))
+    elif cmd.startswith("anim-"):
+        anim = named(project.animations,a.anim)
+        if cmd == "anim-remove":
+            project.animations.remove(anim)
+        elif cmd == "anim-rename":
+            anim.name = a.name
+        elif cmd == "anim-loop":
+            anim.loop = a.mode == "loop"
+        elif cmd == "anim-drop":
+            if a.index >= len(anim.frames):
+                raise ValueError("Frame index outside animation")
+            anim.frames.pop(a.index)
+        elif cmd in ("anim-add","anim-set"):
+            items = project.metas if anim.kind.startswith("meta") else project.assets
+            frame = [named(items,a.frame).name,a.ticks]
+            if cmd == "anim-add":
+                anim.frames.append(frame)
+            else:
+                if a.index >= len(anim.frames):
+                    raise ValueError("Frame index outside animation")
+                anim.frames[a.index] = frame
+    elif cmd == "mask-create":
+        project.masks.append(make_mask(project,a.name,named(project.assets,a.asset),a.mode))
+    elif cmd.startswith("mask-"):
+        mask = named(project.masks,a.mask)
+        if cmd == "mask-remove":
+            project.masks.remove(mask)
+        elif cmd == "mask-rename":
+            mask.name = a.name
+        elif cmd == "mask-set":
+            asset = named(project.assets,mask.asset)
+            size = project.sources[asset.source].size
+            if a.x >= size or a.y >= size:
+                raise ValueError("Pixel outside mask")
+            mask.pixels[a.y*size+a.x] = a.value
+        elif cmd == "mask-reset":
+            mask.pixels = make_mask(project, mask.name, named(project.assets,mask.asset),a.mode).pixels
+    else:
+        raise ValueError(f"Unknown game command: {cmd}")
+    return {}
+
+
 def edit(project, a):
     cmd = a.command
+    if cmd.startswith(("map-", "anim-", "mask-")):
+        return game_edit(project,a)
     if cmd == "import":
         image = decode_image(read_limited(a.image, MAX_IMAGE_BYTES))
         source = Source(a.name or Path(a.image).stem, a.kind, image, a.key)
@@ -81,8 +156,11 @@ def edit(project, a):
         if cmd == "rename":
             for meta in project.metas:
                 meta.cells = [a.name if n == asset.name else n for n in meta.cells]
+            update_refs(project, {asset.name:a.name})
             asset.name = a.name
         elif cmd == "remove":
+            if asset.name in referenced_assets(project):
+                raise ValueError("Asset used by map, animation or mask; remove those references first")
             if any(asset.name in m.cells for m in project.metas) and not a.detach:
                 raise ValueError("Asset is referenced by a meta; use --detach to clear those cells")
             for meta in project.metas:
@@ -147,8 +225,11 @@ def edit(project, a):
                 raise ValueError("Cell outside meta")
             meta.cells[a.y*meta.width + a.x] = None if a.asset == "-" else named(project.assets, a.asset).name
         elif cmd == "meta-rename":
+            update_refs(project, {meta.name:a.name}, meta=True)
             meta.name = a.name
         else:
+            if meta.name in referenced_metas(project):
+                raise ValueError("Meta used by animation")
             project.metas.remove(meta)
     else:
         raise ValueError(f"Not a mutation: {cmd}")
@@ -200,10 +281,46 @@ def parser():
     c.add_argument("x", type=coord); c.add_argument("y", type=coord); c.add_argument("asset")
     c = command("meta-rename", "Rename meta"); c.add_argument("meta"); c.add_argument("name")
     c = command("meta-remove", "Remove meta, retain its assets"); c.add_argument("meta")
+    c = command("map-create", "Create map (1..64 cells per axis)")
+    c.add_argument("name"); c.add_argument("width",type=number(1,64)); c.add_argument("height",type=number(1,64))
+    for n in ("map-set","map-fill"):
+        c = command(n,"Paint tile or - for empty; optional palette override")
+        c.add_argument("map")
+        if n == "map-set":
+            c.add_argument("x",type=coord); c.add_argument("y",type=coord)
+        c.add_argument("asset"); c.add_argument("--palette",type=pal)
+    c = command("map-stamp","Stamp a metatile"); c.add_argument("map")
+    c.add_argument("x",type=coord); c.add_argument("y",type=coord); c.add_argument("meta")
+    c = command("map-collision","Set byte-sized flags on a map cell")
+    c.add_argument("map"); c.add_argument("x",type=coord); c.add_argument("y",type=coord); c.add_argument("flags",type=number(0,255))
+    c = command("anim-create","Create animation with first frame")
+    c.add_argument("name"); c.add_argument("kind",choices=KINDS); c.add_argument("frame")
+    c.add_argument("ticks",type=number(1,65535)); c.add_argument("--once",action="store_true")
+    for n in ("anim-add","anim-set"):
+        c = command(n,"Append or replace animation frame")
+        c.add_argument("anim")
+        if n == "anim-set":
+            c.add_argument("index",type=coord)
+        c.add_argument("frame"); c.add_argument("ticks",type=number(1,65535))
+    c = command("anim-drop","Delete frame"); c.add_argument("anim"); c.add_argument("index",type=coord)
+    c = command("anim-loop","Change loop mode"); c.add_argument("anim"); c.add_argument("mode",choices=("loop","once"))
+    c = command("mask-create","Create pixel collision mask")
+    c.add_argument("name"); c.add_argument("asset"); c.add_argument("--mode",choices=("alpha","full","empty"),default="alpha")
+    c = command("mask-reset","Regenerate collision mask"); c.add_argument("mask")
+    c.add_argument("mode",choices=("alpha","full","empty"))
+    c = command("mask-set","Set a collision pixel")
+    c.add_argument("mask"); c.add_argument("x",type=coord); c.add_argument("y",type=coord); c.add_argument("value",type=number(0,1))
+    for prefix in ("map","anim","mask"):
+        c = command(prefix+"-remove","Delete game object"); c.add_argument(prefix)
+        c = command(prefix+"-rename","Rename game object"); c.add_argument(prefix); c.add_argument("name")
     c = command("export", "Export assembly, binary buffers, BMP sheets and manifest")
     c.add_argument("directory"); c.add_argument("--force", action="store_true")
     c = command("render", "Render asset or meta as PNG")
-    c.add_argument("name"); c.add_argument("output"); c.add_argument("--meta", action="store_true")
+    c.add_argument("name"); c.add_argument("output")
+    mode = c.add_mutually_exclusive_group()
+    for flag in ("meta","map","mask","anim"):
+        mode.add_argument("--"+flag,action="store_true")
+    c.add_argument("--frame",type=coord,default=0); c.add_argument("--collision",action="store_true")
     c.add_argument("--scale", type=number(1,16), default=1); c.add_argument("--force", action="store_true")
     c = command("batch", "Apply JSON arrays of mutation arguments in one save"); c.add_argument("file")
     return p
@@ -221,7 +338,16 @@ def run(a, p):
     if a.command == "export":
         return {"files": export_bundle(project, a.directory, force=a.force, protected=a.project)}
     if a.command == "render":
-        if a.meta:
+        if a.map:
+            image = render_map(project,named(project.tilemaps,a.name),collision=a.collision)
+        elif a.mask:
+            image = render_mask(project,named(project.masks,a.name))
+        elif a.anim:
+            anim = named(project.animations,a.name)
+            if a.frame >= len(anim.frames):
+                raise ValueError("Frame index outside animation")
+            image = frame_image(project,anim,a.frame)
+        elif a.meta:
             image = project.render_meta(named(project.metas, a.name))
         else:
             asset = named(project.assets, a.name)

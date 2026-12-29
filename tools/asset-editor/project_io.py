@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 
 from assets import MAX_PROJECT_BYTES, Project, pack_image
+from game_data import game_fields, game_exports
 
 
 def read_limited(path, limit):
@@ -63,12 +64,16 @@ def manifest(project):
                        "file": "tiles.bin" if source.kind == "tile" else "sprites.bin",
                        "symbol": f"p65_asset_{asset.name}"})
         groups[source.kind] += 1
-    return {"version": 1, "sources": [
+    result = {"version": 1, "sources": [
         {"index": i, "name": s.name, "kind": s.kind, "width": s.image.width,
          "height": s.image.height, "transparent_key": s.transparent_key}
         for i, s in enumerate(project.sources)], "assets": assets,
         "palettes": project.palettes, "metas": [vars(m) for m in project.metas],
         "counts": groups}
+    if project.tilemaps or project.animations or project.masks:
+        result.update(game_fields(project))
+        result["version"] = 2
+    return result
 
 
 def export_bundle(project, directory, *, force=False, protected=None):
@@ -76,7 +81,6 @@ def export_bundle(project, directory, *, force=False, protected=None):
     directory = Path(directory)
     buffers = {"tile": bytearray(), "sprite": bytearray()}
     data = {"assets.inc65": project.export().encode("ascii"),
-            "manifest.json": (json.dumps(manifest(project), indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
             "palettes.bin": bytes(v for p in project.palettes for r, g, b in p for v in (g * 16 + b, r))}
     for asset in project.assets:
         source = project.sources[asset.source]
@@ -87,6 +91,14 @@ def export_bundle(project, directory, *, force=False, protected=None):
         stream = BytesIO()
         sheet.save(stream, format="BMP")
         data["assets_tileset.bmp" if kind == "tile" else "assets_sprites.bmp"] = stream.getvalue()
+    index = manifest(project)
+    game_files = []
+    for filename, symbol, content, metadata in game_exports(project):
+        data[filename] = content
+        game_files.append({**metadata, "file": filename, "symbol": symbol, "bytes": len(content)})
+    if game_files:
+        index["game_files"] = game_files
+    data["manifest.json"] = (json.dumps(index, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     paths = [directory / name for name in data]
     if protected is not None and any(p.resolve() == Path(protected).resolve() for p in paths):
         raise ValueError("Export would overwrite the project.")

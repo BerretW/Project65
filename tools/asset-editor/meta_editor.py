@@ -6,7 +6,8 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from assets import Project, name_new_meta_assets, rectangle_assets, render_asset
+from game_data import referenced_assets
+from assets import name_new_meta_assets, rectangle_assets, render_asset
 from meta_pixel_editor import MetaPixelEditor
 from meta_transform import MetaTransform
 
@@ -80,9 +81,8 @@ class MetaEditor(tk.Toplevel):
                 self.buttons.append(button)
 
     def staged_project(self):
-        return Project(self.parent.project.sources + self.pending_sources,
-                       self.parent.project.assets + self.pending,
-                       self.parent.project.palettes, self.parent.project.metas)
+        return replace(self.parent.project, sources=self.parent.project.sources + self.pending_sources,
+                       assets=self.parent.project.assets + self.pending)
 
     def refresh(self):
         project = self.staged_project()
@@ -176,7 +176,7 @@ class MetaEditor(tk.Toplevel):
         else:
             metas[self.index] = self.meta
         referenced = {name for meta in metas for name in meta.cells if name is not None}
-        removable = self.replaced_names - referenced
+        removable = self.replaced_names - referenced - referenced_assets(self.parent.project)
         if removable and messagebox.askyesno(
                 "Původní assety",
                 f"Odstranit {len(removable)} původních částí, které nepoužívají jiné metaobjekty?\n\n"
@@ -186,7 +186,7 @@ class MetaEditor(tk.Toplevel):
             assets = [asset for asset in self.parent.project.assets if asset.name not in removable]
         else:
             assets = list(self.parent.project.assets)
-        candidate = Project(sources, assets + pending, self.parent.project.palettes, metas)
+        candidate = replace(self.parent.project, sources=sources, assets=assets + pending, metas=metas)
         try:
             candidate.validate()
         except ValueError as exc:
