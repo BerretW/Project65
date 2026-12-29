@@ -1,0 +1,340 @@
+; Boot script is buffered in the fixed shell workspace. Never keep SD mounted
+; while dispatching a command (XLOAD/BASIC may need the same session).
+AUTO_MAX = 512
+.segment "BSS"
+auto_active: .res 1
+auto_length: .res 2
+auto_pos: .res 2
+auto_line: .res 1
+auto_script: .res AUTO_MAX,0
+.segment "CODE"
+
+auto_boot:
+    STZ auto_active
+    LDX #MOD_CTL_BOOT_QUERY
+    JSR OS_MOD_CONTROL
+    BCS @done                 ; older ROM, manual launch or monitor
+    CMP #1
+    BNE @done
+    JSR auto_load
+@done:
+    RTS
+
+shell_autorun:
+    JSR _tok_next
+    jne _shell_bad_args
+    JSR auto_load
+    JMP _shell_loop
+
+; fixed path buffer, zeroed request, one OPEN/READ/CLOSE sequence.
+auto_load:
+    STZ auto_active
+    STZ auto_length
+    STZ auto_length+1
+    STZ copy_src
+    STZ copy_dst
+    LDX #VFS_REQ_SIZE-1
+@clear:
+    STZ copy_req,X
+    DEX
+    BPL @clear
+    LDX #0
+@path:
+    LDA auto_path,X
+    STA path_one,X
+    INX
+    CMP #0
+    BNE @path
+    JSR @open
+    BCC @opened
+    CMP #VFS_ERR_NOT_FOUND
+    jne @error
+    LDX #0
+@fallback:
+    LDA auto_root,X
+    STA path_one,X
+    INX
+    CMP #0
+    BNE @fallback
+    JSR @open
+    BCC @opened
+    CMP #VFS_ERR_NOT_FOUND
+    jne @error
+    RTS                       ; no script is normal
+@open:
+    LDA #<path_one
+    STA copy_req+VFS_REQ_PATH
+    LDA #>path_one
+    STA copy_req+VFS_REQ_PATH+1
+    LDA #VFS_OPEN_READ
+    STA copy_req+VFS_REQ_FLAGS
+    LDX #VFS_OP_OPEN
+    JMP copy_call
+@opened:
+    LDA copy_req+VFS_REQ_FD
+    STA copy_src
+    LDA #<copy_buf
+    STA copy_req+VFS_REQ_BUFFER
+    LDA #>copy_buf
+    STA copy_req+VFS_REQ_BUFFER+1
+    LDA #CP_CHUNK
+    STA copy_req+VFS_REQ_COUNT
+@read:
+    LDX #VFS_OP_READ
+    JSR copy_call
+    jcs @error
+    LDA copy_req+VFS_REQ_DONE+1
+    jne @invalid
+    LDA copy_req+VFS_REQ_DONE
+    BEQ @close
+    CMP #CP_CHUNK+1
+    jcs @invalid
+    CLC
+    LDA auto_length
+    ADC #<auto_script
+    STA OS_ZP_RDSRC
+    LDA auto_length+1
+    ADC #>auto_script
+    STA OS_ZP_RDSRC+1
+    CLC
+    LDA auto_length
+    ADC copy_req+VFS_REQ_DONE
+    STA auto_length
+    LDA auto_length+1
+    ADC #0
+    STA auto_length+1
+    CMP #>AUTO_MAX
+    BCC @copy
+    jne @invalid
+    LDA auto_length
+    jne @invalid
+@copy:
+    LDY #0
+:
+    LDA copy_buf,Y
+    STA (OS_ZP_RDSRC),Y
+    INY
+    CPY copy_req+VFS_REQ_DONE
+    BNE :-
+    BRA @read
+@close:
+    LDX #VFS_OP_CLOSE
+    JSR copy_call
+    jcs @error
+    STZ copy_src
+    ; Check entire script before executing even a single line.
+    STZ auto_pos
+    STZ auto_pos+1
+    STZ auto_line
+@validate:
+    JSR auto_get
+    BCS @ready
+    CMP #13
+    BEQ @newline
+    CMP #10
+    BEQ @newline
+    CMP #32
+    BCC @invalid
+    CMP #127
+    jcs @invalid
+    INC auto_line
+    LDA auto_line
+    CMP #64
+    jcs @invalid
+    BRA @validate
+@newline:
+    STZ auto_line
+    BRA @validate
+@ready:
+    STZ auto_pos
+    STZ auto_pos+1
+    LDA auto_length
+    ORA auto_length+1
+    BEQ @empty
+    INC auto_active
+    LDA #<auto_banner
+    LDX #>auto_banner
+    JSR ROM_PRINTNL
+@empty:
+    RTS
+@invalid:
+    LDA #VFS_ERR_INVALID
+@error:
+    PHA
+    LDA copy_src
+    JSR copy_abort
+    BCS :+
+    STZ copy_src
+:
+    LDA #<auto_failed
+    LDX #>auto_failed
+    JSR ROM_PUTS
+    PLA
+    JSR ROM_PRTBYTE
+    LDA copy_src
+    JSR copy_open_fd
+    JSR ROM_PUTNL
+    RTS
+
+; A=byte, carry set at EOF; position is shell-private and bounded.
+auto_get:
+    LDA auto_pos
+    CMP auto_length
+    LDA auto_pos+1
+    SBC auto_length+1
+    BCS @eof
+    CLC
+    LDA auto_pos
+    ADC #<auto_script
+    STA OS_ZP_RDSRC
+    LDA auto_pos+1
+    ADC #>auto_script
+    STA OS_ZP_RDSRC+1
+    LDA (OS_ZP_RDSRC)
+    INC auto_pos
+    BNE :+
+    INC auto_pos+1
+:
+    CLC
+@eof:
+    RTS
+
+; C=0 dispatch next command, C=1 read keyboard. Blank/comment lines skipped.
+auto_next:
+    LDA auto_active
+    BEQ @none
+@line:
+    LDX #0
+@char:
+    JSR auto_get
+    BCS @end
+    CMP #13
+    BEQ @end
+    CMP #10
+    BEQ @end
+    CMP #'a'
+    BCC :+
+    CMP #'z'+1
+    BCS :+
+    AND #$DF
+:
+    STA cmd_buf,X
+    INX
+    BRA @char
+@end:
+    STZ cmd_buf,X
+    CPX #0
+    BNE @dispatch
+    LDA auto_pos
+    CMP auto_length
+    BNE @line
+    LDA auto_pos+1
+    CMP auto_length+1
+    BNE @line
+    STZ auto_active
+@none:
+    SEC
+    RTS
+@dispatch:
+    LDA cmd_buf
+    CMP #'#'
+    BEQ @line
+    CLC
+    RTS
+
+; Explicit startup whitelist: no RESET, FORMAT, serial transfers or recursion.
+auto_allowed:
+    LDA auto_active
+    BEQ @ok
+    LDX #0
+@word:
+    LDY #0
+@cmp:
+    LDA auto_commands,X
+    CMP cmd_token,Y
+    BNE @skip
+    CMP #0
+    BEQ @ok
+    INX
+    INY
+    BRA @cmp
+@skip:
+    LDA auto_commands,X
+    BEQ @next
+    INX
+    BRA @skip
+@next:
+    INX
+    LDA auto_commands,X
+    BNE @word
+    SEC
+    RTS
+@ok:
+    CLC
+    RTS
+
+; Legacy XLOAD SERIAL and default unqualified SD loading keep ROM behavior.
+; When CD or AUTOEXEC is in use, load the canonical VFS path directly.
+shell_xload:
+    LDA cwd_active
+    ORA auto_active
+    jeq shell_rom
+    JSR path_arg
+    jcs _shell_bad_args
+    STA run_path
+    STY run_path+1
+    JSR _tok_next
+    jne _shell_bad_args
+    ; "SERIAL" was normalized to a path; identify the original argument.
+    LDX copy_start
+    LDY #0
+@serial:
+    LDA cmd_buf,X
+    CMP serial_word,Y
+    BNE @load
+    CMP #0
+    BEQ @serial_match
+    INX
+    INY
+    BRA @serial
+@serial_match:
+    LDA auto_active
+    jne _shell_bad_args
+    JMP shell_rom
+@load:
+    LDA run_path
+    LDY run_path+1
+    LDX #MOD_CTL_LOAD_PATH
+    JSR OS_MOD_CONTROL
+    BCS @load_error
+    LDA #<run_ok
+    LDX #>run_ok
+    JMP shell_print
+@load_error:
+    STZ auto_active
+    CPY #0
+    BEQ @bad_image
+    PHX
+    PHY
+    LDA #<str_xload_vfs
+    LDX #>str_xload_vfs
+    JSR ROM_PUTS
+    PLA
+    JSR ROM_PRTBYTE
+    PLA
+    JSR copy_open_fd
+    JSR ROM_PUTNL
+    JMP _shell_loop
+@bad_image:
+    LDA #<run_error
+    LDX #>run_error
+    JMP shell_print
+
+.segment "RODATA"
+auto_path: .asciiz "SD:/SYSTEM/AUTOEXEC.BAT"
+auto_root: .asciiz "SD:/AUTOEXEC.BAT"
+auto_banner: .asciiz "AUTOEXEC.BAT"
+auto_failed: .asciiz "?AUTOEXEC VFS "
+auto_commands: .byte "XLOAD",0,"XRUN",0,"BASIC",0,"CD",0,"PWD",0,"DIR",0,"STAT",0,"VER",0,"XLIST",0,0
+serial_word: .asciiz "SERIAL"
+.segment "CODE"

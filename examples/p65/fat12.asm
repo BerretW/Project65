@@ -80,6 +80,8 @@ dispatch:
 perform:
     lda operation
     jeq open
+    cmp #VFS_OP_MKDIR
+    bcs unsupported
     cmp #VFS_OP_OPENDIR
     jeq opendir
     cmp #VFS_OP_DELETE
@@ -89,10 +91,10 @@ perform:
     cmp #VFS_OP_RENAME
     jeq delete_path
     lda active
-    jeq badfd
+    beq badfd
     lda (PTR)
     cmp #1
-    jne badfd
+    bne badfd
     lda operation
     cmp #VFS_OP_CLOSE
     beq finish
@@ -102,7 +104,7 @@ perform:
     bne :+
     lda active
     cmp #3
-    jne badfd
+    bne badfd
     jmp write_file
 :
     cmp #VFS_OP_READDIR
@@ -113,7 +115,7 @@ perform:
     bne unsupported
     lda active
     cmp #1
-    jne badfd
+    bne badfd
     jmp read
 finish:
     lda active

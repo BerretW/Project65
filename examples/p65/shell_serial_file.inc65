@@ -42,7 +42,7 @@ sf_init:
     STZ sf_size+3
     LDA #1
     STA sf_seq
-    JSR copy_arg
+    JSR path_arg
     BCS @bad
     STA copy_req+CP_PATH
     STY copy_req+CP_PATH+1

@@ -45,7 +45,7 @@ shell_xsave:
     jcs _shell_bad_args
     STA xs_name
     STY xs_name+1
-    JSR copy_arg
+    JSR path_arg
     jcs _shell_bad_args
     STA copy_path
     STY copy_path+1

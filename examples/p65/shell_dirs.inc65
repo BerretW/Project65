@@ -1,0 +1,298 @@
+; Shell-only current directory and path resolution. VFS paths remain absolute;
+; two fixed-RAM buffers survive a two-path command and nested provider calls.
+.segment "BSS"
+path_one: .res VFS_PATH_MAX+1
+path_two: .res VFS_PATH_MAX+1
+path_slot: .res 1
+cwd_active: .res 1
+dir_default: .res 1
+path_root: .res 1
+dir_op: .res 1
+cwd: .res VFS_PATH_MAX+1,0
+path_raw: .res VFS_PATH_MAX+1,0
+path_clean: .res VFS_PATH_MAX+1,0
+.segment "CODE"
+cwd_init:
+    STZ cwd_active
+    LDX #5
+@copy:
+    LDA default_cwd,X
+    STA cwd,X
+    DEX
+    BPL @copy
+    RTS
+
+; Argument A/Y is obtained by the existing quoted-token scanner.
+path_arg:
+    JSR copy_arg
+    jcs path_error
+path_resolve:
+    STA OS_ZP_OSPTR
+    STY OS_ZP_OSPTR+1
+    LDY #0
+@find:
+    LDA (OS_ZP_OSPTR),Y
+    BEQ @relative
+    CMP #':'
+    BEQ @absolute
+    INY
+    BRA @find
+@relative:
+    LDX #0
+    LDY #0
+    LDA (OS_ZP_OSPTR)
+    CMP #'/'
+    BEQ @rooted
+@prefix:
+    LDA cwd,X
+    BEQ @separator
+    STA path_raw,X
+    INX
+    BRA @prefix
+@separator:
+    LDA path_raw-1,X
+    CMP #'/'
+    BEQ @append
+    LDA #'/'
+    CPX #VFS_PATH_MAX
+    jcs path_error
+    STA path_raw,X
+    INX
+    BRA @append
+@rooted:
+    LDA cwd,X
+    STA path_raw,X
+    INX
+    CMP #':'
+    BNE @rooted
+    BRA @append
+@absolute:
+    LDX #0
+    LDY #0
+@append:
+    LDA (OS_ZP_OSPTR),Y
+    BEQ @joined
+    CPX #VFS_PATH_MAX
+    jcs path_error
+    STA path_raw,X
+    INX
+    INY
+    BRA @append
+@joined:
+    STZ path_raw,X
+    ; Split off the volume and root slash. Normalize whole components only.
+    LDX #0
+@volume:
+    LDA path_raw,X
+    jeq path_error
+    STA path_clean,X
+    INX
+    CMP #':'
+    BEQ @slash
+    CPX #9
+    BCC @volume
+@slash:
+    CPX #2
+    jcc path_error
+    LDA path_raw,X
+    BNE :+
+    LDA #'/'
+    STA path_raw,X
+    STZ path_raw+1,X
+    LDA #'/'
+:
+    CMP #'/'
+    jne path_error
+@volume_only:
+    LDA #'/'
+    STA path_clean,X
+    INX
+    STX path_root
+    TXA
+    TAY
+    LDA path_raw-1,Y
+    BEQ @done
+@component:
+    LDA path_raw,Y
+    BEQ @done
+    CMP #'/'
+    BNE @dot
+    INY
+    BRA @component
+@dot:
+    CMP #'.'
+    BNE @normal
+    INY
+    LDA path_raw,Y
+    BEQ @done
+    CMP #'/'
+    BEQ @component
+    CMP #'.'
+    BNE @undo_one
+    INY
+    LDA path_raw,Y
+    BEQ @pop
+    CMP #'/'
+    BEQ @pop
+    DEY
+@undo_one:
+    DEY
+    BRA @normal
+@pop:
+    CPX path_root
+    BEQ @component
+@back:
+    DEX
+    CPX path_root
+    BEQ @component
+    LDA path_clean,X
+    CMP #'/'
+    BNE @back
+    BRA @component
+@normal:
+    CPX path_root
+    BEQ @chars
+    LDA #'/'
+    STA path_clean,X
+    INX
+@chars:
+    LDA path_raw,Y
+    BEQ @done
+    CMP #'/'
+    BEQ @component
+    STA path_clean,X
+    INX
+    INY
+    BRA @chars
+@done:
+    STZ path_clean,X
+    JMP path_store
+path_error:
+    SEC
+    RTS
+
+; Return C=0, A/Y = fixed-RAM path (first or second operand).
+cwd_arg:
+    LDX #0
+@copy:
+    LDA cwd,X
+    STA path_clean,X
+    INX
+    CMP #0
+    BNE @copy
+path_store:
+    LDA path_slot
+    BNE @second
+    INC path_slot
+    LDA #<path_one
+    LDY #>path_one
+    BRA @store
+@second:
+    LDA #<path_two
+    LDY #>path_two
+@store:
+    STA OS_ZP_OSPTR
+    STY OS_ZP_OSPTR+1
+    LDY #0
+@copy:
+    LDA path_clean,Y
+    STA (OS_ZP_OSPTR),Y
+    INY
+    CMP #0
+    BNE @copy
+    LDA OS_ZP_OSPTR
+    LDY OS_ZP_OSPTR+1
+    CLC
+    RTS
+
+dir_path_arg:
+    LDA dir_default
+    BNE cwd_arg
+    JMP path_arg
+
+shell_pwd:
+    JSR _tok_next
+    jne _shell_bad_args
+print_cwd:
+    LDA #<cwd
+    LDX #>cwd
+    JMP shell_print
+shell_cd:
+    LDX parse_idx
+@skip:
+    LDA cmd_buf,X
+    BEQ shell_pwd
+    CMP #' '
+    BNE @path
+    INX
+    BRA @skip
+@path:
+    JSR dir_request
+    LDX #VFS_OP_STAT
+    LDA #<copy_buf
+    STA copy_req+VFS_REQ_BUFFER
+    LDA #>copy_buf
+    STA copy_req+VFS_REQ_BUFFER+1
+    LDA #VFS_DIRENT_SIZE
+    STA copy_req+VFS_REQ_COUNT
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_buf
+    AND #VFS_ATTR_DIR
+    BEQ @notdir
+    ; The first path is unchanged by the VFS; commit only after validation.
+    LDX #0
+@save:
+    LDA path_one,X
+    STA cwd,X
+    INX
+    CMP #0
+    BNE @save
+    LDA #1
+    STA cwd_active
+    JMP print_cwd
+@notdir:
+    LDA #VFS_ERR_INVALID
+    JMP copy_fail
+
+shell_mkdir:
+    LDA #VFS_OP_MKDIR
+    BRA dir_change
+shell_rmdir:
+    LDA #VFS_OP_RMDIR
+dir_change:
+    STA dir_op
+    JSR dir_request
+    LDX dir_op
+    JSR copy_call
+    jcs copy_fail
+    LDA #<dir_ok
+    LDX #>dir_ok
+    JMP shell_print
+
+dir_request:
+    LDX #VFS_REQ_SIZE-1
+@clear:
+    STZ copy_req,X
+    DEX
+    BPL @clear
+    STZ copy_src
+    STZ copy_dst
+    JSR path_arg
+    ; dir_request is called by JSR, so drop its return address before
+    ; handing an error to the non-returning shell loop.
+    BCS @bad
+    STA copy_req+VFS_REQ_PATH
+    STY copy_req+VFS_REQ_PATH+1
+    JSR _tok_next
+    BNE @bad
+    RTS
+@bad:
+    PLA
+    PLA
+    JMP _shell_bad_args
+
+.segment "RODATA"
+default_cwd: .asciiz "RAM:/"
+dir_ok: .asciiz "Done."
+.segment "CODE"

@@ -375,6 +375,12 @@ _sd_open:
 .if P65_EXTERNAL_BASIC
     BEQ @valid
     CMP #46
+.if P65_EXTERNAL_SHELL
+    BEQ @valid
+    CMP #48
+    BEQ @valid
+    CMP #49
+.endif
 .endif
     BNE _sd_fail
 @valid:
@@ -540,6 +546,10 @@ sd_return:
 .if P65_EXTERNAL_BASIC
 _sd_delete:
     LDA #46
+.if P65_EXTERNAL_SHELL
+.export _sd_dir_change
+_sd_dir_change:
+.endif
     JSR _sd_open
     BCS sd_return
     JMP _sd_close

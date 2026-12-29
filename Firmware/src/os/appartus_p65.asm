@@ -18,7 +18,7 @@ P65_EXTERNAL_BASIC = 0
 P65_EXTERNAL_SHELL = 0
 .endif
 .if P65_EXTERNAL_SHELL
-.export shell_boot_load, shell_owner
+.export shell_boot_load, shell_owner, shell_boot_run
 .import _msg_print
 .importzp MSG_RUNERR
 .endif
@@ -97,6 +97,7 @@ xload_filled: .res 1
 mod_active: .res MOD_SLOTS      ; gate entries currently on the stack
 .if P65_EXTERNAL_SHELL
 shell_boot_load: .res 1          ; enforce SHELL identity before activation
+shell_boot_run: .res 1           ; reset path executing the boot shell
 shell_owner: .res 1              ; exclusive fixed-RAM shell workspace owner
 .endif
 mod_busy:   .res 1              ; nonzero while loading or shutting down
@@ -126,6 +127,7 @@ vfs_source:
 _p65_reset:
 .if P65_EXTERNAL_SHELL
     STZ shell_boot_load
+    STZ shell_boot_run
     STZ shell_owner
 .endif
     STZ mod_busy
@@ -1234,13 +1236,23 @@ _mod_control:
     BEQ @owner
     CPX #MOD_CTL_RD_REPLY
     BEQ @rd_reply
+    CPX #MOD_CTL_BOOT_QUERY
+    BEQ @boot
     CPX #MOD_CTL_RUN_ID
     BNE @bad
     TAX
     DEX
     CPX #MOD_SLOTS
     BCS @bad
-    BRA _mod_run
+    JMP _mod_run
+@boot:
+    LDA mod_current
+    BEQ @bad
+    CMP shell_owner
+    BNE @bad
+    LDA shell_boot_run
+    CLC
+    RTS
 @rd_reply:
     CMP #MSG_RUNERR+1
     BCS @bad

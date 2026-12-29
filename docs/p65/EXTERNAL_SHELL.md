@@ -17,7 +17,7 @@ From the repository root with cc65 on PATH:
 Program `output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_SHELL.bin` into ROM.
 Copy `output/examples/p65/SHELL.P65` to `SD:/SYSTEM/SHELL.P65` (preferred)
 or `SD:/SHELL.P65` (root fallback). BASIC, FDC and FAT12 are still ordinary
-separately loaded modules; there is not yet a configuration-file autoloader.
+separately loaded modules, optionally loaded by AUTOEXEC.BAT (see below).
 
 To build the previous external BASIC kernel, run `.\build_appartus.bat E`.
 Running the batch without arguments opens the profile and clock menu.
@@ -41,6 +41,58 @@ supports module diagnostics and loading via serial or native media.
 The optional profile's monitor only supports the legacy RAM directory and
 SDDIR; use SHELL.P65 for VFS COPY/DIR and integrated floppy FORMAT/FDCINFO.
 The standalone FDCINFO.P65 application remains usable from the monitor.
+
+## Directories and startup scripts
+
+Use a matching ROM, SHELL.P65 and PicoVGA SD firmware (storage opcodes
+48/49). The initial working directory is RAM:/; after CD, relative
+file paths and DIR use the selected volume/directory. Absolute paths remain
+valid; `.`, `..` and `/` resolve within the current volume, without walking
+above its root. Example:
+
+```
+MKDIR SD:/PROGRAMS
+CD SD:/PROGRAMS
+PWD
+COPY SD:/HELLO.P65 RAM:/HELLO
+COPY RAM:/HELLO HELLO.P65
+DIR
+XRUN ./HELLO.P65
+DEL HELLO.P65
+CD ..
+RMDIR PROGRAMS
+```
+
+MKDIR creates one directory, RMDIR removes empty directories only. SD
+FAT16/FAT32 supports both; directory creation/removal on FAT12 and RAMDisk
+is not implemented yet (VFS error 0A for updated providers). Existing file
+operations and floppy root directories remain supported. Same SD-to-SD
+COPY still needs a RAM intermediate due to the single SD session.
+
+At normal boot, SHELL.P65 reads `SD:/SYSTEM/AUTOEXEC.BAT`, or falls back
+to `SD:/AUTOEXEC.BAT` if it is missing. A missing script is normal. The
+script is limited to 512 printable ASCII bytes, 63 characters per line,
+CR/LF accepted. The complete script is read and validated, then the SD
+session is closed before dispatching commands. Example:
+
+```
+# Startup
+XLOAD SD:/FDC.P65
+XLOAD SD:/FAT12.P65
+XLOAD SD:/BASIC.P65
+XLIST
+```
+
+Supported commands: XLOAD, XRUN, BASIC, CD, PWD, DIR, STAT, VER, XLIST.
+Use explicit device paths when loading modules. BASIC is interactive and
+continues the script when BYE returns. Lines beginning with # are ignored.
+Commands outside the whitelist, including FORMAT, RESET, RECV and AUTORUN,
+stop the script; shell argument and VFS errors also stop it. Some legacy
+ROM commands report errors directly without returning a structured failure.
+Holding ESC during reset bypasses the shell and AUTOEXEC. Manually running
+SHELL from the monitor does not auto-run the file; the shell command
+AUTORUN explicitly runs it. This is a startup convenience, not a sandbox:
+loaded applications can access the machine normally.
 
 ## Identify the installed build
 
@@ -101,7 +153,7 @@ descriptor if cleanup fails.
 ## Shell ABI
 
 See `Firmware/src/kernel_api.inc`. The external profile reserves the
-fixed-RAM range $1000-$11FF for the shell. Applications have their existing
+fixed-RAM range $1000-$17FF for the shell. Applications have their existing
 scratch range starting at $1800. The linker checks that kernel BSS cannot
 overlap the reserved shell workspace. Only one module can claim it at a time.
 The module must check the signature before touching the workspace.

@@ -361,6 +361,19 @@ std::uint8_t PgaSdService::execute() {
         uploading_ = false;
         return fatStatus(volume_->unlink(path));
     }
+    case 48: case 49: {
+        if (owner_ != Owner::File) return wrongOwner;
+        if (!validPath(payload, false)) return invalidPath;
+        if (volume_->fileOpen() || volume_->directoryOpen()) return invalidHandle;
+        const auto path = std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size());
+        uploading_ = false;
+        if (opcode_ == 48) return fatStatus(volume_->mkdir(path));
+        PgaFatEntry entry;
+        const auto result = fatStatus(volume_->stat(path, entry));
+        if (result) return result;
+        if (!(entry.attributes & 0x10)) return invalidPath;
+        return fatStatus(volume_->unlink(path));
+    }
     case 47: {
         if (owner_ != Owner::File) return wrongOwner;
         if (volume_->fileOpen() || volume_->directoryOpen()) return invalidHandle;

@@ -37,6 +37,8 @@ entry:
     LDA #<banner
     LDX #>banner
     JSR ROM_PRINTNL
+    JSR cwd_init
+    JSR auto_boot
     JMP _shell_loop
 @busy:
     LDA #<busy
@@ -51,16 +53,23 @@ entry:
     RTS
 
 _shell_loop:
+    STZ path_slot
+    STZ dir_default
+    JSR auto_next
+    BCC shell_dispatch
     LDA #<prompt
     LDX #>prompt
     JSR ROM_PUTS
     LDA #<cmd_buf
     LDY #>cmd_buf
     JSR OS_SHELL_GETLINE
-    BCS @long
+    BCS shell_long
+shell_dispatch:
     STZ parse_idx
     JSR _tok_next
     BEQ _shell_loop
+    JSR auto_allowed
+    bcs _shell_bad_args
     LDX #0
 @next:
     LDY #0
@@ -87,7 +96,7 @@ _shell_loop:
     CPX #(commands_end-commands)
     BNE @next
     BRA shell_rom
-@long:
+shell_long:
     LDA #<too_long
     LDX #>too_long
     BRA shell_print
@@ -98,6 +107,7 @@ shell_rom:
     JSR OS_SHELL_EXEC
     BCC _shell_loop
 _shell_bad_args:
+    STZ auto_active
     LDA #<args
     LDX #>args
 shell_print:
@@ -109,11 +119,15 @@ shell_dir:
     LDX parse_idx
 @space:
     LDA cmd_buf,X
-    jeq shell_rom
+    BEQ @default
     CMP #' '
     BNE @vfs
     INX
     BRA @space
+@default:
+    LDA cwd_active
+    jeq shell_rom
+    INC dir_default
 @vfs:
     JMP shell_vfs_dir
 
@@ -126,7 +140,7 @@ shell_del:
     BPL @clear
     STZ copy_src
     STZ copy_dst
-    JSR copy_arg
+    JSR path_arg
     jcs _shell_bad_args
     STA copy_req+VFS_REQ_PATH
     STY copy_req+VFS_REQ_PATH+1
@@ -147,7 +161,7 @@ shell_stat:
     BPL :-
     STZ copy_src
     STZ copy_dst
-    JSR copy_arg
+    JSR path_arg
     jcs _shell_bad_args
     STA copy_req+VFS_REQ_PATH
     STY copy_req+VFS_REQ_PATH+1
@@ -229,11 +243,11 @@ shell_rename:
     BPL :-
     STZ copy_src
     STZ copy_dst
-    JSR copy_arg
+    JSR path_arg
     jcs _shell_bad_args
     STA copy_req+VFS_REQ_PATH
     STY copy_req+VFS_REQ_PATH+1
-    JSR copy_arg
+    JSR path_arg
     jcs _shell_bad_args
     STA copy_req+VFS_REQ_BUFFER
     STY copy_req+VFS_REQ_BUFFER+1
@@ -294,12 +308,16 @@ shell_xrun:
     BEQ @resident
     CMP #':'
     BEQ @path
+    CMP #'/'
+    BEQ @path
+    CMP #'.'
+    BEQ @path
     INX
     BRA @scan
 @resident:
     JMP shell_rom
 @path:
-    JSR copy_arg
+    JSR path_arg
     jcs _shell_bad_args
     STA run_path
     STY run_path+1
@@ -317,10 +335,12 @@ shell_xrun:
     LDX run_id
     JSR OS_MOD_UNLOAD
 @error:
+    STZ auto_active
     LDA #<run_error
     LDX #>run_error
     JMP shell_print
 @load_error:
+    STZ auto_active
     CPY #0
     BEQ @error
     PHX
@@ -401,6 +421,12 @@ commands:
     cmd "?", shell_help
     cmd "COPY", _cmd_copy
     cmd "DIR", shell_dir
+    cmd "CD", shell_cd
+    cmd "PWD", shell_pwd
+    cmd "MKDIR", shell_mkdir
+    cmd "RMDIR", shell_rmdir
+    cmd "AUTORUN", shell_autorun
+    cmd "XLOAD", shell_xload
     cmd "DEL", shell_del
     cmd "SAVE", shell_save
     cmd "RUN", shell_run
@@ -437,7 +463,7 @@ str_xload_fd: .asciiz " OPEN FD "
 help:
     .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst> [/Y]",13,10
     .byte "DUMP FORMAT LOAD SAVE DEL <path> STAT <path> RUN GO BASIC RESET EXIT",13,10
-    .byte "RENAME <old> <new> (REN)",13,10
+    .byte "RENAME <old> <new> (REN) CD PWD MKDIR RMDIR AUTORUN",13,10
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
     .byte "XSAVE <id|name> <path> [/Y]",13,10
     .byte "RECV <path> <8hex size> [/Y] | SEND <path>",13,10
@@ -446,6 +472,8 @@ help:
     .byte "EXIT to ROM monitor for XBANK and destructive XTEST.",13,10,0
 
 .include "os/appartus_copy.inc"
+.include "shell_dirs.inc65"
+.include "shell_autorun.inc65"
 .include "shell_xsave.inc65"
 .include "shell_diag.inc65"
 .include "shell_legacy.inc65"

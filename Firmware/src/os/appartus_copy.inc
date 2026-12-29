@@ -40,11 +40,19 @@ _cmd_copy:
     BPL @clear
     STZ copy_src
     STZ copy_dst
+    .ifdef SHELL_FILE_REPLACE
+    JSR path_arg
+    .else
     JSR copy_arg
+    .endif
     jcs _shell_bad_args
     STA copy_req+CP_PATH
     STY copy_req+CP_PATH+1
+    .ifdef SHELL_FILE_REPLACE
+    JSR path_arg
+    .else
     JSR copy_arg
+    .endif
     jcs _shell_bad_args
     STA copy_path
     STY copy_path+1
@@ -130,6 +138,9 @@ _cmd_copy:
     JMP _shell_loop
 
 copy_fail:
+    .ifdef SHELL_FILE_REPLACE
+    STZ auto_active
+    .endif
     PHA
     LDA copy_dst
     JSR copy_abort
@@ -256,7 +267,11 @@ shell_vfs_dir:
     BPL :-
     STZ copy_src
     STZ copy_dst
+    .ifdef SHELL_FILE_REPLACE
+    JSR dir_path_arg
+    .else
     JSR copy_arg
+    .endif
     jcs _shell_bad_args
     STA copy_req+CP_PATH
     STY copy_req+CP_PATH+1
