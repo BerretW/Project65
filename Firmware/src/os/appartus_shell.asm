@@ -667,7 +667,7 @@ _cmd_xbank:
 :
 .endif
     JSR _tok_next
-    BEQ @error
+    BEQ shell_xerr
     LDY #0
     LDA #0
 @digit:
@@ -675,15 +675,15 @@ _cmd_xbank:
     LDA cmd_token,Y
     BEQ @end
     CPY #2
-    BCS @error
+    BCS shell_xerr
     SEC
     SBC #'0'
     CMP #10
-    BCS @error
+    BCS shell_xerr
     STA os_arg1
     LDA os_arg0
     CMP #4
-    BCS @error
+    BCS shell_xerr
     ASL A
     STA os_arg0
     ASL A
@@ -694,16 +694,16 @@ _cmd_xbank:
     BRA @digit
 @end:
     JSR _tok_next
-    BNE @error
+    BNE shell_xerr
     LDA os_arg0
     JSR _ex_select
     JMP _shell_x_result
-@error:
+shell_xerr:                     ; also a branch trampoline for XLOAD
     JMP _shell_x_error
 
 _cmd_xload:
     JSR _path_arg
-    jcs _shell_x_error
+    BCS shell_xerr
     LDY #0
 @compare:
     LDA (os_ptr),Y
@@ -771,7 +771,7 @@ _cmd_xload:
     JMP _shell_x_result
 @failed:
     CMP #P65_ERR_IMAGE
-    jeq _shell_x_error
+    BEQ shell_xerr
     ASL A                   ; codes 2-7 have their own message
     TAY
     LDA xs_load_errors-4,Y

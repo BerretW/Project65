@@ -1,15 +1,18 @@
 ; Native directory descriptor operations. Same public FD pool and request ABI.
 vfs_opendir:
     LDA vfs_hdr+VFS_REQ_FLAGS
-    jne einval
+    BNE to_inv_dir
     JMP vfs_open_path
+
+to_inv_dir:
+    JMP einval
 
 ; X = native volume; fd_tmp allocated, os_ptr stripped by _vfs_path.
 dir_open:
     TAX
     BNE @sd
     LDA vfs_len
-    jne einval                  ; RAM has a flat root
+    BNE to_inv_dir              ; RAM has a flat root
     JSR _rd_check
     BCS @corrupt
     LDY #FDT_RAM_DIR

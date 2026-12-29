@@ -38,12 +38,14 @@ pv_pos: .res 1
 ; an active provider invocation or retain its contents between calls.
 provider_workspace:
     LDX mod_current
-    jeq einval
+    BEQ @inval
     LDA mod_type-1,X
     CMP #P65_TYPE_DRIVER
     BEQ :+
     CMP #P65_TYPE_SERVICE
-    jne einval
+    BEQ :+
+@inval:
+    JMP einval
 :
     LDA prov_busy
     BEQ @address
@@ -69,25 +71,25 @@ provider_unregister:
     CMP #<$8040
     TYA
     SBC #>$8040
-    jcc einval
+    BCC @inval
     LDA os_ptr
     CMP #<$BFF7
     TYA
     SBC #>$BFF7
-    jcs einval
+    BCS @inval
     LDX mod_current
-    jeq einval
+    BEQ @inval
     LDA mod_type-1,X
     CMP #P65_TYPE_DRIVER
     BEQ :+
     CMP #P65_TYPE_SERVICE
-    jne einval
+    BNE @inval
 :
     LDA (os_ptr)
     CMP #VFS_PROVIDER_MIN
-    jcc einval
+    BCC @inval
     CMP #VFS_PROVIDER_MAX+1
-    jcs einval
+    BCS @inval
     STA pv_reg_iface
     LDY #VFS_REG_UNIT
     LDA (os_ptr),Y
@@ -98,19 +100,21 @@ provider_unregister:
     LDA (os_ptr),Y
     BEQ @padding
     JSR pv_char
-    jcs einval
+    BCS @inval
     STA pv_name,X
     INY
     INX
     CPX #8
     BNE @name
     BRA @check
+@inval:
+    JMP einval
 @padding:
     CPX #0
-    jeq einval
+    BEQ @inval
 @zero:
     LDA (os_ptr),Y
-    jne einval                  ; reject nonzero after NUL
+    BNE @inval                  ; reject nonzero after NUL
     STA pv_name,X
     INY
     INX
@@ -125,7 +129,7 @@ provider_unregister:
     CMP #'D'
     BNE @lookup
     LDA pv_name+2
-    jeq einval
+    BEQ @inval
 @ram:
     LDA pv_name
     CMP #'R'
@@ -137,7 +141,7 @@ provider_unregister:
     CMP #'M'
     BNE @lookup
     LDA pv_name+3
-    jeq einval
+    BEQ @inval
 @lookup:
     JSR pv_match
     BCS @not_found
@@ -149,7 +153,7 @@ provider_unregister:
 @remove:
     LDA pv_owner,X
     CMP mod_current
-    jne einval
+    BNE @inval
     STX pv_index
     JSR pv_volume_pinned
     jcs ebusy
@@ -269,6 +273,8 @@ _provider_forget:
     BPL @slot
     PLX
     RTS
+pv_einval:                      ; branch trampoline for the parser below
+    JMP einval
 
 ; C=1 if module slot X owns any open external descriptor. X preserved.
 _provider_pinned:
@@ -337,20 +343,20 @@ provider_open:
     CMP #':'
     BEQ @colon
     CPX #8
-    jcs einval
+    BCS pv_einval
     JSR pv_char
-    jcs einval
+    BCS pv_einval
     STA pv_name,X
     INX
     INY
     BRA @parse
 @colon:
     CPX #0
-    jeq einval
+    BEQ pv_einval
     INY
     LDA (os_ptr),Y
     CMP #'/'
-    jne einval
+    BNE pv_einval
     STY pv_pos
     JSR pv_match
     jcs pv_missing
@@ -449,17 +455,17 @@ provider_rename:
     LDY pv_pos
     INY
     CPY pv_req+VFS_REQ_COUNT
-    jcs einval
+    BCS @einval
     DEY
     LDA (rd_dst),Y
     CMP #'/'
-    jne einval
+    BNE @einval
 @prefix:
     DEY
     LDA (rd_dst),Y
     EOR (os_ptr),Y
     AND #$DF
-    jne einval
+    BNE @einval
     CPY #0
     BNE @prefix
     LDA pv_req+VFS_REQ_BUFFER
@@ -474,6 +480,8 @@ provider_rename:
     SBC pv_pos
     STA pv_req+VFS_REQ_COUNT
     JMP pv_invoke
+@einval:
+    JMP einval
 .endif
 
 ; Initialise private request without leaking caller-reserved fields.
@@ -524,8 +532,10 @@ provider_transfer:
     BNE @span
     LDA pv_req+VFS_REQ_COUNT
     CMP #VFS_DIRENT_SIZE
-    jcc @range
+    BCC @to_range
     BRA @span
+@to_range:
+    JMP @range
 :
     CMP #VFS_OP_WRITE
     BEQ @write
@@ -555,21 +565,21 @@ provider_transfer:
     ; fixed RAM buffer and full span, including the zero-count case
     LDA pv_req+VFS_REQ_BUFFER+1
     CMP #2
-    jcc @range
+    BCC @to_range
     CMP #$80
-    jcs @range
+    BCS @to_range
     CLC
     LDA pv_req+VFS_REQ_BUFFER
     ADC pv_req+VFS_REQ_COUNT
     TAY
     LDA pv_req+VFS_REQ_BUFFER+1
     ADC pv_req+VFS_REQ_COUNT+1
-    jcs @range
+    BCS @to_range
     CMP #$80
     BCC @valid
-    jne @range
+    BNE @to_range
     CPY #0
-    jne @range
+    BNE @to_range
 @valid:
     LDA pv_req+VFS_REQ_COUNT
     ORA pv_req+VFS_REQ_COUNT+1

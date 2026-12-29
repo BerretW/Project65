@@ -199,6 +199,13 @@ vfs_close:
     LDA #VFS_ERR_IO
     RTS                         ; C=1: the descriptor is kept
 
+; to_* labels are branch trampolines, shared to save long-branch bytes. Keep
+; them between routines: any non-@ symbol ends the cheap-label scope.
+.if P65_EXTERNAL_BASIC
+to_popen_a:
+    JMP provider_open
+.endif
+
 vfs_open:
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
@@ -225,7 +232,7 @@ vfs_delete:
     JSR vfs_source_path
     BCC @native
     CMP #VFS_ERR_VOLUME
-    jeq provider_open
+    BEQ to_popen_a
     JMP fail
 @native:
     CMP #VOL_SD
@@ -247,9 +254,11 @@ vfs_delete:
 @sd:
     JSR sd_begin
     JSR _sd_delete
-    jcs sd_error
+    BCS to_sderr_a
 @ok:
     JMP pv_ok
+to_sderr_a:
+    JMP sd_error
 .endif
 vfs_source_path:
 .if P65_EXTERNAL_BASIC
@@ -267,7 +276,7 @@ vfs_open_path:
 .if P65_EXTERNAL_BASIC
     BCC :+
     CMP #VFS_ERR_VOLUME
-    jeq provider_open
+    BEQ to_popen_a
     JMP fail
 :
 .else
@@ -318,7 +327,7 @@ vfs_open_path:
     LDA #34
     JSR _sd_open
 .if P65_EXTERNAL_BASIC
-    jcs sd_error
+    BCS to_sderr_a
     LDY #FDT_SD
     JSR fd_claim_sd
     BRA @opened
@@ -327,12 +336,12 @@ vfs_open_path:
     JSR _sd_create
     BCC @write_opened
     CMP #8                  ; existing file: backend holds the session
-    jne sd_error
+    BNE to_sderr_a
     LDA vfs_hdr+VFS_REQ_FLAGS
     AND #VFS_OPEN_TRUNCATE
     BEQ @exists
     JSR _sd_replace
-    jcs sd_error
+    BCS to_sderr_a
 @write_opened:
     LDY #FDT_SD_WRITE
     JSR fd_claim_sd
@@ -369,7 +378,7 @@ vfs_return_fd:                  ; A = descriptor stored in request byte 0
 vfs_rename:
     LDA vfs_hdr+VFS_REQ_FLAGS
     ORA vfs_hdr+VFS_REQ_COUNT+1
-    jne einval
+    BNE to_inv_ren
     LDY vfs_hdr+VFS_REQ_COUNT
     BEQ @bad
     CPY #VFS_PATH_MAX+2
@@ -404,7 +413,7 @@ vfs_rename:
     BNE @error
     LDA rename_vol
     CMP #2
-    jeq provider_open
+    BEQ to_popen_b
     BRA @bad
 @native:
     CMP rename_vol
@@ -422,6 +431,11 @@ vfs_rename:
 @error:
     JMP fail
 
+to_inv_ren:
+    JMP einval
+to_popen_b:
+    JMP provider_open
+
 ; Zero the request's done field; os_ptr = request.
 clear_done:
     LDY #VFS_REQ_DONE
@@ -435,12 +449,12 @@ vfs_stat:
     ; The request is already validated. Clear done before any failure.
     JSR clear_done
     LDA vfs_hdr+VFS_REQ_FLAGS
-    jne einval
+    BNE to_inv_ren
     LDA vfs_hdr+VFS_REQ_COUNT+1
     BNE :+
     LDA vfs_hdr+VFS_REQ_COUNT
     CMP #VFS_DIRENT_SIZE
-    jcc einval
+    BCC to_inv_ren
 :
     LDA vfs_hdr+VFS_REQ_BUFFER
     STA rd_dst
@@ -450,21 +464,23 @@ vfs_stat:
     LDA vfs_hdr+VFS_REQ_BUFFER+1
     STA rd_dst+1
     ADC vfs_hdr+VFS_REQ_COUNT+1
-    jcs einval
+    BCS to_inv_ren
     CMP #$80
     BCC :+
-    jne einval
+    BNE to_inv_ren
     CPY #0
-    jne einval
+    BNE to_inv_ren
 :
     LDA rd_dst+1
     CMP #2
-    jcc einval
+    BCC to_inv_ren
     JSR vfs_source_path
     BCC @native
     CMP #VFS_ERR_VOLUME
-    jeq provider_open
+    BEQ to_popen_b
     JMP fail
+@sderr:
+    JMP sd_error
 @native:
     PHA
     JSR clear_dirent
@@ -496,16 +512,16 @@ vfs_stat:
     BNE @file
     LDA #43
     JSR _sd_open
-    jcs sd_error
+    BCS @sderr
     JSR _sd_dir_close
-    jcs sd_error
+    BCS @sderr
 @root:
     LDA #VFS_ATTR_DIR
     STA (rd_dst)
     BRA stat_ok
 @file:
     JSR _sd_stat
-    jcs sd_error
+    BCS @sderr
 stat_ok:
     JSR load_buffer
     LDY #VFS_DIRENT_LEN
@@ -562,7 +578,7 @@ vfs_seek:
     JSR _fd_user
     BCS @badf
     CMP #FDT_PROVIDER
-    jeq provider_transfer
+    BEQ to_transfer
     CMP #FDT_FILE
     BEQ @ram
     CMP #FDT_SD
@@ -611,6 +627,11 @@ vfs_seek:
     JMP ebadf
 .endif
 
+.if P65_EXTERNAL_BASIC
+to_transfer:
+    JMP provider_transfer
+.endif
+
 vfs_read:
 .if P65_EXTERNAL_BASIC
 vfs_write:
@@ -629,7 +650,7 @@ vfs_transfer:
     BCS @badf
 .if P65_EXTERNAL_BASIC
     CMP #FDT_PROVIDER
-    jeq provider_transfer
+    BEQ to_transfer
     LDY vfs_op
     CPY #VFS_OP_READDIR
     BNE :+
