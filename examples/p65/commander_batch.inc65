@@ -1,0 +1,84 @@
+; Marked entries are scoped to one cached panel page. Mutations never refresh
+; the cache until the batch ends; the paths are derived from original records.
+.segment "CODE"
+mark_index:
+    ; A=row, active pane => X=mark index
+    PHA
+    LDA active
+    ASL A
+    ASL A
+    ASL A
+    ASL A
+    STA old_sel
+    PLA
+    CLC
+    ADC old_sel
+    TAX
+    RTS
+toggle_mark:
+    LDX active
+    LDA selection,X
+    CMP counts,X
+    jcs key_loop
+    JSR mark_index
+    LDA marks,X
+    EOR #1
+    STA marks,X
+    LDA active
+    STA work_panel
+    TAX
+    LDA selection,X
+    JSR paint_entry
+    JMP key_loop
+batch_start:
+    STZ batch_mode
+    STZ batch_cursor
+@loop:
+    LDA batch_cursor
+    CMP #ROWS
+    BCS @none
+    JSR mark_index
+    LDA marks,X
+    BNE @found
+    INC batch_cursor
+    BRA @loop
+@none:
+    RTS
+@found:
+    INC batch_mode
+    LDX active
+    LDA batch_cursor
+    STA selection,X
+    RTS
+batch_continue:
+    LDA tree_active
+    jne tree_next
+    LDA batch_mode
+    jeq done_action
+@next:
+    INC batch_cursor
+    LDA batch_cursor
+    CMP #ROWS
+    BCS @done
+    JSR mark_index
+    LDA marks,X
+    BEQ @next
+    LDX active
+    LDA batch_cursor
+    STA selection,X
+    LDA batch_op
+    CMP #2
+    jeq delete_one
+    STA copy_mode
+    JMP copy_one
+@done:
+    STZ batch_mode
+    JMP done_action
+batch_reset:
+    LDA batch_mode
+    BEQ @done
+    STZ batch_mode
+    JSR reload_both
+    JSR paint
+@done:
+    RTS

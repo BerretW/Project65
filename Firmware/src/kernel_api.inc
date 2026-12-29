@@ -439,6 +439,8 @@ TERM_SCROLL         = 9  ; A=lines 1..24, Y=0 up,1 down
 TERM_RESET          = 10 ; default rendition, visible cursor
 TERM_PUTC           = 11 ; A=raw byte
 TERM_ERASE_LINE     = 12 ; clear whole line, keep cursor
+TERM_VGA_VIEW       = 13 ; optional: A=0 serial only,1 left 40 columns,2 right 40
+                        ; C=1 unsupported/no card; serial stays active
 TERM_ERR_INVALID    = 1
 TERM_ERR_SEQUENCE   = 2
 TERM_KEY_UP         = $80

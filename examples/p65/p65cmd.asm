@@ -9,7 +9,7 @@ ROWS = 16
 WIDTH = 39
 FIRST_ROW = 3
 STATUS_ROW = 21
-STAGE_SIZE = $3000
+STAGE_SIZE = $2000
 CHUNK = 512
 ptr = $80
 dst = $82
@@ -46,10 +46,6 @@ draw_col: .res 1
 selected_attr: .res 1
 skip_lo: .res 1
 skip_hi: .res 1
-total_lo: .res 1
-total_hi: .res 1
-remaining_lo: .res 1
-remaining_hi: .res 1
 chunk_lo: .res 1
 chunk_hi: .res 1
 stage_ptr: .res 2
@@ -66,6 +62,29 @@ extra: .res VFS_DIRENT_SIZE
 left_list: .res ROWS*VFS_DIRENT_SIZE
 right_list: .res ROWS*VFS_DIRENT_SIZE
 stage: .res STAGE_SIZE
+; Scratch bank staging, owned by foreground and explicitly freed on every path.
+bank_count: .res 1
+bank_list: .res 32
+bank_index: .res 1
+bank_page: .res 1
+transfer_bank: .res 1
+return_bank: .res 1
+bank_direction: .res 1
+bank_pages: .res 1
+bank_stub: .res 128
+bytes_done: .res 4
+copy_mode: .res 1
+replace_mode: .res 1
+vga_enabled: .res 1
+marks: .res ROWS*2
+batch_mode: .res 1
+batch_op: .res 1
+batch_cursor: .res 1
+
+last_chunk: .res 1
+full_lo: .res 1
+full_hi: .res 1
+
 
 .segment "CODE"
     JMP start
@@ -82,6 +101,21 @@ start:
     STZ srcfd
     STZ dstfd
     STZ cleanup_failed
+    STZ bank_count
+    STZ view_active
+    STZ batch_mode
+    STZ tree_active
+    LDX #ROWS*2-1
+:
+    STZ marks,X
+    DEX
+    BPL :-
+    LDX #bank_stub_end-bank_stub_code-1
+:
+    LDA bank_stub_code,X
+    STA bank_stub,X
+    DEX
+    BPL :-
     STZ counts
     STZ counts+1
     STZ errors
@@ -101,6 +135,12 @@ start:
     jne exit
     CPY #24
     jne exit
+    STZ vga_enabled
+    LDA #1
+    term TERM_VGA_VIEW
+    BCS :+
+    INC vga_enabled
+:
     JSR reload_both
     LDA cleanup_failed
     jne retained_exit
@@ -143,16 +183,28 @@ key_loop:
     jeq help
     CMP #TERM_KEY_F1+1
     jeq volume_next
+    CMP #TERM_KEY_F1+2
+    jeq view_selected
+    CMP #TERM_KEY_F1+3
+    jeq edit_selected
     CMP #TERM_KEY_F1+4
     jeq copy_selected
     CMP #TERM_KEY_F1+5
     jeq rename_selected
     CMP #TERM_KEY_F1+6
     jeq mkdir_selected
+    CMP #TERM_KEY_F1+10
+    jeq move_selected
+    CMP #TERM_KEY_F12
+    jeq toggle_vga
     CMP #TERM_KEY_F1+7
     jeq delete_selected
     CMP #TERM_KEY_DELETE
     jeq delete_selected
+    CMP #TERM_KEY_INSERT
+    jeq toggle_mark
+    CMP #32
+    jeq toggle_mark
     CMP #TERM_KEY_F1+8
     jeq refresh
     JMP key_loop
@@ -290,6 +342,18 @@ entry_ptr:
 ; without storing them, then cache 16 and probe one more entry for pagination.
 read_page:
     STA work_panel
+    ; Marks refer to a cached page; a reload invalidates them deliberately.
+    ASL A
+    ASL A
+    ASL A
+    ASL A
+    TAX
+    LDY #ROWS
+:
+    STZ marks,X
+    INX
+    DEY
+    BNE :-
     LDA cleanup_failed
     jne @return
     LDX work_panel
@@ -423,6 +487,8 @@ switch_panel:
     LDA active
     EOR #1
     STA active
+    LDA vga_enabled
+    jne paint_to_loop
     LDA #0
     STA work_panel
     JSR paint_header
@@ -879,6 +945,7 @@ confirm:
     RTS
 
 cancel_action:
+    JSR batch_reset
     LDA #<cancel_msg
     LDY #>cancel_msg
     JSR status
@@ -942,6 +1009,11 @@ build_target:
     STA dst+1
     JMP join_path
 delete_selected:
+    LDA #2
+    STA batch_op
+    JSR batch_start
+    JMP delete_one
+delete_one:
     JSR selected
     jcs op_error
     LDA #<delete_prompt
@@ -959,15 +1031,19 @@ delete_selected:
 :
     JSR vfs
     jcs op_error
-    JMP done_action
+    JMP batch_continue
 
 unsupported_action:
     LDA #VFS_ERR_UNSUPPORTED
 op_error:
     STA failure
+    LDA tree_active
+    jne tree_failed
+    JSR batch_reset
     JSR show_error
     JMP key_loop
 done_action:
+    STZ view_active
     JSR reload_both
     LDA cleanup_failed
     jne retained_exit
@@ -977,18 +1053,29 @@ done_action:
     JSR status
     JMP key_loop
 
-; Copy selected regular file to the other panel's current directory.
-; Create-only; never overwrite. Different volumes stream in 512-byte chunks.
-; Same volume may support only one open session: stage <=12 KiB, verify EOF
-; and close source before creating destination. Larger same-volume files are
-; refused without touching the destination. A failed write may leave a
-; partial new file; report explicitly instead of deleting blindly.
+; Copy file or new directory tree into the opposite pane. Cross-volume files
+; stream in 512-byte blocks; same-volume files stage in allocated EXRAM banks
+; before creating/replacing the target. Replacement is explicitly confirmed.
+; Errors preserve the source, although a non-atomic target may be incomplete.
+move_selected:
+    LDA #1
+    BRA copy_begin
 copy_selected:
+    LDA #0
+copy_begin:
+    STA copy_mode
+    STA batch_op
+    JSR batch_start
+copy_one:
+    STZ replace_mode
     JSR selected
     jcs op_error
     LDA selected_attr
     AND #VFS_ATTR_DIR
+    BEQ :+
+    LDA copy_mode
     jne unsupported_action
+:
     LDA #<selected_name
     STA nameptr
     LDA #>selected_name
@@ -998,8 +1085,22 @@ copy_selected:
     TAX
     JSR build_target
     jcs op_error
+    LDA copy_mode
+    BEQ :+
+    LDA #<move_prompt
+    LDY #>move_prompt
+    BRA @prompt
+:
+    LDA selected_attr
+    AND #VFS_ATTR_DIR
+    BEQ :+
+    LDA #<tree_prompt
+    LDY #>tree_prompt
+    BRA @prompt
+:
     LDA #<copy_prompt
     LDY #>copy_prompt
+@prompt:
     JSR status
     JSR confirm
     jcs cancel_action
@@ -1015,6 +1116,65 @@ copy_selected:
     BNE :+
     INC same_volume
 :
+    ; Refuse self-copy including ASCII case variants before any overwrite.
+    LDX #0
+@compare:
+    LDA source,X
+    JSR fold_ascii
+    STA full_lo
+    LDA target,X
+    JSR fold_ascii
+    CMP full_lo
+    BNE @different
+    CMP #0
+    jeq self_copy
+    INX
+    BRA @compare
+@different:
+    LDA selected_attr
+    AND #VFS_ATTR_DIR
+    jne tree_start
+    LDA copy_mode
+    BEQ copy_prepared
+    LDA same_volume
+    BEQ copy_prepared
+    ; Same-volume move is metadata-only; never delete after a rename.
+    JMP move_rename
+copy_prepared:
+    JSR clear_req
+    JSR request_target
+    LDA #<extra
+    STA req+VFS_REQ_BUFFER
+    LDA #>extra
+    STA req+VFS_REQ_BUFFER+1
+    LDA #VFS_DIRENT_SIZE
+    STA req+VFS_REQ_COUNT
+    LDX #VFS_OP_STAT
+    JSR vfs
+    BCC @exists
+    CMP #VFS_ERR_NOT_FOUND
+    jne op_error
+    BRA @open
+@exists:
+    LDA tree_active
+    BEQ :+
+    LDA #VFS_ERR_EXISTS
+    JMP op_error
+:
+    LDA extra+VFS_DIRENT_ATTR
+    AND #VFS_ATTR_DIR
+    jne invalid_action
+    LDA #<replace_prompt
+    LDY #>replace_prompt
+    JSR status
+    JSR confirm
+    jcs cancel_action
+    INC replace_mode
+@open:
+    STZ bytes_done
+    STZ bytes_done+1
+    STZ bytes_done+2
+    STZ bytes_done+3
     JSR clear_req
     JSR request_source
     LDA #VFS_OPEN_READ
@@ -1048,6 +1208,7 @@ copy_selected:
     STA chunk_hi
     JSR write_chunk
     jcs copy_error
+    JSR progress_chunk
     BRA @stream
 @complete:
     JSR close_source
@@ -1061,115 +1222,305 @@ stage_start:
     STA stage_ptr+1
     RTS
 stage_read_begin:
-    STZ total_lo
-    STZ total_hi
-    LDA #<STAGE_SIZE
-    STA remaining_lo
-    LDA #>STAGE_SIZE
-    STA remaining_hi
+    STZ bank_count
+    STZ bank_index
+    STZ bank_page
+    STZ full_lo
+    STZ full_hi
+    STZ last_chunk
 @read:
-    LDA remaining_lo
-    ORA remaining_hi
-    BEQ @probe
-    JSR choose_chunk
-    JSR read_chunk
-    jcs copy_error
-    LDA req+VFS_REQ_DONE
-    ORA req+VFS_REQ_DONE+1
-    BEQ @eof
-    LDA req+VFS_REQ_DONE
-    STA chunk_lo
-    LDA req+VFS_REQ_DONE+1
-    STA chunk_hi
+    ; Coalesce short reads into a full 512-byte block, or the final block.
     CLC
-    LDA total_lo
-    ADC chunk_lo
-    STA total_lo
-    LDA total_hi
-    ADC chunk_hi
-    STA total_hi
-    JSR advance_stage
-    BRA @read
-@probe:
-    ; Check for EOF without writing past the staging buffer.
-    LDA #<extra
+    LDA #<stage
+    ADC full_lo
     STA stage_ptr
-    LDA #>extra
+    LDA #>stage
+    ADC full_hi
     STA stage_ptr+1
-    LDA #1
+    SEC
+    LDA #<CHUNK
+    SBC full_lo
     STA chunk_lo
-    STZ chunk_hi
+    LDA #>CHUNK
+    SBC full_hi
+    STA chunk_hi
     JSR read_chunk
     jcs copy_error
     LDA req+VFS_REQ_DONE
     ORA req+VFS_REQ_DONE+1
     BEQ @eof
-    LDA srcfd
-    JSR abort_fd
-    BCS @retained
-    STZ srcfd
-    LDA #<limit_msg
-    LDY #>limit_msg
-    JSR status
-    JMP key_loop
-@retained:
-    INC cleanup_failed
-    JMP key_loop
+    CLC
+    LDA full_lo
+    ADC req+VFS_REQ_DONE
+    STA full_lo
+    LDA full_hi
+    ADC req+VFS_REQ_DONE+1
+    STA full_hi
+    CMP #>CHUNK
+    BNE @read
+    JSR stage_bank_block
+    jcs copy_error
+    STZ full_lo
+    STZ full_hi
+    BRA @read
 @eof:
+    LDA full_lo
+    ORA full_hi
+    BEQ @closed
+    INC last_chunk
+    JSR stage_bank_block
+    jcs copy_error
+@closed:
     JSR close_source
     jcs copy_error
     JSR open_target
     jcs copy_error
+    STZ bank_index
+    STZ bank_direction
+    STZ bank_page
+    STZ bytes_done
+    STZ bytes_done+1
+    STZ bytes_done+2
+    STZ bytes_done+3
     JSR stage_start
-    LDA total_lo
-    STA remaining_lo
-    LDA total_hi
-    STA remaining_hi
 @write:
-    LDA remaining_lo
-    ORA remaining_hi
+    LDA bank_index
+    CMP bank_count
     jeq copy_finish
-    JSR choose_chunk
-    JSR write_chunk
+    TAX
+    LDA bank_list,X
+    STA transfer_bank
+    JSR bank_transfer
     jcs copy_error
-    JSR advance_stage
-    BRA @write
-
-choose_chunk:
-    LDA remaining_hi
-    CMP #>CHUNK
-    BCC @short
     LDA #<CHUNK
     STA chunk_lo
     LDA #>CHUNK
     STA chunk_hi
-    RTS
-@short:
-    LDA remaining_lo
+    LDA bank_index
+    INC A
+    CMP bank_count
+    BNE @emit
+    LDA bank_page
+    CMP bank_pages
+    BNE @emit
+    LDA last_chunk
+    BEQ @emit
+    LDA full_lo
     STA chunk_lo
-    LDA remaining_hi
+    LDA full_hi
     STA chunk_hi
-    RTS
-advance_stage:
+@emit:
+    JSR write_chunk
+    jcs copy_error
+    JSR progress_chunk
+    LDA bank_index
+    INC A
+    CMP bank_count
+    BNE @next
+    LDA bank_page
+    CMP bank_pages
+    jeq copy_finish
+@next:
+    INC bank_page
+    INC bank_page
+    LDA bank_page
+    CMP #$40
+    BCC @write
+    STZ bank_page
+    INC bank_index
+    BRA @write
+
+stage_bank_block:
+    LDA bank_page
+    BNE @existing
+    LDA #BANK_OWNER_P65
+    JSR OS_BANK_ALLOC
+    BCS @full
+    LDX bank_count
+    STA bank_list,X
+    INC bank_count
+@existing:
+    LDX bank_count
+    DEX
+    LDA bank_list,X
+    STA transfer_bank
+    LDA #1
+    STA bank_direction
+    JSR bank_transfer
+    BCS @fail
+    LDA bank_page
+    STA bank_pages
+    INC bank_page
+    INC bank_page
+    LDA bank_page
+    AND #$3F
+    STA bank_page
+    LDA full_lo
+    STA chunk_lo
+    LDA full_hi
+    STA chunk_hi
+    JSR progress_chunk
     CLC
-    LDA stage_ptr
-    ADC chunk_lo
-    STA stage_ptr
-    LDA stage_ptr+1
-    ADC chunk_hi
-    STA stage_ptr+1
-    SEC
-    LDA remaining_lo
-    SBC chunk_lo
-    STA remaining_lo
-    LDA remaining_hi
-    SBC chunk_hi
-    STA remaining_hi
+@fail:
     RTS
+@full:
+    LDA #VFS_ERR_FULL
+    SEC
+    RTS
+
+; Fixed RAM trampoline: no instruction is fetched from the switched bank.
+; IRQs are masked only for one 512-byte block; restore bank before PLP/RTS.
+bank_transfer:
+    JSR OS_EXRAM_BANK
+    STA return_bank
+    JMP bank_stub
+bank_stub_code:
+    PHP
+    SEI
+    LDA transfer_bank
+    JSR OS_EXRAM_SELECT
+    BCS @fail
+    LDA #0
+    STA ptr
+    LDA bank_page
+    ORA #$80
+    STA ptr+1
+    LDA #<stage
+    STA dst
+    LDA #>stage
+    STA dst+1
+    LDX #2
+    LDY #0
+    LDA bank_direction
+    BEQ @fetch
+@store:
+    LDA (dst),Y
+    STA (ptr),Y
+    INY
+    BNE @store
+    INC dst+1
+    INC ptr+1
+    DEX
+    BNE @store
+    BRA @restore
+@fetch:
+    LDA (ptr),Y
+    STA (dst),Y
+    INY
+    BNE @fetch
+    INC dst+1
+    INC ptr+1
+    DEX
+    BNE @fetch
+@restore:
+    LDA return_bank
+    JSR OS_EXRAM_SELECT
+    PLP
+    CLC
+    RTS
+@fail:
+    PLP
+    LDA #VFS_ERR_IO
+    SEC
+    RTS
+bank_stub_end:
+.assert bank_stub_end-bank_stub_code <= 128, error, "bank stub overflow"
+
+free_staging:
+    LDA bank_count
+    BEQ @done
+    DEC bank_count
+    LDX bank_count
+    LDA bank_list,X
+    TAX
+    LDA #BANK_OWNER_P65
+    JSR OS_BANK_FREE
+    BRA free_staging
+@done:
+    RTS
+
+progress_chunk:
+    CLC
+    LDA bytes_done
+    ADC chunk_lo
+    STA bytes_done
+    LDA bytes_done+1
+    ADC chunk_hi
+    STA bytes_done+1
+    LDA bytes_done+2
+    ADC #0
+    STA bytes_done+2
+    LDA bytes_done+3
+    ADC #0
+    STA bytes_done+3
+    ; Refresh once per 4 KiB, also on the first partial block.
+    LDA bytes_done+1
+    AND #$0F
+    CMP #2
+    BCS @done
+    LDA #<progress_msg
+    LDY #>progress_msg
+    JSR string_line
+    LDX #10
+    LDY #3
+@hex:
+    LDA bytes_done,Y
+    JSR hex_byte
+    DEY
+    BPL @hex
+    STZ line,X
+    JSR panel_color
+    LDA #0
+    LDY #STATUS_ROW
+    term TERM_GOTOXY
+    term TERM_ERASE_LINE
+    JSR print_line
+@done:
+    RTS
+
+fold_ascii:
+    CMP #'a'
+    BCC :+
+    CMP #'z'+1
+    BCS :+
+    AND #$DF
+:
+    RTS
+self_copy:
+    JSR batch_reset
+    LDA #<self_msg
+    LDY #>self_msg
+    JSR status
+    JMP key_loop
+move_rename:
+    JSR clear_req
+    JSR request_source
+    LDA #<target
+    STA req+VFS_REQ_BUFFER
+    LDA #>target
+    STA req+VFS_REQ_BUFFER+1
+    LDX #0
+:
+    LDA target,X
+    INX
+    CMP #0
+    BNE :-
+    STX req+VFS_REQ_COUNT
+    LDX #VFS_OP_RENAME
+    JSR vfs
+    jcs op_error
+    JMP batch_continue
+
 open_target:
     JSR clear_req
     JSR request_target
+    LDA replace_mode
+    BEQ :+
+    LDA #VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE
+    BRA :++
+:
     LDA #VFS_OPEN_WRITE|VFS_OPEN_CREATE
+:
     STA req+VFS_REQ_FLAGS
     LDX #VFS_OP_OPEN
     JSR vfs
@@ -1193,10 +1544,28 @@ copy_finish:
     STA req+VFS_REQ_FD
     LDX #VFS_OP_CLOSE
     JSR vfs
-    BCS copy_error
+    jcs copy_error
     STZ dstfd
     STZ created
-    JMP done_action
+    JSR free_staging
+    LDA copy_mode
+    BEQ @done
+    JSR clear_req
+    JSR request_source
+    LDX #VFS_OP_DELETE
+    JSR vfs
+    BCC @done
+    ; Copy completed; never claim an unsuccessful source delete was a move.
+    STA failure
+    STZ batch_mode
+    JSR reload_both
+    JSR paint
+    LDA #<move_partial
+    LDY #>move_partial
+    JSR status
+    JMP key_loop
+@done:
+    JMP batch_continue
 transfer_request:
     LDA stage_ptr
     STA req+VFS_REQ_BUFFER
@@ -1244,6 +1613,7 @@ transfer_bad:
     RTS
 copy_error:
     STA failure
+    JSR free_staging
     LDA dstfd
     JSR abort_fd
     BCS :+
@@ -1262,8 +1632,12 @@ copy_error:
 :
     LDA cleanup_failed
     jne key_loop
+    LDA tree_active
+    jne tree_failed
+    JSR batch_reset
     LDA created
     BEQ @show
+    STZ view_active
     JSR reload_both
     JSR paint
     LDA #<partial_msg
@@ -1271,12 +1645,49 @@ copy_error:
     JSR status
     JMP key_loop
 @show:
+    LDA view_active
+    BEQ :+
+    STZ view_active
+    JSR paint
+:
     JSR show_error
     JMP key_loop
 
+ .include "commander_view.inc65"
+ .include "commander_batch.inc65"
+ .include "commander_tree.inc65"
+
 ; Rendering helpers. Displayed names are sanitized/truncated only visually;
 ; all operations use full dirent names and validated absolute paths.
+toggle_vga:
+    LDA vga_enabled
+    BEQ @enable
+    STZ vga_enabled
+    LDA #0
+    term TERM_VGA_VIEW
+    BRA paint_to_loop
+@enable:
+    LDA active
+    INC A
+    term TERM_VGA_VIEW
+    BCS @no_card
+    INC vga_enabled
+    BRA paint_to_loop
+@no_card:
+    LDA #<vga_unavailable
+    LDY #>vga_unavailable
+    JSR status
+    JMP key_loop
+paint_to_loop:
+    JSR paint
+    JMP key_loop
 paint:
+    LDA vga_enabled
+    BEQ :+
+    LDA active
+    INC A
+    term TERM_VGA_VIEW
+:
     term TERM_CLEAR
     LDA #0
     term TERM_CURSOR
@@ -1416,6 +1827,19 @@ paint_entry:
     LDA #'F'
 @kind:
     STA line+2
+    LDA work_panel
+    ASL A
+    ASL A
+    ASL A
+    ASL A
+    CLC
+    ADC draw_row
+    TAX
+    LDA marks,X
+    BEQ :+
+    LDA #'*'
+    STA line+1
+:
     LDY #VFS_DIRENT_NAME
     LDX #4
 @name:
@@ -1644,23 +2068,28 @@ panel_cols: .byte 0,40
 sd_root: .asciiz "SD:/"
 ram_root: .asciiz "RAM:/"
 floppy_root: .asciiz "FD0:/"
-title_msg: .asciiz "P65 COMMANDER 0.1  |  File manager"
+title_msg: .asciiz "P65 COMMANDER 0.2  |  File manager"
 columns_msg: .asciiz "  T Name                      Bytes HEX"
-keys1: .asciiz "F1 Help  F2 Media  F5 Copy  F6 Rename  F7 Mkdir  F8 Delete  F9 Refresh  F10 Exit"
-keys2: .asciiz "Tab Panel  Arrows Select  PgUp/PgDn Page  Enter Open/Run  Backspace Up"
+keys1: .asciiz "F1 Help F2 Media F3 View F4 Edit F5 Copy F6 Ren F7 Mkdir F8 Del F9 Ref F10 Exit"
+keys2: .asciiz "F11 Move F12 VGA | Space Mark | Tab Panel | Enter Open/Run | BS Up"
 ready_msg: .asciiz "Ready"
-help_msg: .asciiz "F2 cycles SD/RAM/FD0. Enter opens directory or runs .P65; ESC exits."
+help_msg: .asciiz "F11 Move | F12 VGA mirror | F2 Media | Enter Open/Run | ESC Exit"
+vga_unavailable: .asciiz "PicoVGA not available or SHELL lacks mirror service."
 unsupported_msg: .asciiz "P65CMD requires VFS and SHELL terminal interface."
 retained_msg: .asciiz "P65CMD: cleanup failed, retained FD(s) dir/src/dst (hex):"
-copy_prompt: .asciiz "Copy selected file to opposite panel (new file only)? Y/N"
+copy_prompt: .asciiz "Copy selected file to opposite panel? Y/N"
+move_prompt: .asciiz "Move selected file to opposite panel? Y/N"
+replace_prompt: .asciiz "Target already exists. Replace it? Y/N"
+self_msg: .asciiz "Source and target are identical. Nothing changed."
+move_partial: .asciiz "Copy completed but source could not be deleted. Both files retained."
+progress_msg: .asciiz "Bytes HEX:00000000"
 delete_prompt: .asciiz "Delete selected entry (empty directory only)? Y/N"
 rename_prompt: .asciiz "New basename (max 16 characters, ESC cancels):"
 mkdir_prompt: .asciiz "New directory basename (max 16 characters, ESC cancels):"
 copying_msg: .asciiz "Copying..."
 done_msg: .asciiz "Done."
 cancel_msg: .asciiz "Cancelled"
-limit_msg: .asciiz "Same-volume copy limit 12 KiB. Destination not created."
-partial_msg: .asciiz "Copy failed - destination may contain incomplete data. Check it."
+partial_msg: .asciiz "Write failed - target may contain incomplete data. Check it."
 not_p65_msg: .asciiz "Select a directory or .P65 application."
 run_failed: .asciiz "P65CMD: module load/run failed."
 error_msg: .asciiz "VFS error 00"

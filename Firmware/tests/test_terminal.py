@@ -40,7 +40,7 @@ def test(cli, rom, examples):
             m.go(code)
             v,p = m.read(0x1900,2)
             return v,p&1
-        for op,a,y in ((2,80,0),(2,0,24),(3,8,0),(5,2,0),(6,0,0x80),(13,0,0)):
+        for op,a,y in ((2,80,0),(2,0,24),(3,8,0),(5,2,0),(6,0,0x80),(14,0,0)):
             assert call(op,a,y)==(1,1)
         m.poke(0x1a00,b"BAD\x1bTEXT\0")
         assert call(6,0,0x1a)==(1,1)

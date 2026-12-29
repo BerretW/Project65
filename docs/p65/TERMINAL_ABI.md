@@ -22,7 +22,7 @@ A=TERM_ERR_INVALID (1), TERM_ERR_SEQUENCE (2), or a module gateway error
 (MOD_ERR_*, e.g. F3 if provider missing). A, X, Y, OS_ZP_OSPTR and flags
 are volatile except for documented outputs and gateway interrupt semantics.
 No use from interrupts. The library stores no mutable state in the loaded
-P65 image; it does not allocate EXRAM or use BASIC/shell work buffers.
+P65 image; it does not allocate EXRAM. The optional VGA mirror uses private shell BSS.
 
 | X | Name | Parameters / result |
 |---|---|---|
@@ -39,6 +39,7 @@ P65 image; it does not allocate EXRAM or use BASIC/shell work buffers.
 | 10 | TERM_RESET | Reset attributes, show cursor, end screen session |
 | 11 | TERM_PUTC | A=raw byte (including control characters) |
 | 12 | TERM_ERASE_LINE | Erase entire line without moving cursor |
+| 13 | TERM_VGA_VIEW (optional) | A=0 disable, 1 mirror left 40 columns, 2 mirror right 40 columns; C=1 when unavailable |
 
 TERM_PUTS validates the complete string before emitting characters. Since
 the calling application's bank is not mapped during OS_IFACE_CALL, copy
@@ -47,7 +48,7 @@ character at a time. Never pass a banked pointer to TERM_PUTS. Use TERM_PUTC
 for explicit CR/LF or control characters. ASCII only for TERM_PUTS prevents
 filenames or other untrusted text from inserting escape sequences.
 
-The first version uses the serial ACIA, independent of graphics hardware.
+Serial ACIA remains the primary backend, independent of graphics hardware.
 TERM_INIT/RESET use DEC alternate-screen extension (?1049h/l), accepted by
 modern ANSI terminals (older terminals may ignore it). Colors, cursor
 visibility and S/T scrolling use common ANSI extensions to original VT100.
@@ -71,10 +72,7 @@ cursor, erase, scroll), keeping the serial transcript separate. Their local
 "Return to serial transcript" buttons recovers the normal view if an
 application crashes before TERM_RESET. This does not abort code on the
 target computer. Their function and navigation keys send ANSI input sequences.
-The actual PicoVGA text bus uses a different, existing PETSCII/graphics
-command protocol; do not send raw ANSI bytes there. A separate native
-PicoVGA terminal backend can be added later without changing the app API,
-but is not part of this serial implementation.
+The PicoVGA text bus uses the existing native register protocol; no raw ANSI bytes are sent there. Optional TERM_VGA_VIEW mirrors positioned printable ASCII and colors to its 40×25 screen (rows 1–19 show the selected half, title/footer use the left half). TERM_CLEAR/ERASE_LINE are mirrored. Serial remains 80×24 and is the only input. Advanced SGR, scrolling and visible cursor are serial-only in this initial mirror. TERM_INIT defaults to serial-only; TERM_RESET disables the mirror and clears VGA. Older SHELL modules reject op 13 and applications can fall back to serial. No Pico firmware or ROM changes are necessary for the 40-column mirror.
 
 ## Hardware test
 

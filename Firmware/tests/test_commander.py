@@ -73,6 +73,10 @@ class Screen:
         return next(i for i, v in enumerate(self.panel(p)) if v[4:29].strip() == name)
 
 F2 = b"\x1bOQ"
+F3 = b"\x1bOR"
+F4 = b"\x1bOS"
+F11 = b"\x1b[23~"
+F12 = b"\x1b[24~"
 F5 = b"\x1b[15~"
 F6 = b"\x1b[17~"
 F7 = b"\x1b[18~"
@@ -88,7 +92,10 @@ def test(cli, rom, examples):
         file = Path(temp)/"DATA.BIN"
         file.write_bytes(data)
         big = Path(temp)/"BIG.BIN"
-        big.write_bytes(bytes(12289))
+        big_data = bytes((n * 7 + 11) & 255 for n in range(33001))
+        big.write_bytes(big_data)
+        text_file = Path(temp)/"EDIT.TXT"
+        text_file.write_bytes(b"abc\r\ndef\n")
         m = BootMachine(cli, rom, banks=8, sd=True)
         s = Screen()
         try:
@@ -96,6 +103,7 @@ def test(cli, rom, examples):
                 m.command(f"sd-import-p65 /{name}.P65 {(examples/(name+'.P65')).resolve()}")
             m.command(f"sd-import /DATA.BIN {file}")
             m.command(f"sd-import /BIG.BIN {big}")
+            m.command(f"sd-import /EDIT.TXT {text_file}")
             m.until_prompt(b"")
             m.shell("XLOAD SD:/P65CMD.P65", b"EXRAM OK")
             bank = m.bank()
@@ -124,6 +132,33 @@ def test(cli, rom, examples):
             wait_text("Ready")
             assert "P65 COMMANDER" in s.row(0)
             assert "SD:/" in s.row(1) and "RAM:/" in s.row(1)
+            vga = bytes.fromhex(m.command("video")["characters_hex"])
+            assert b"P65 COMMANDER" in vga[:40],vga[:80]
+            assert b"SD:/" in vga[40:80],vga[40:80]
+            send(b"\t")
+            vga = bytes.fromhex(m.command("video")["characters_hex"])
+            assert b"RAM:/" in vga[40:80],vga[40:80]
+            send(b"\t")
+            send(F12)  # disable mirror while exercising serial-only input/render
+            choose(0,"EDIT.TXT")
+            send(F3)
+            wait_text("abc",2)
+            send(b"h")
+            wait_text("61 62 63",2)
+            send(b"\x1b")
+            wait_text("Done.")
+            choose(0,"EDIT.TXT")
+            send(F4)
+            wait_text("abc",2)
+            send(b"Z")
+            wait_text("Zabc",2)
+            send(b"\x1b[C")
+            send(b"\x7f")
+            wait_text("Zbc",2)
+            send(F2)
+            wait_text("Save changes")
+            send(b"y")
+            wait_text("Done.")
             choose(0,"DATA.BIN")
             send(F5)
             wait_text("Copy selected")
@@ -134,6 +169,14 @@ def test(cli, rom, examples):
             send(F5)
             send(b"y")
             wait_text("already exists")
+            send(b"n")
+            wait_text("Cancelled")
+            choose(0,"DATA.BIN")
+            send(F5)
+            send(b"y")
+            wait_text("already exists")
+            send(b"y")
+            wait_text("Done.")
             send(b"\t")
             choose(1,"DATA.BIN")
             send(F6)
@@ -168,8 +211,8 @@ def test(cli, rom, examples):
             choose(0,"BIG.BIN")
             send(F5)
             send(b"y",10000000)
-            wait_text("12 KiB")
-            assert not any("BIG.BIN" in line for line in s.panel(1))
+            wait_text("Done.")
+            assert s.entry(1,"BIG.BIN") >= 0
             send(b"\t")
             send(b"\x08")
             assert "SD:/" in s.row(1) and "SD:/BOX" not in s.row(1)
@@ -178,11 +221,47 @@ def test(cli, rom, examples):
             send(b"y")
             wait_text("VFS error")  # nonempty directory cannot be removed
             assert s.entry(1,"BOX") >= 0
+            # New target folder, then recursively copy BOX into it.
+            send(F7)
+            wait_text("New directory")
+            send(b"DEST")
+            send(b"\r")
+            wait_text("Done.")
+            choose(1,"DEST")
+            send(b"\r")
+            send(b"\t")
+            choose(0,"BOX")
+            send(F5)
+            wait_text("Copy directory")
+            send(b"y",10000000)
+            wait_text("Done.")
+            assert s.entry(1,"BOX") >= 0
+            # Batch copy selected files into DEST, with per-file confirmation.
+            choose(0,"EDIT.TXT")
+            send(b" ")
+            choose(0,"HELLO.P65")
+            send(b" ")
+            send(F5)
+            wait_text("Copy selected")
+            send(b"y",10000000)
+            wait_text("Copy selected")
+            send(b"y",10000000)
+            wait_text("Done.")
+            assert s.entry(1,"EDIT.TXT") >= 0 and s.entry(1,"HELLO.P65") >= 0
             m.until_prompt(b"\x1b")
             assert m.bank()==bank
+            read_back(m,"SD:/EDIT.TXT",b"Zbc\r\ndef\n")
+            read_back(m,"SD:/DEST/BOX/DATA.BIN",data)
+            read_back(m,"SD:/DEST/EDIT.TXT",b"Zbc\r\ndef\n")
+            read_back(m,"SD:/DEST/HELLO.P65",(examples/"HELLO.P65").read_bytes())
             read_back(m,"RAM:/NEW.BIN",data)
             read_back(m,"SD:/BOX/DATA.BIN",data)
-            m.shell("STAT SD:/BOX/BIG.BIN",b"?VFS 05")
+            fd = m.open("SD:/BOX/BIG.BIN")
+            assert fd >= 3
+            for i in range(0,len(big_data),512):
+                assert m.read_file(fd,512)==(0,big_data[i:i+512])
+            assert m.read_file(fd,1)==(0,b"")
+            assert m.close_fd(fd)==0
             m.shell("XSAVE P65CMD SD:/BACKUP.P65",b"P65 saved.")
             # With an actual FAT12 provider, copy onto and off the floppy.
             disk = Path(temp)/"disk.img"
@@ -194,6 +273,7 @@ def test(cli, rom, examples):
             s = Screen()
             send("XRUN P65CMD\r")
             wait_text("Ready")
+            send(F12)
             send(b"\t")
             choose(1,"NEW.BIN")
             send(F8)
@@ -217,6 +297,19 @@ def test(cli, rom, examples):
             read_back(m,"FD0:/DATA.BIN",data)
             read_back(m,"SD:/VFSFIX.BIN",data)
             assert m.open("RAM:/NEW.BIN") == -5
+            # Move between different providers, then verify both sides.
+            s = Screen()
+            send("XRUN P65CMD\r")
+            wait_text("Ready")
+            send(F12)
+            choose(0,"EDIT.TXT")
+            send(F11)
+            wait_text("Move selected")
+            send(b"y",10000000)
+            wait_text("Done.")
+            m.until_prompt(F10)
+            read_back(m,"RAM:/EDIT.TXT",b"Zbc\r\ndef\n")
+            assert m.open("SD:/EDIT.TXT") == -5
 
             # More than a page: navigate into the next page, then back.
             for i in range(18):
