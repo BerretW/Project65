@@ -54,6 +54,11 @@ the full profile designer, and the signal analyzer still need integration.
 The serial terminal accepts keyboard input directly in its output area. Enter
 sends CR, printable characters are sent as UTF-8, and arrow keys send ANSI
 cursor sequences; Ctrl+C/Z/D and clipboard paste are supported.
+P65 terminal-service applications can enter an 80x24 ANSI alternate screen;
+colors, inverse, cursor movement, screen/line erase and scrolling are supported.
+F1–F12 and navigation keys send ANSI sequences. The serial transcript is
+retained separately and the Return to serial transcript button restores it
+if the target program fails to exit its full-screen session.
 Use **File → Upload program to emulator…** (Ctrl+U) to load program data into
 emulated RAM. It accepts 8 KiB bootloader `.bin` images (loaded at `$6000`),
 Intel HEX, Motorola S-record, and PRG files. The program entry address is used

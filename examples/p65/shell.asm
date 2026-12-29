@@ -22,6 +22,11 @@ run_id: .res 1
 .assert cmd_buf = SHELL_WORKSPACE, lderror, "Shell workspace moved"
 
 .segment "CODE"
+    JMP entry
+    ; APP extension table at $8043: one public service, no requirements.
+    .byte 1, 1, 0
+    .byte IFACE_TERMINAL, TERM_VERSION, 0
+    .addr terminal_call
 entry:
     ; Do not use the fixed workspace or new calls on a legacy ROM.
     LDX #4
@@ -480,3 +485,5 @@ help:
 .include "shell_serial_file.inc65"
 .segment "CODE"
 .include "os/appartus_shell_fdc.inc"
+
+.include "shell_terminal.inc65"

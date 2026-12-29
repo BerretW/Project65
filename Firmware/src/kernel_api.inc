@@ -421,6 +421,39 @@ BX_STORE           = 6    ; direct line only; store "number text" from A/Y
 BX_PRINT           = 7    ; PRINT items using the PicoVGA text console
 BX_COUNT           = 8
 
+; Optional terminal service exported by SHELL.P65 via OS_IFACE_CALL.
+; X = operation, A/Y = parameters. C=1, A=TERM_ERR_* or MOD_ERR_*.
+; A/X/Y and OS_ZP_OSPTR are volatile. No calls from IRQ.
+IFACE_TERMINAL      = $21
+TERM_VERSION        = 1
+TERM_INIT           = 0  ; reset rendition/show cursor; A=80,Y=24 (default geometry)
+TERM_CLEAR          = 1  ; erase screen and home
+TERM_GOTOXY         = 2  ; A=column 0..79, Y=row 0..23
+TERM_COLOR          = 3  ; A=foreground 0..7, Y=background 0..7 (ANSI order)
+TERM_ATTR           = 4  ; A=SGR 0,1,7,22,27
+TERM_CURSOR         = 5  ; A=0 hide,1 show
+TERM_PUTS           = 6  ; A/Y=NUL-terminated printable ASCII in fixed app RAM
+TERM_GETKEY         = 7  ; blocking: A=ASCII or TERM_KEY_*, Y=0 (no modifiers)
+TERM_GETSIZE        = 8  ; A=80,Y=24 defaults, not a terminal probe
+TERM_SCROLL         = 9  ; A=lines 1..24, Y=0 up,1 down
+TERM_RESET          = 10 ; default rendition, visible cursor
+TERM_PUTC           = 11 ; A=raw byte
+TERM_ERASE_LINE     = 12 ; clear whole line, keep cursor
+TERM_ERR_INVALID    = 1
+TERM_ERR_SEQUENCE   = 2
+TERM_KEY_UP         = $80
+TERM_KEY_DOWN       = $81
+TERM_KEY_RIGHT      = $82
+TERM_KEY_LEFT       = $83
+TERM_KEY_HOME       = $84
+TERM_KEY_END        = $85
+TERM_KEY_INSERT     = $86
+TERM_KEY_DELETE     = $87
+TERM_KEY_PAGEUP     = $88
+TERM_KEY_PAGEDOWN   = $89
+TERM_KEY_F1         = $90
+TERM_KEY_F12        = $9B
+
 ; Optional PicoVGA text graphics interface, version 1.
 ; X = operation, A/Y = parameters. C=1 refused/unavailable.
 IFACE_PICOVGA       = $20

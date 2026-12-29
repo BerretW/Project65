@@ -94,6 +94,13 @@ SHELL from the monitor does not auto-run the file; the shell command
 AUTORUN explicitly runs it. This is a startup convenience, not a sandbox:
 loaded applications can access the machine normally.
 
+## Terminal service
+
+SHELL.P65 exports the optional terminal interface $21 version 1. See
+[TERMINAL_ABI.md](TERMINAL_ABI.md) for the application calling convention and
+TERMTEST.P65 demonstration. It uses the existing module gateway and emits
+serial ANSI/VT100-compatible sequences, without increasing the ROM size.
+
 ## Identify the installed build
 
 `VER` in profile F prints the ROM's Git commit, profile and CPU clock.
