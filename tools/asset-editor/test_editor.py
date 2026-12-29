@@ -56,6 +56,29 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.editor.project.assets[0].palette, 5)
         self.assertEqual(self.editor.project.sources[0].image.size, (16, 8))
 
+    def test_search_zoom_and_external_change(self):
+        from project_io import load_project, save_project
+        path = Path(self.tmp.name) / "shared.p65assets.json"
+        project = Project([Source("sheet", "tile", Image.new("RGBA", (16, 8)))],
+                          [Asset("first", 0, 0, 0, 0), Asset("second", 0, 1, 0, 0)])
+        save_project(project, path, create=True)
+        self.editor.open_project(path)
+        self.editor.query.set("second")
+        self.assertEqual(len(self.editor.visible_assets), 1)
+        self.assertIn("T001", self.editor.output.get(0))
+        self.editor.sources.selection_set(0)
+        self.editor.zoom.set(4)
+        self.editor.show_source()
+        self.editor.select_cell(type("Event", (), {"x": 33, "y": 2})())
+        self.assertEqual(self.editor.cell, (0, 1, 0))
+        project, digest = load_project(path)
+        project.assets[0].palette = 3
+        save_project(project, path, expected=digest)
+        with patch("editor.messagebox.showerror") as error:
+            self.editor.save_project()
+            error.assert_called_once()
+        self.assertEqual(load_project(path)[0].assets[0].palette, 3)
+
     def test_unsaved_changes_are_not_discarded_without_confirmation(self):
         self.editor.project.palettes[0][1] = (1, 2, 3)
         with patch("editor.messagebox.askyesno", return_value=False):

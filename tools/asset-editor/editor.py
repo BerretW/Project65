@@ -1,5 +1,6 @@
 """Desktop editor for PicoVGA tile and sprite assets."""
 
+import argparse
 import tkinter as tk
 from dataclasses import replace
 from pathlib import Path
@@ -7,22 +8,24 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from assets import (Asset, Meta, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_META_CELLS, MAX_META_SIZE, MAX_PROJECT_BYTES, SIZES,
+from assets import (Asset, Meta, MAX_ASSETS, MAX_IMAGE_BYTES, MAX_META_CELLS, MAX_META_SIZE, SIZES,
                     Project, Source, auto_palette, decode_image, meta_asset_names, name_new_meta_assets,
                     next_asset_name, pack_image, rectangle_assets, rgb333_hex)
 from meta_editor import MetaEditor
 from palette_picker import choose_rgb333
 from pixel_editor import PixelEditor, key_to_alpha
+from project_io import load_project, save_project, atomic_write, export_bundle
 
 
 class Editor(tk.Tk):
-    def __init__(self):
+    def __init__(self, project_path=None):
         super().__init__()
         self.title("P65 Asset Editor")
         self.geometry("1250x800")
         self.minsize(900, 600)
         self.project = Project()
         self.path = None
+        self.disk_digest = None
         self.cell = None
         self.selection = None
         self.drag_anchor = None
@@ -38,16 +41,24 @@ class Editor(tk.Tk):
         self.palette = tk.IntVar(value=0)
         self.palette_scope = tk.StringVar(value="Celý obrázek")
         self.show_meta_assets = tk.BooleanVar(value=False)
+        self.query = tk.StringVar()
+        self.zoom = tk.IntVar(value=2)
         self.status = tk.StringVar(value="Načtěte PNG/BMP do knihovny.")
         self.build_ui()
         self.saved_state = self.project.dumps()
         self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Control-s>", lambda _: self.save_project())
+        self.bind("<Control-Shift-S>", lambda _: self.save_project(save_as=True))
+        self.bind("<Control-o>", lambda _: self.open_project())
+        if project_path:
+            self.open_project(project_path)
 
     def build_ui(self):
         bar = ttk.Frame(self, padding=8)
         bar.pack(fill="x")
         for label, command in (("Nový", self.new_project), ("Otevřít projekt", self.open_project),
-                               ("Uložit projekt", self.save_project), ("Export assets.inc65", self.export)):
+                               ("Uložit (Ctrl+S)", self.save_project), ("Uložit jako…", lambda: self.save_project(save_as=True)),
+                               ("Export assets.inc65", self.export), ("Export balíčku…", self.export_all)):
             ttk.Button(bar, text=label, command=command).pack(side="left", padx=(0, 6))
         panes = ttk.Panedwindow(self, orient="horizontal")
         panes.pack(fill="both", expand=True, padx=8)
@@ -57,8 +68,13 @@ class Editor(tk.Tk):
         panes.add(right, weight=2)
 
         ttk.Label(left, text="KNIHOVNA OBRÁZKŮ").pack(anchor="w")
-        self.sources = tk.Listbox(left, exportselection=False, height=10)
-        self.sources.pack(fill="both", expand=True, pady=5)
+        source_list = ttk.Frame(left)
+        source_list.pack(fill="both", expand=True, pady=5)
+        self.sources = tk.Listbox(source_list, exportselection=False, height=10)
+        scrollbar = ttk.Scrollbar(source_list, command=self.sources.yview)
+        self.sources.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.sources.pack(side="left", fill="both", expand=True)
         self.sources.bind("<<ListboxSelect>>", lambda _: self.select_source())
         ttk.Radiobutton(left, text="Dlaždice 8×8", variable=self.kind, value="tile").pack(anchor="w")
         ttk.Radiobutton(left, text="Sprity 16×16", variable=self.kind, value="sprite").pack(anchor="w")
@@ -68,6 +84,13 @@ class Editor(tk.Tk):
         ttk.Button(left, text="Odstranit zdroj", command=self.remove_source).pack(fill="x")
 
         ttk.Label(middle, text="VÝBĚR  ·  klikněte nebo tažením označte obdélník").pack(anchor="w")
+        zoom_row = ttk.Frame(middle)
+        zoom_row.pack(fill="x")
+        ttk.Label(zoom_row, text="Zvětšení ×").pack(side="left")
+        zoom_picker = ttk.Combobox(zoom_row, textvariable=self.zoom, values=(1, 2, 3, 4),
+                                   state="readonly", width=4)
+        zoom_picker.pack(side="left")
+        zoom_picker.bind("<<ComboboxSelected>>", lambda _: self.show_source())
         container = ttk.Frame(middle)
         container.pack(fill="both", expand=True, pady=5)
         self.canvas = tk.Canvas(container, background="#242a32", highlightthickness=0)
@@ -100,8 +123,19 @@ class Editor(tk.Tk):
         ttk.Label(right, text="VÝSTUPNÍ ASSETY  ·  pořadí dlaždic určuje jejich ID").pack(anchor="w")
         ttk.Checkbutton(right, text="Zobrazit části metaobjektů", variable=self.show_meta_assets,
                         command=self.refresh).pack(anchor="w")
-        self.output = tk.Listbox(right, exportselection=False, height=12)
-        self.output.pack(fill="both", expand=True, pady=5)
+        search = ttk.Frame(right)
+        search.pack(fill="x")
+        ttk.Label(search, text="Hledat").pack(side="left")
+        ttk.Entry(search, textvariable=self.query).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(search, text="×", width=2, command=lambda: self.query.set("")).pack(side="left")
+        output_list = ttk.Frame(right)
+        output_list.pack(fill="both", expand=True, pady=5)
+        self.output = tk.Listbox(output_list, exportselection=False, height=12)
+        scrollbar = ttk.Scrollbar(output_list, command=self.output.yview)
+        self.output.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.output.pack(side="left", fill="both", expand=True)
+        self.query.trace_add("write", lambda *_: self.refresh())
         self.output.bind("<<ListboxSelect>>", lambda _: self.show_asset())
         self.output.bind("<Double-Button-1>", lambda _: self.edit_asset())
         row = ttk.Frame(right)
@@ -200,7 +234,9 @@ class Editor(tk.Tk):
             source = self.project.sources[asset.source]
             prefix = f"T{tile_id:03}" if source.kind == "tile" else "SPR"
             tile_id += source.kind == "tile"
-            if self.show_meta_assets.get() or asset.name not in meta_names:
+            query = self.query.get().strip().casefold()
+            if ((query and query in f"{prefix} {asset.name} P{asset.palette}".casefold())
+                    or (not query and (self.show_meta_assets.get() or asset.name not in meta_names))):
                 self.visible_assets.append(asset)
                 self.output.insert("end", f"{prefix}  {asset.name}  ·  P{asset.palette}"
                                    + ("  ·  META" if asset.name in meta_names else ""))
@@ -275,9 +311,9 @@ class Editor(tk.Tk):
             return
         source = self.project.sources[index]
         self.photo = ImageTk.PhotoImage(source.image.resize(
-            (source.image.width * 2, source.image.height * 2), Image.Resampling.NEAREST))
+            (source.image.width * self.zoom.get(), source.image.height * self.zoom.get()), Image.Resampling.NEAREST))
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-        self.canvas.config(scrollregion=(0, 0, source.image.width * 2, source.image.height * 2))
+        self.canvas.config(scrollregion=(0, 0, source.image.width * self.zoom.get(), source.image.height * self.zoom.get()))
         if self.selection and self.selection[0] == index:
             self.show_selection()
         else:
@@ -289,7 +325,7 @@ class Editor(tk.Tk):
     def show_selection(self):
         index, x0, y0, x1, y1 = self.selection
         source = self.project.sources[index]
-        size = source.size * 2
+        size = source.size * self.zoom.get()
         self.canvas.delete("selection")
         self.canvas.create_rectangle(x0 * size, y0 * size, (x1 + 1) * size,
                                      (y1 + 1) * size, outline="#ffcc33", width=2,
@@ -305,8 +341,8 @@ class Editor(tk.Tk):
         if index is None:
             return
         source = self.project.sources[index]
-        x = int(self.canvas.canvasx(event.x)) // (source.size * 2)
-        y = int(self.canvas.canvasy(event.y)) // (source.size * 2)
+        x = int(self.canvas.canvasx(event.x)) // (source.size * self.zoom.get())
+        y = int(self.canvas.canvasy(event.y)) // (source.size * self.zoom.get())
         if 0 <= x < source.image.width // source.size and 0 <= y < source.image.height // source.size:
             self.canvas.focus_set()
             self.preview_asset = None
@@ -321,9 +357,9 @@ class Editor(tk.Tk):
         index, ax, ay = self.drag_anchor
         source = self.project.sources[index]
         x = max(0, min(source.image.width // source.size - 1,
-                       int(self.canvas.canvasx(event.x)) // (source.size * 2)))
+                       int(self.canvas.canvasx(event.x)) // (source.size * self.zoom.get())))
         y = max(0, min(source.image.height // source.size - 1,
-                       int(self.canvas.canvasy(event.y)) // (source.size * 2)))
+                       int(self.canvas.canvasy(event.y)) // (source.size * self.zoom.get())))
         x0, x1 = sorted((ax, x))
         y0, y1 = sorted((ay, y))
         self.cell = (index, x0, y0)
@@ -795,6 +831,8 @@ class Editor(tk.Tk):
     def new_project(self):
         if self.confirm_discard():
             self.project, self.path, self.cell = Project(), None, None
+            self.disk_digest = None
+            self.title("P65 Asset Editor")
             self.selection = None
             self.drag_anchor = None
             self.preview_asset = None
@@ -811,19 +849,19 @@ class Editor(tk.Tk):
         if self.confirm_discard():
             self.destroy()
 
-    def open_project(self):
-        name = filedialog.askopenfilename(filetypes=[("P65 projekt", "*.p65assets.json"), ("JSON", "*.json")])
+    def open_project(self, name=None):
+        name = name or filedialog.askopenfilename(filetypes=[("P65 projekt", "*.p65assets.json"), ("JSON", "*.json")])
         if not name or not self.confirm_discard():
             return
         try:
             path = Path(name)
-            if path.stat().st_size > MAX_PROJECT_BYTES:
-                raise ValueError("Projekt je příliš velký.")
-            project = Project.loads(path.read_text(encoding="utf-8"))
+            project, digest = load_project(path)
         except (OSError, UnicodeError, ValueError) as exc:
             messagebox.showerror("Otevření projektu", str(exc), parent=self)
             return
         self.project, self.path, self.cell = project, path, None
+        self.disk_digest = digest
+        self.title(f"P65 Asset Editor — {path.name}")
         self.selection = None
         self.drag_anchor = None
         self.preview_asset = None
@@ -834,21 +872,43 @@ class Editor(tk.Tk):
         self.saved_state = self.project.dumps()
         self.status.set(f"Otevřen projekt: {path.name}")
 
-    def save_project(self):
-        name = filedialog.asksaveasfilename(defaultextension=".p65assets.json",
-                                             initialfile=self.path.name if self.path else "project.p65assets.json",
-                                             filetypes=[("P65 projekt", "*.p65assets.json")])
+    def save_project(self, save_as=False):
+        name = self.path if self.path and not save_as else filedialog.asksaveasfilename(
+            defaultextension=".p65assets.json",
+            initialfile=self.path.name if self.path else "project.p65assets.json",
+            filetypes=[("P65 projekt", "*.p65assets.json")])
         if not name:
             return
         try:
-            text = self.project.dumps()
-            Path(name).write_text(text, encoding="utf-8")
+            path = Path(name)
+            same = self.path is not None and path.resolve() == self.path.resolve()
+            digest = save_project(self.project, path, expected=self.disk_digest if same else None)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Uložení projektu", str(exc), parent=self)
             return
-        self.path = Path(name)
-        self.saved_state = text
+        self.path = path
+        self.disk_digest = digest
+        self.saved_state = self.project.dumps()
+        self.title(f"P65 Asset Editor — {path.name}")
         self.status.set(f"Projekt uložen: {name}")
+
+    def export_all(self):
+        directory = filedialog.askdirectory(title="Výstupní adresář balíčku")
+        if not directory:
+            return
+        force = False
+        names = ("assets.inc65", "manifest.json", "tiles.bin", "sprites.bin",
+                 "palettes.bin", "assets_tileset.bmp", "assets_sprites.bmp")
+        if any((Path(directory) / name).exists() for name in names):
+            force = messagebox.askyesno("Export", "Přepsat existující výstupní soubory?", parent=self)
+            if not force:
+                return
+        try:
+            files = export_bundle(self.project, directory, force=force, protected=self.path)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Export", str(exc), parent=self)
+            return
+        self.status.set(f"Exportováno {len(files)} souborů: {directory}")
 
     def export(self):
         try:
@@ -867,7 +927,7 @@ class Editor(tk.Tk):
             if existing and not messagebox.askyesno("Export BMP", "Přepsat existující BMP?\n" + "\n".join(existing), parent=self):
                 return
             try:
-                path.write_text(text, encoding="ascii")
+                atomic_write(path, text.encode("ascii"))
                 for kind, sheet in sheets.items():
                     sheet.save(outputs[kind], format="BMP")
             except OSError as exc:
@@ -877,4 +937,6 @@ class Editor(tk.Tk):
 
 
 if __name__ == "__main__":
-    Editor().mainloop()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", type=Path)
+    Editor(parser.parse_args().project).mainloop()

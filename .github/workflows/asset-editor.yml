@@ -1,0 +1,18 @@
+name: Asset Editor
+on:
+  push:
+    paths:
+      - 'tools/asset-editor/**'
+      - '.github/workflows/asset-editor.yml'
+  pull_request:
+    paths:
+      - 'tools/asset-editor/**'
+      - '.github/workflows/asset-editor.yml'
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-tk python3-pil.imagetk xvfb xauth cc65
+      - run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tools/asset-editor -p 'test_*.py'
