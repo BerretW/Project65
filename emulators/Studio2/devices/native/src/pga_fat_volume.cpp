@@ -212,6 +212,11 @@ std::uint8_t PgaFatVolume::unlink(std::string_view path) {
     return f_unlink(state_->path(path).c_str());
 }
 
+std::uint8_t PgaFatVolume::mkdir(std::string_view path) {
+    std::lock_guard lock(fatMutex);
+    return f_mkdir(state_->path(path).c_str());
+}
+
 std::uint8_t PgaFatVolume::rename(std::string_view source, std::string_view destination) {
     std::lock_guard lock(fatMutex);
     return f_rename(state_->path(source).c_str(), state_->path(destination).c_str());

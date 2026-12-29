@@ -240,6 +240,8 @@ VFS_OP_ABORT      = 12
 VFS_OP_REGISTER   = 13
 VFS_OP_UNREGISTER = 14
 VFS_OP_WORKSPACE  = 15    ; A/Y -> volatile fixed RAM, provider only
+VFS_OP_MKDIR      = 16    ; path, flags=0; create one directory
+VFS_OP_RMDIR      = 17    ; path, flags=0; remove empty directory
 VFS_WORKSPACE_SIZE = 522  ; 10-byte block request + 512-byte sector
 VFS_REG_SIZE      = 10
 VFS_REG_IFACE     = 0
@@ -279,7 +281,7 @@ IRQ_ACK_CODE_SIZE = 32
 ; or nested. Always restores caller's bank; XBANK is monitor-only.
 ; GETLINE: A/Y points to a fixed RAM buffer of 64 bytes, returns Y=length,
 ; C=1 overflow. Existing console history/echo/ESC behavior.
-; Reserved shell workspace $1000-$11FF on this profile only.
+; Reserved shell workspace $1000-$17FF on this profile only.
 OS_SHELL_SIG      = $FFE6
 OS_SHELL_EXEC     = $FFEB
 OS_SHELL_GETLINE  = $FFEE
@@ -292,11 +294,12 @@ OS_MOD_CONTROL     = $FFF1
 MOD_CTL_LOAD_PATH  = 0
 MOD_CTL_RUN_ID     = 1
 ; Exclusive shell workspace. ENTER/LEAVE use current module ID, no arguments.
-; Claim before touching $1000-$11FF or calling shell EXEC/GETLINE; release
+; Claim before touching $1000-$17FF or calling shell EXEC/GETLINE; release
 ; before returning. RESET clears the claim, as does return from XRUN.
 MOD_CTL_SHELL_ENTER = 2
 MOD_CTL_SHELL_LEAVE = 3
 MOD_CTL_BANK_OWNER  = 4 ; A=physical bank, returns A=owner or C=1 invalid
+MOD_CTL_BOOT_QUERY  = 6 ; shell owner only: A=1 during reset boot, else 0
 MOD_CTL_RD_REPLY    = 5 ; A=opaque error token returned in X by OS_RD_*, prints message
 SHELL_ABI_VERSION = 1
 SHELL_WORKSPACE   = $1000

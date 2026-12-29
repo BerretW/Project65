@@ -369,6 +369,10 @@ provider_open:
     BEQ @path_only
     CMP #VFS_OP_RENAME
     BEQ @path_only
+    CMP #VFS_OP_MKDIR
+    BEQ @path_only
+    CMP #VFS_OP_RMDIR
+    BEQ @path_only
     .endif
     JSR _fd_alloc
     jcs ebusy
@@ -406,6 +410,10 @@ provider_open:
     BEQ @stat
     CMP #VFS_OP_RENAME
     jeq provider_rename
+    CMP #VFS_OP_MKDIR
+    BEQ @direct
+    CMP #VFS_OP_RMDIR
+    BEQ @direct
     .endif
     JSR pv_invoke
     PHP

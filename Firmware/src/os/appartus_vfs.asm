@@ -25,7 +25,7 @@
 .importzp MSG_BUSY, MSG_NOTFOUND
 .import _sd_readdir
 .if P65_EXTERNAL_SHELL
-.import _sd_stat, _sd_dir_close, _sd_rename, _rd_rename, _sd_seek
+.import _sd_stat, _sd_dir_close, _sd_rename, _rd_rename, _sd_seek, _sd_dir_change
 .importzp rd_idx
 .endif
 .import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written, _fd_abort
@@ -111,7 +111,19 @@ _vfs:
 .if P65_EXTERNAL_BASIC
     LDA vfs_op
     CMP #VFS_OP_ABORT+1
-    BCS eunsupported_op
+    BCC :+
+.if P65_EXTERNAL_SHELL
+    CMP #VFS_OP_MKDIR
+    BEQ @directory
+    CMP #VFS_OP_RMDIR
+    BNE eunsupported_op
+@directory:
+    JMP vfs_directory_change
+.else
+    BRA eunsupported_op
+.endif
+:
+
     ASL A
     TAX
     JMP (vfs_table,X)
@@ -879,6 +891,29 @@ fd_claim:
     TYA
     STA (fio_ptr)
     RTS
+
+.if P65_EXTERNAL_SHELL
+; Directory mutation is a handle-free path operation. RAM is flat; providers
+; may implement the operation or return UNSUPPORTED.
+vfs_directory_change:
+    LDA vfs_hdr+VFS_REQ_FLAGS
+    jne einval
+    JSR vfs_source_path
+    BCC @native
+    CMP #VFS_ERR_VOLUME
+    jeq provider_open
+    JMP fail
+@native:
+    CMP #VOL_SD
+    jne eunsupported_op
+    JSR sd_begin
+    LDA vfs_op
+    CLC
+    ADC #48-VFS_OP_MKDIR
+    JSR _sd_dir_change
+    jcs sd_error
+    JMP pv_ok
+.endif
 
 .segment "RODATA"
 ; Indexed by operation * 2; VFS_OP_REGISTER and above are handled earlier.

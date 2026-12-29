@@ -198,6 +198,7 @@ jobs:
           Invoke-Test Firmware/tests/test_vfs_stat.py --cli $cli --rom $shellRom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_rename.py --cli $cli --rom $shellRom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_vfs_seek.py --cli $cli --rom $shellRom --examples output/examples/p65
+          Invoke-Test Firmware/tests/test_vfs_directories.py --cli $cli --rom $shellRom --examples output/examples/p65
           Invoke-Test Firmware/tests/test_irq_devices.py --cli $cli --rom $shellRom
       - name: Verify all final AppartusOS build artifacts
         if: runner.os == 'Windows'

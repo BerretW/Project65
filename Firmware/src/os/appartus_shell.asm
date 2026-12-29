@@ -1813,7 +1813,9 @@ shell_boot:
     TAX
     DEX
 @run:
+    INC shell_boot_run
     JSR _mod_run
+    STZ shell_boot_run
 @done:
     RTS
 shell_load:
