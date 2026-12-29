@@ -25,6 +25,12 @@ public:
     }
     std::uint8_t id() const { return fence ? token_ : 0xa5; }
     std::uint8_t response() const { return response_; }
+    // A logical register write received inside an ESC packet is already
+    // ordered with preceding bus writes, just like a direct fence.
+    void acknowledgeFence(std::uint8_t value, std::uint8_t response) {
+        response_ = response;
+        token_ = value == 0xf2 ? 0xa6 : value;
+    }
 
     // apply(reg, value) processes a queued write; live() is the card's current
     // response byte.
@@ -51,8 +57,7 @@ private:
         const auto [reg, value, due] = writes_.front();
         writes_.pop_front();
         if (fence && reg == 15 && value >= 0xf0 && value <= 0xf2) {
-            response_ = live();
-            token_ = value == 0xf2 ? 0xa6 : value;
+            acknowledgeFence(value, live());
         } else {
             apply(reg, value);
         }

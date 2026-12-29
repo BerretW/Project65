@@ -363,7 +363,7 @@ void testFat32() {
 void testBoardRegisters() {
     p65::Board board(p65::BoardRevision::V11_2_1);
     check(board.assignPicoVgaSlot(15), "could not assign PicoVGA");
-    check(board.peek(0xc0ff) == 5, "legacy register mirroring changed");
+    check(board.peek(0xc0ff) == 0xa6, "PGA graphics API must work without SD");
     board.picoVga().enablePgaSd(131072);
     check(board.read(0xc0ff) == 0xa6, "PGA API ID missing");
     // Writes are queued and reads cached; a fence publishes both.

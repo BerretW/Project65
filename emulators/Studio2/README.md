@@ -129,11 +129,15 @@ return `{"ok":false,"error":"..."}` without terminating the session. A reset
 does not promise to clear RAM or serial queues.
 
 For SD protocol experiments, add `--pga-sd-volatile` together with
-`--pico-slot`. This selects an experimental PGA2350 A5 SD model with a freshly
+`--pico-slot`. This selects an PGA2350 A6 SD model with a freshly
 formatted 64 MiB in-memory card. All card contents are lost when the process
 exits; there is no host-directory synchronization. Reset releases SD ownership
-but retains the in-memory sectors. The model does not implement the complete
-PGA2350 graphics, sprite-register, or audio interfaces.
+but retains the in-memory sectors. The video model is shared with Studio and supports the A7-1024Tiles firmware
+(API ID `$A6`): 1024 tiles (32 KiB), two 64×64 scrolling maps with 10-bit tile
+IDs, 16 palettes, bitmap modes, 256 sprites and HUD. Graphics registers and
+fences work without an SD image as well. The 320×240 preview is logical, not a
+physical VGA timing model; hardware audio, full direct sprite-register access
+and native 640-pixel preview are not emulated.
 
 Studio2 also provides the dedicated profile
 `boards/BigBoard-V11-2-1/machine.json`. It models the 4 MHz W65C02 V11 bus

@@ -57,7 +57,7 @@ jobs:
           "CC65_HOME=$PWD" >> $env:GITHUB_ENV
       - name: Build optimized CLI for firmware and full 512 KiB transfers
         if: runner.os == 'Windows'
-        run: cmake --build output/studio-ci --config Release --target p65studio-cli --parallel 4
+        run: cmake --build output/studio-ci --config Release --target p65studio-cli p65picovga-tests --parallel 4
       - name: Build minimal firmware
         if: runner.os == 'Windows'
         run: cmd /d /c build_minimal.bat
@@ -80,6 +80,9 @@ jobs:
       - name: BASIC language and 256 sprite regressions
         if: runner.os == 'Windows'
         run: python Firmware/tests/test_sprites256.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
+      - name: PicoVGA atlas BASIC regression
+        if: runner.os == 'Windows'
+        run: output/studio-ci/Release/p65picovga-tests.exe output/firmware/APPARTUS_OS.bin Firmware/tests/fixtures/tile-atlas-test.bas
       - name: Standard firmware regressions
         if: runner.os == 'Windows'
         run: |
@@ -205,3 +208,16 @@ jobs:
       - name: Verify all final AppartusOS build artifacts
         if: runner.os == 'Windows'
         run: python tools/test_appartus_build_profiles.py --verify-built
+
+  studio2-picovga:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Studio2 headless dependencies
+        run: sudo apt-get update && sudo apt-get install -y nlohmann-json3-dev liblua5.4-dev
+      - name: Configure Studio2
+        run: cmake -S emulators/Studio2 -B output/studio2-ci -DSTUDIO2_BUILD_GUI=OFF -DCMAKE_BUILD_TYPE=Release
+      - name: Build Studio2 CLI and PicoVGA tests
+        run: cmake --build output/studio2-ci --parallel 2 --target p65studio2-cli studio2_picovga_tests studio2_sd_service_tests
+      - name: Test Studio2 PicoVGA and SD
+        run: ctest --test-dir output/studio2-ci --output-on-failure -R 'studio2-(picovga-atlas|sd-service)'

@@ -1,8 +1,7 @@
 #pragma once
 
 #include "p65/gal.hpp"
-#include "p65/pga_bus_cache.hpp"
-#include "p65/pga_sd_service.hpp"
+#include "p65/picovga.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
 #include <chrono>
@@ -105,69 +104,6 @@ struct BoardAcia {
     bool tick(std::uint32_t cycles);
 private:
     void updateStatus();
-};
-
-struct BoardPicoSprite {
-    std::uint16_t x = 0;
-    std::uint8_t y = 0, color = 0;
-    std::uint8_t palette = 0, width = 16, height = 16, flip = 0;
-    bool enabled = false, multicolor = false;
-    std::array<std::uint8_t, 128> bitmap{};
-};
-struct BoardVideoWrite {
-    std::uint64_t cycles;
-    std::uint16_t address;
-    std::uint8_t value;
-};
-struct BoardSpriteCommand {
-    std::uint64_t cycles = 0;
-    std::uint16_t x = 0;
-    std::uint8_t opcode = 0, sprite = 0, y = 0, color = 0, visible = 0;
-    // 1 = applied, 2 = unknown opcode, 3 = invalid parameters.
-    std::uint8_t status = 0, bitmapLength = 0;
-    std::array<std::uint8_t, 128> bitmap{};
-};
-struct BoardPicoVga {
-    static constexpr std::size_t cells = 1000;
-    std::array<std::uint8_t, cells> characters{}, attributes{};
-    std::vector<BoardPicoSprite> sprites = std::vector<BoardPicoSprite>(256);
-    std::uint16_t address = 0;
-    std::uint8_t x = 0, y = 0, color = 2, control = 5;
-    bool colorMemory = false, spriteProtocol = true;
-    BoardPicoVga();
-    void reset();
-    void enablePgaSd(std::uint32_t sectorCount);
-    void attachPgaSd(std::unique_ptr<PgaSdService> service);
-    PgaSdService* sdService() { return sd_.get(); }
-    void tick();
-    bool cursorVisible() const;
-    void setSpriteProtocol(bool enabled);
-    bool editCell(std::size_t index, std::uint8_t character, std::uint8_t attribute);
-    std::uint8_t peek(std::uint16_t reg) const;
-    std::uint8_t read(std::uint16_t reg);
-    void write(std::uint16_t reg, std::uint8_t value);
-    std::optional<BoardSpriteCommand> takeSpriteEvent();
-private:
-    std::chrono::steady_clock::time_point started_;
-    std::optional<std::uint8_t> opcode_;
-    std::optional<BoardSpriteCommand> spriteEvent_;
-    std::vector<std::uint8_t> packet_;
-    std::unique_ptr<PgaSdService> sd_;
-    PgaSdPacketDecoder sdDecoder_;
-    PgaBusCache cache_; // only used with an SD card
-    bool sdEscape_ = false;
-    std::uint8_t responseBank_ = 0;
-    std::uint8_t transformStatus_ = 0, collisionResult_ = 0;
-    void clear();
-    void nextRow();
-    void right();
-    void left();
-    void advance();
-    void put(std::uint8_t value);
-    void apply(std::uint8_t reg, std::uint8_t value);
-    std::uint8_t liveResponse() const;
-    bool receiveSprite(std::uint8_t value);
-    std::uint8_t attribute() const;
 };
 
 // Single-owner, not thread-safe. tick returns asserted line levels, not edges.
