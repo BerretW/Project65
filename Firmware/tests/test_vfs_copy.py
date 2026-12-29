@@ -117,7 +117,8 @@ def test(cli, rom, examples):
             # Generic external source: deliberately short successful reads.
             load(m,mock_image(Path(d),examples))
             m.shell('COPY TEST0:/DEMO RAM:/MOCK',b'Copied.')
-            assert read_all(m,'RAM:/MOCK')==hello
+            # mock_image serves its own fixture, without the build identity footer.
+            assert read_all(m,'RAM:/MOCK')==(Path(d)/'HELLO.P65').read_bytes()
             m.shell('XDEL MOCKLOAD',b'EXRAM OK')
             # Generic external destination: no direct SD or RAM dispatch.
             load(m,alternate(Path(d),'MOCKNEW','MOCK_COPY_NEW=1'))

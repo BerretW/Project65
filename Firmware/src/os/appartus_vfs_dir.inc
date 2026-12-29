@@ -1,44 +1,35 @@
 ; Native directory descriptor operations. Same public FD pool and request ABI.
 vfs_opendir:
     LDA vfs_hdr+VFS_REQ_FLAGS
-    jne einval
+    BNE to_inv_dir
     JMP vfs_open_path
+
+to_inv_dir:
+    JMP einval
 
 ; X = native volume; fd_tmp allocated, os_ptr stripped by _vfs_path.
 dir_open:
-    TXA
+    TAX
     BNE @sd
     LDA vfs_len
-    jne einval                  ; RAM has a flat root
+    BNE to_inv_dir              ; RAM has a flat root
     JSR _rd_check
     BCS @corrupt
-    LDX fd_tmp
-    JSR _fd_setptr
-    LDA #FDT_RAM_DIR
-    STA (fio_ptr)
+    LDY #FDT_RAM_DIR
+    JSR fd_claim
     LDY #3                     ; directory cursor
     LDA #0
     STA (fio_ptr),Y
     BRA @opened
 @sd:
-    LDA #$FF
-    STA sd_fat
-    LDX vfs_len
+    JSR sd_begin
     LDA #43
     JSR _sd_open
     jcs sd_error
-    LDX fd_tmp
-    STX sd_owner
-    JSR _fd_setptr
-    LDA #FDT_SD_DIR
-    STA (fio_ptr)
+    LDY #FDT_SD_DIR
+    JSR fd_claim_sd
 @opened:
-    JSR request
-    LDA fd_tmp
-    STA (os_ptr)
-    LDA #0
-    CLC
-    RTS
+    JMP vfs_opened
 @corrupt:
     LDA #VFS_ERR_CORRUPT
     JMP fail
@@ -52,12 +43,7 @@ dir_read:
     CMP #VFS_DIRENT_SIZE
     BCC @invalid
 @clear:
-    LDA #0
-    LDY #VFS_DIRENT_SIZE-1
-:
-    STA (rd_dst),Y
-    DEY
-    BPL :-
+    JSR clear_dirent
     LDA (fio_ptr)
     CMP #FDT_SD_DIR
     BEQ @sd
@@ -89,13 +75,7 @@ dir_read:
 @done:
     RTS
 @ram_error:
-    PHA
-    LDA vfs_hdr+VFS_REQ_COUNT
-    STA rd_size_lo
-    LDA vfs_hdr+VFS_REQ_COUNT+1
-    STA rd_size_hi
-    PLA
-    RTS
+    JMP reset_remaining
 @invalid:
     LDA #VFS_ERR_INVALID
     RTS

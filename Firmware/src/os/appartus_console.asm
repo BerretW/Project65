@@ -227,7 +227,7 @@ _con_newline:
     BIT con_out
     BVS @done
     LDA #$0A
-    JMP _con_putc
+    BRA _con_putc
 @done:
     RTS
 

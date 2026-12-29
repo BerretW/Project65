@@ -255,6 +255,8 @@ iface_find:
     CMP find_min
     BCC @fail
     STA find_version
+; Read "bank, vector" following os_ptr+Y: A = bank, gate_vec = entry, C=0.
+read_export:
     INY
     LDA (os_ptr),Y
     PHA
@@ -307,18 +309,8 @@ _provider_find:
     LDA (os_ptr),Y
     CMP #1                      ; ABI v1, no incompatible version zero
     BCC @bad
-    INY
-    LDA (os_ptr),Y
-    PHA
-    INY
-    LDA (os_ptr),Y
-    STA gate_vec
-    INY
-    LDA (os_ptr),Y
-    STA gate_vec+1
-    PLA
+    JSR read_export
     INX
-    CLC
     JMP restore_bank
 @bad:
     INX
@@ -574,7 +566,7 @@ _mod_unload:
     JSR _provider_pinned
     BCC :+
     LDA #MOD_ERR_INUSE
-    JMP unload_refused
+    BRA unload_refused
 :
 .endif
     STX req_protect

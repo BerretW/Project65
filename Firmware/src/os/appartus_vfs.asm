@@ -46,7 +46,7 @@ VOL_RAM  = 0
 VOL_SD   = 1
 
 .if P65_ENABLE_VFS .or P65_ENABLE_EXRAM
-.segment "BSS"
+KERNEL_SCRATCH
 vfs_colon: .res 1
 vfs_len:   .res 1               ; path length, then backend name length
 .endif
@@ -59,6 +59,20 @@ vfs_hdr:   .res 8               ; copy of fd, flags, path, buffer, count
 rename_vol: .res 1
 .endif
 
+; Point AX/Y-indirect accesses at the caller's request.
+.macro REQUEST_STA_Y
+.if P65_EXTERNAL_BASIC
+    STA (vfs_req),Y
+.else
+    STA (os_ptr),Y
+.endif
+.endmacro
+.macro REQUEST_PTR
+.if .not P65_EXTERNAL_BASIC
+    JSR request
+.endif
+.endmacro
+
 .segment "CODE"
 
 ; X = operation, A/Y = request.
@@ -67,17 +81,16 @@ _vfs:
     CPX #VFS_OP_WORKSPACE
     jeq provider_workspace
     ; Registration record is in the caller's own mapped module bank.
-    PHA
-    LDA prov_busy
+    INC prov_busy               ; Z=1 if no provider is active; keeps A/X/Y
+    DEC prov_busy
     BEQ :+
-    PLA
     JMP ebusy
 :
-    PLA
     CPX #VFS_OP_REGISTER
-    jeq provider_register
-    CPX #VFS_OP_UNREGISTER
-    jeq provider_unregister
+    BCC :+
+    CPX #VFS_OP_UNREGISTER+1
+    jcc provider_register       ; also provider_unregister
+:
 .endif
     STA os_ptr
     STY os_ptr+1
@@ -95,38 +108,28 @@ _vfs:
     STA vfs_hdr,Y
     DEY
     BPL @copy
-    LDX vfs_op
 .if P65_EXTERNAL_BASIC
-    jeq vfs_open
+    LDA vfs_op
+    CMP #VFS_OP_ABORT+1
+    BCS eunsupported_op
+    ASL A
+    TAX
+    JMP (vfs_table,X)
+eunsupported_op:
+    LDA #VFS_ERR_UNSUPPORTED
+    BRA fail
 .else
+    LDX vfs_op
     BEQ vfs_open
-.endif
     DEX                         ; VFS_OP_CLOSE
     BEQ vfs_close
     DEX                         ; VFS_OP_READ
     jeq vfs_read
-    .if P65_EXTERNAL_BASIC
-    CPX #VFS_OP_WRITE - VFS_OP_READ
-    jeq vfs_write
-    CPX #VFS_OP_OPENDIR - VFS_OP_READ
-    jeq vfs_opendir
-    CPX #VFS_OP_READDIR - VFS_OP_READ
-    jeq vfs_read
-    .if P65_EXTERNAL_SHELL
-    CPX #VFS_OP_SEEK - VFS_OP_READ
-    jeq vfs_seek
-    CPX #VFS_OP_STAT - VFS_OP_READ
-    jeq vfs_stat
-    CPX #VFS_OP_RENAME - VFS_OP_READ
-    jeq vfs_rename
-    .endif
-    CPX #VFS_OP_DELETE - VFS_OP_READ
-    jeq vfs_delete
-    .endif
     CPX #VFS_OP_ABORT - VFS_OP_READ
     BEQ vfs_close               ; read-only: nothing to discard
     LDA #VFS_ERR_UNSUPPORTED
     BRA fail
+.endif
 
 einval:
     LDA #VFS_ERR_INVALID
@@ -171,62 +174,57 @@ vfs_close:
 .if P65_EXTERNAL_BASIC
     CMP #FDT_PROVIDER
     jeq provider_close
-    CMP #FDT_RAM_WRITE
-    BNE :+
     LDY vfs_op
     CPY #VFS_OP_ABORT
-    BNE @ram_finish
-    JMP _fd_abort
-@ram_finish:
-    JSR _fd_close
-    BCS @ram_reply
-    LDA #0
-@ram_reply:
-    RTS
-:
-.endif
-    .if P65_EXTERNAL_BASIC
-    PHA
-    LDA vfs_op
-    CMP #VFS_OP_ABORT
     BEQ @abort
-    PLA
+    CMP #FDT_RAM_WRITE
+    BEQ @ram_finish
     JSR _fd_close
     BRA @result
+@ram_finish:                    ; returns the writer's own error code
+    JSR _fd_close
+    BCC @ok
+    RTS
 @abort:
-    PLA
     JSR _fd_abort
 @result:
-    .else
+.else
     JSR _fd_close
-    .endif
+.endif
     BCS @io
+@ok:
     LDA #0
     RTS                         ; C=0
 @io:
     LDA #VFS_ERR_IO
     RTS                         ; C=1: the descriptor is kept
 
+; to_* labels are branch trampolines, shared to save long-branch bytes. Keep
+; them between routines: any non-@ symbol ends the cheap-label scope.
+.if P65_EXTERNAL_BASIC
+to_popen_a:
+    JMP provider_open
+.endif
+
 vfs_open:
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
     BEQ vfs_open_path
 .if P65_EXTERNAL_BASIC
+    AND #<~VFS_OPEN_TRUNCATE
     CMP #(VFS_OPEN_WRITE | VFS_OPEN_CREATE)
-    BEQ vfs_open_path
-    CMP #(VFS_OPEN_WRITE | VFS_OPEN_CREATE | VFS_OPEN_TRUNCATE)
     BEQ vfs_open_path
 .endif
     AND #$F2                    ; WRITE without unknown bits?
     CMP #$02
 .if P65_EXTERNAL_BASIC
     jne einval
-    LDA #VFS_ERR_UNSUPPORTED
+    BRA eunsupported_op
 .else
     BNE einval
     LDA #VFS_ERR_UNSUPPORTED
-.endif
     BRA fail
+.endif
  .if P65_EXTERNAL_BASIC
 vfs_delete:
     LDA vfs_hdr+VFS_REQ_FLAGS
@@ -234,7 +232,7 @@ vfs_delete:
     JSR vfs_source_path
     BCC @native
     CMP #VFS_ERR_VOLUME
-    jeq provider_open
+    BEQ to_popen_a
     JMP fail
 @native:
     CMP #VOL_SD
@@ -254,21 +252,23 @@ vfs_delete:
 @error:
     JMP fail
 @sd:
-    LDA #$FF
-    STA sd_fat
-    LDX vfs_len
+    JSR sd_begin
     JSR _sd_delete
-    jcs sd_error
+    BCS to_sderr_a
 @ok:
-    LDA #0
-    CLC
-    RTS
+    JMP pv_ok
+to_sderr_a:
+    JMP sd_error
 .endif
 vfs_source_path:
+.if P65_EXTERNAL_BASIC
+    JSR load_path
+.else
     LDA vfs_hdr+VFS_REQ_PATH
     STA os_ptr
     LDA vfs_hdr+VFS_REQ_PATH+1
     STA os_ptr+1
+.endif
     JMP _vfs_path
 
 vfs_open_path:
@@ -276,7 +276,7 @@ vfs_open_path:
 .if P65_EXTERNAL_BASIC
     BCC :+
     CMP #VFS_ERR_VOLUME
-    jeq provider_open
+    BEQ to_popen_a
     JMP fail
 :
 .else
@@ -287,16 +287,13 @@ vfs_open_path:
     PLA                         ; keeps C
     .if P65_EXTERNAL_BASIC
     jcs ebusy
+    LDY vfs_op
+    CPY #VFS_OP_OPENDIR
+    jeq dir_open                ; A = volume
     .else
     BCS ebusy
     .endif
     TAX
-.if P65_EXTERNAL_BASIC
-    LDA vfs_op
-    CMP #VFS_OP_OPENDIR
-    jeq dir_open
-    TXA
-.endif
     BNE @sd
 .if P65_EXTERNAL_BASIC
     LDA vfs_hdr+VFS_REQ_FLAGS
@@ -304,10 +301,8 @@ vfs_open_path:
     BEQ :+
     JSR _rdw_open
     jcs fail
-    LDX fd_tmp
-    JSR _fd_setptr
-    LDA #FDT_RAM_WRITE
-    STA (fio_ptr)
+    LDY #FDT_RAM_WRITE
+    JSR fd_claim
     jmp @opened
 :
 .endif
@@ -323,54 +318,58 @@ vfs_open_path:
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
     BNE @sd_write
-.endif
+    JSR sd_begin
+.else
     LDA #$FF
     STA sd_fat
     LDX vfs_len
+.endif
     LDA #34
     JSR _sd_open
 .if P65_EXTERNAL_BASIC
-    jcs sd_error
-.else
-    BCS sd_error
-.endif
-    LDX fd_tmp
-    STX sd_owner
-    JSR _fd_setptr
-    LDA #FDT_SD
-    STA (fio_ptr)
-    .if P65_EXTERNAL_BASIC
+    BCS to_sderr_a
+    LDY #FDT_SD
+    JSR fd_claim_sd
     BRA @opened
 @sd_write:
-    LDA #$FF
-    STA sd_fat
-    LDX vfs_len
+    JSR sd_begin
     JSR _sd_create
     BCC @write_opened
     CMP #8                  ; existing file: backend holds the session
-    jne sd_error
+    BNE to_sderr_a
     LDA vfs_hdr+VFS_REQ_FLAGS
     AND #VFS_OPEN_TRUNCATE
     BEQ @exists
     JSR _sd_replace
-    jcs sd_error
+    BCS to_sderr_a
 @write_opened:
-    LDX fd_tmp
-    STX sd_owner
-    JSR _fd_setptr
-    LDA #FDT_SD_WRITE
-    STA (fio_ptr)
+    LDY #FDT_SD_WRITE
+    JSR fd_claim_sd
     BRA @opened
 @exists:
     JSR _sd_close
     jcs sd_error
     LDA #VFS_ERR_EXISTS
     JMP fail
-    .endif
+.else
+    BCS sd_error
+    LDX fd_tmp
+    STX sd_owner
+    JSR _fd_setptr
+    LDA #FDT_SD
+    STA (fio_ptr)
+.endif
 @opened:
-    JSR request
+vfs_opened:
+.if P65_EXTERNAL_BASIC
+    LDA fd_tmp
+vfs_return_fd:                  ; A = descriptor stored in request byte 0
+    STA (vfs_req)
+.else
+    JSR request                 ; clobbers A
     LDA fd_tmp
     STA (os_ptr)
+.endif
     LDA #0
     CLC
     RTS
@@ -380,15 +379,12 @@ vfs_open_path:
 vfs_rename:
     LDA vfs_hdr+VFS_REQ_FLAGS
     ORA vfs_hdr+VFS_REQ_COUNT+1
-    jne einval
+    BNE to_inv_ren
     LDY vfs_hdr+VFS_REQ_COUNT
     BEQ @bad
     CPY #VFS_PATH_MAX+2
     BCS @bad
-    LDA vfs_hdr+VFS_REQ_BUFFER
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_BUFFER+1
-    STA os_ptr+1
+    JSR load_buffer
     JSR page_ok
     BCS @bad
     DEY
@@ -418,7 +414,7 @@ vfs_rename:
     BNE @error
     LDA rename_vol
     CMP #2
-    jeq provider_open
+    BEQ to_popen_b
     BRA @bad
 @native:
     CMP rename_vol
@@ -427,33 +423,39 @@ vfs_rename:
     BEQ @sd
     JMP _rd_rename
 @sd:
-    LDA #$FF
-    STA sd_fat
+    JSR sd_begin
     JSR _sd_rename
     jcs sd_error
-    LDA #0
-    CLC
-    RTS
+    JMP pv_ok
 @bad:
     LDA #VFS_ERR_INVALID
 @error:
     JMP fail
 
-vfs_stat:
-    ; The request is already validated. Clear done before any failure.
-    JSR request
+to_inv_ren:
+    JMP einval
+to_popen_b:
+    JMP provider_open
+
+; Zero the request's done field; os_ptr = request.
+clear_done:
     LDY #VFS_REQ_DONE
     LDA #0
     STA (os_ptr),Y
     INY
     STA (os_ptr),Y
+    RTS
+
+vfs_stat:
+    ; The request is already validated. Clear done before any failure.
+    JSR clear_done
     LDA vfs_hdr+VFS_REQ_FLAGS
-    jne einval
+    BNE to_inv_ren
     LDA vfs_hdr+VFS_REQ_COUNT+1
     BNE :+
     LDA vfs_hdr+VFS_REQ_COUNT
     CMP #VFS_DIRENT_SIZE
-    jcc einval
+    BCC to_inv_ren
 :
     LDA vfs_hdr+VFS_REQ_BUFFER
     STA rd_dst
@@ -463,29 +465,26 @@ vfs_stat:
     LDA vfs_hdr+VFS_REQ_BUFFER+1
     STA rd_dst+1
     ADC vfs_hdr+VFS_REQ_COUNT+1
-    jcs einval
+    BCS to_inv_ren
     CMP #$80
     BCC :+
-    jne einval
+    BNE to_inv_ren
     CPY #0
-    jne einval
+    BNE to_inv_ren
 :
     LDA rd_dst+1
     CMP #2
-    jcc einval
+    BCC to_inv_ren
     JSR vfs_source_path
     BCC @native
     CMP #VFS_ERR_VOLUME
-    jeq provider_open
+    BEQ to_popen_b
     JMP fail
+@sderr:
+    JMP sd_error
 @native:
     PHA
-    LDA #0
-    LDY #VFS_DIRENT_SIZE-1
-:
-    STA (rd_dst),Y
-    DEY
-    BPL :-
+    JSR clear_dirent
     PLA
     CMP #VOL_SD
     BEQ @sd
@@ -504,32 +503,28 @@ vfs_stat:
 @ram_error:
     LDA #VFS_ERR_NOT_FOUND
     CPX #MSG_NOTFOUND
-    jeq fail
+    BEQ :+
     LDA #VFS_ERR_CORRUPT
+:
     JMP fail
 @sd:
-    LDA #$FF
-    STA sd_fat
-    LDX vfs_len
+    JSR sd_begin
     CPX #1
     BNE @file
     LDA #43
     JSR _sd_open
-    jcs sd_error
+    BCS @sderr
     JSR _sd_dir_close
-    jcs sd_error
+    BCS @sderr
 @root:
     LDA #VFS_ATTR_DIR
     STA (rd_dst)
     BRA stat_ok
 @file:
     JSR _sd_stat
-    jcs sd_error
+    BCS @sderr
 stat_ok:
-    LDA vfs_hdr+VFS_REQ_BUFFER
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_BUFFER+1
-    STA os_ptr+1
+    JSR load_buffer
     LDY #VFS_DIRENT_LEN
     LDA (os_ptr),Y
     CMP #VFS_PATH_MAX+1
@@ -545,13 +540,10 @@ stat_ok:
     TAY
     LDA (os_ptr),Y
     BNE @bad
-    JSR request
     LDY #VFS_REQ_DONE
     LDA #VFS_DIRENT_SIZE
-    STA (os_ptr),Y
-    LDA #0
-    CLC
-    RTS
+    STA (vfs_req),Y
+    JMP pv_ok
 @bad:
     LDA #VFS_ERR_IO
     JMP fail
@@ -580,18 +572,14 @@ sd_errors_end:
 
 .if P65_EXTERNAL_SHELL
 vfs_seek:
-    LDY #VFS_REQ_DONE
-    LDA #0
-    STA (os_ptr),Y
-    INY
-    STA (os_ptr),Y
+    JSR clear_done
     LDA vfs_hdr+VFS_REQ_FLAGS
     BNE @invalid
     LDX vfs_hdr
     JSR _fd_user
     BCS @badf
     CMP #FDT_PROVIDER
-    jeq provider_transfer
+    BEQ to_transfer
     CMP #FDT_FILE
     BEQ @ram
     CMP #FDT_SD
@@ -633,17 +621,16 @@ vfs_seek:
     DEY
     TXA
     STA (fio_ptr),Y
-    LDA #0
-    CLC
-    RTS
+    JMP pv_ok
 @invalid:
-    LDA #VFS_ERR_INVALID
-    BRA @error
+    JMP einval
 @badf:
-    LDA #VFS_ERR_BADF
-@error:
-    SEC
-    RTS
+    JMP ebadf
+.endif
+
+.if P65_EXTERNAL_BASIC
+to_transfer:
+    JMP provider_transfer
 .endif
 
 vfs_read:
@@ -651,16 +638,20 @@ vfs_read:
 vfs_write:
 vfs_transfer:
 .endif
+.if P65_EXTERNAL_BASIC
+    JSR reset_remaining         ; done = count - rd_size on every exit
+.else
     LDA vfs_hdr+VFS_REQ_COUNT   ; done = count - rd_size on every exit
     STA rd_size_lo
     LDA vfs_hdr+VFS_REQ_COUNT+1
     STA rd_size_hi
+.endif
     LDX vfs_hdr
     JSR _fd_user
     BCS @badf
 .if P65_EXTERNAL_BASIC
     CMP #FDT_PROVIDER
-    jeq provider_transfer
+    BEQ to_transfer
     LDY vfs_op
     CPY #VFS_OP_READDIR
     BNE :+
@@ -691,7 +682,7 @@ vfs_transfer:
 @badf:
     LDA #VFS_ERR_BADF
 .if P65_EXTERNAL_BASIC
-    JMP @end
+    BRA @refused
 .else
     BRA @end
 .endif
@@ -714,6 +705,7 @@ vfs_transfer:
 @range:
 .if P65_EXTERNAL_BASIC
     LDA #VFS_ERR_INVALID
+@refused:
     JMP @end
 .else
     LDA #VFS_ERR_INVALID
@@ -767,12 +759,7 @@ vfs_transfer:
     STZ rd_size_hi
     BRA @end
 @ram_failed:
-    PHA
-    LDA vfs_hdr+VFS_REQ_COUNT
-    STA rd_size_lo
-    LDA vfs_hdr+VFS_REQ_COUNT+1
-    STA rd_size_hi
-    PLA
+    JSR reset_remaining
     BRA @end
 @write:
     LDA rd_size_hi
@@ -812,16 +799,16 @@ vfs_transfer:
 .endif
 @end:
     TAX
-    JSR request
+    REQUEST_PTR
     SEC
     LDA vfs_hdr+VFS_REQ_COUNT
     SBC rd_size_lo
     LDY #VFS_REQ_DONE
-    STA (os_ptr),Y
+    REQUEST_STA_Y
     LDA vfs_hdr+VFS_REQ_COUNT+1
     SBC rd_size_hi
     INY
-    STA (os_ptr),Y
+    REQUEST_STA_Y
     TXA
     CMP #1                      ; C=1 for an error
     RTS
@@ -830,18 +817,94 @@ vfs_transfer:
 eunsupported:
     LDA #VFS_ERR_UNSUPPORTED
     JMP fail
-.endif
-
+.else
 request:
     LDA vfs_req
     STA os_ptr
     LDA vfs_req+1
     STA os_ptr+1
     RTS
+.endif
 
 .if P65_EXTERNAL_BASIC
 .include "appartus_vfs_dir.inc"
 .include "appartus_vfs_provider.inc65"
+
+.segment "CODE"
+; os_ptr = the request's path or buffer word.
+load_path:
+    LDX #VFS_REQ_PATH
+    BRA load_ptr
+load_buffer:
+    LDX #VFS_REQ_BUFFER
+load_ptr:
+    LDA vfs_hdr,X
+    STA os_ptr
+    LDA vfs_hdr+1,X
+    STA os_ptr+1
+    RTS
+
+; Start an SD operation: clear the diagnostic, X = path length.
+sd_begin:
+    LDA #$FF
+    STA sd_fat
+    LDX vfs_len
+    RTS
+
+; rd_size = the requested count. Keeps A.
+reset_remaining:
+    LDX vfs_hdr+VFS_REQ_COUNT
+    STX rd_size_lo
+    LDX vfs_hdr+VFS_REQ_COUNT+1
+    STX rd_size_hi
+    RTS
+
+; A record of zeros at rd_dst.
+clear_dirent:
+    LDA #0
+    LDY #VFS_DIRENT_SIZE-1
+:
+    STA (rd_dst),Y
+    DEY
+    BPL :-
+    RTS
+
+; Descriptor fd_tmp becomes type Y; the SD variant also owns the session.
+fd_claim_sd:
+    LDX fd_tmp
+    STX sd_owner
+fd_claim:
+    LDX fd_tmp
+    JSR _fd_setptr
+    TYA
+    STA (fio_ptr)
+    RTS
+
+.segment "RODATA"
+; Indexed by operation * 2; VFS_OP_REGISTER and above are handled earlier.
+vfs_table:
+    .word vfs_open, vfs_close, vfs_read, vfs_write
+.if P65_EXTERNAL_SHELL
+    .word vfs_seek
+.else
+    .word eunsupported
+.endif
+    .word vfs_opendir, vfs_read
+.if P65_EXTERNAL_SHELL
+    .word vfs_stat
+.else
+    .word eunsupported
+.endif
+    .word vfs_delete
+.if P65_EXTERNAL_SHELL
+    .word vfs_rename
+.else
+    .word eunsupported
+.endif
+    .word eunsupported, eunsupported, vfs_close
+.assert VFS_OP_CLOSE = 1 && VFS_OP_READ = 2 && VFS_OP_WRITE = 3 && VFS_OP_SEEK = 4, error, "VFS table order"
+.assert VFS_OP_OPENDIR = 5 && VFS_OP_READDIR = 6 && VFS_OP_STAT = 7, error, "VFS table order"
+.assert VFS_OP_DELETE = 8 && VFS_OP_RENAME = 9 && VFS_OP_ABORT = 12, error, "VFS table order"
 .endif
 
 .else

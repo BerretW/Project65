@@ -301,7 +301,7 @@ source_close:
 begin:
     LDA count
     CMP #64
-    jcc fail
+    BCC @bad_header
     LDY #0
 @magic:
     LDA (rd_src),Y
@@ -313,11 +313,13 @@ begin:
     BRA @module
 @magic_failed:
     CPY #4
-    jne fail
+    BNE @bad_header
     CMP #1
-    jne fail
+    BNE @bad_header
     LDA #P65_ERR_LEGACY         ; version 1 assumed physical banks 0 to n-1
     jmp refuse
+@bad_header:
+    JMP fail
 @module:
 .if P65_EXTERNAL_SHELL
     LDA shell_boot_load
@@ -340,13 +342,13 @@ begin:
     LDY #56
     LDA (rd_src),Y
     CMP #P65_TYPE_APP
-    jne fail
+    BNE @bad
     LDY #24
     LDX #0
 @boot_name:
     LDA (rd_src),Y
     CMP boot_shell_name,X
-    jne fail
+    BNE @bad
     INY
     INX
     CPX #6
@@ -357,18 +359,18 @@ begin:
     LDA (rd_src),Y              ; any module type
     DEC A
     CMP #P65_TYPE_SERVICE
-    jcs fail
+    BCS @bad
     INY
     LDA (rd_src),Y              ; module interface version
     CMP #1
-    jne fail
+    BNE @bad
     LDY #8
     LDA (rd_src),Y
     INY
     ORA (rd_src),Y
     INY
     ORA (rd_src),Y
-    jeq fail
+    BEQ @bad
     INY                         ; 11
     LDA (rd_src),Y
     LDY #21
@@ -377,26 +379,27 @@ begin:
     ORA (rd_src),Y
     INY
     ORA (rd_src),Y
-    jne fail
+    BNE @bad
     LDY #15
     LDA (rd_src),Y
     CMP #P65_KERNEL_ABI+1
-    jcs fail
+    BCS @bad
     LDY #24
 @name:
     LDA (rd_src),Y
     BEQ @name_padding
     CMP #32                     ; no terminal control characters in names
-    jcc fail
+    BCC @bad
     CMP #127
-    jcs fail
+    BCS @bad
     INY
     CPY #56
     BNE @name
+@bad:
     jmp fail
 @name_padding:
     LDA (rd_src),Y
-    jne fail
+    BNE @bad
     INY
     CPY #56
     BNE @name_padding
@@ -415,7 +418,7 @@ begin:
     LDA (rd_src),Y
     SBC #0
     CMP #8
-    jcs fail
+    BCS @bad
     ASL left+1
     ROL A
     ASL left+1
@@ -423,13 +426,13 @@ begin:
     INC A
     LDY #7
     CMP (rd_src),Y
-    jne fail
+    BNE @bad
     LDY #20                     ; the entry is checked after loading
     LDA (rd_src),Y
     JSR requirements
-    jcs fail
+    BCS @bad
     JSR _ex_probe
-    jcc fail
+    BCC @bad
 
     LDX #0
 @slot:
@@ -621,7 +624,7 @@ append:
 
 check:
     JSR remaining
-    jne fail
+    BNE @bad
     LDA load_slot
     ASL A
     ASL A
@@ -631,13 +634,15 @@ check:
     LDA crc,X
     EOR #$FF
     CMP mod_crc,Y
-    jne fail
+    BNE @bad
     INY
     INX
     CPX #4
     BNE @crc
     CLC
     RTS
+@bad:
+    JMP fail
 
 ; ---------------------------------------------------------------------------
 ; SD source
@@ -1235,7 +1240,7 @@ _mod_control:
     DEX
     CPX #MOD_SLOTS
     BCS @bad
-    JMP _mod_run
+    BRA _mod_run
 @rd_reply:
     CMP #MSG_RUNERR+1
     BCS @bad
