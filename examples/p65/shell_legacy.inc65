@@ -1,0 +1,71 @@
+; Legacy RAMDisk commands over the unchanged ROM jump table.
+.segment "CODE"
+shell_save:
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA run_path
+    STY run_path+1
+    JSR _hex_arg
+    jcs _shell_bad_args
+    STA OS_ZP_RDSRC
+    STA OS_ZP_ARG0
+    STX OS_ZP_RDSRC+1
+    STX OS_ZP_ARG1
+    JSR _hex_arg
+    jcs _shell_bad_args
+    STA OS_ZP_SIZELO
+    STX OS_ZP_SIZEHI
+    LDA #2                     ; RDF_RUN
+    STA OS_ZP_RDTMP
+    JSR _tok_next
+    BEQ @save
+    LDX #0
+@check:
+    LDA cmd_token,X
+    CMP legacy_data,X
+    jne _shell_bad_args
+    INX
+    CMP #0
+    BNE @check
+    STZ OS_ZP_RDTMP
+    JSR _tok_next
+    jne _shell_bad_args
+@save:
+    LDA run_path
+    STA OS_ZP_OSPTR
+    LDA run_path+1
+    STA OS_ZP_OSPTR+1
+    JSR OS_RD_SAVE
+    BCS legacy_error
+    LDA #<legacy_saved
+    LDX #>legacy_saved
+    JMP shell_print
+shell_run:
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA OS_ZP_OSPTR
+    STY OS_ZP_OSPTR+1
+    JSR _tok_next
+    jne _shell_bad_args
+    JSR OS_RD_FIND
+    BCS legacy_error
+    JSR OS_RD_RUN
+    BCS legacy_error
+    LDA #<legacy_done
+    LDX #>legacy_done
+    JMP shell_print
+legacy_error:
+    TXA
+    LDX #MOD_CTL_RD_REPLY
+    JSR OS_MOD_CONTROL
+    BCC :+
+    LDA #<legacy_refused
+    LDX #>legacy_refused
+    JMP shell_print
+:
+    JMP _shell_loop
+.segment "RODATA"
+legacy_data: .asciiz "DATA"
+legacy_saved: .asciiz "Saved."
+legacy_done: .asciiz "Done."
+legacy_refused: .asciiz "?RAMDisk error"

@@ -73,6 +73,27 @@ AppartusOS. It supports the EXRAM, identifiable PicoVGA A4/A5/A6, and A5/A6 SD
 bits; audio, keyboard and joystick requirements are rejected. The image needs
 as many free banks as its bank count.
 
+## Optional build provenance (P65B)
+
+The official example builder appends a 48-byte metadata footer when it fits
+in the existing last bank. The header, entry addresses and logical bank
+count are unchanged; the footer is included in image size and CRC32.
+
+| Footer offset | Bytes | Value |
+|---|---:|---|
+| 0 | 4 | ASCII `P65B` |
+| 4 | 40 | Uppercase hexadecimal Git commit SHA-1 |
+| 44 | 1 | C = clean Git checkout, D = dirty checkout |
+| 45 | 3 | Zero |
+
+Older images and images with insufficient spare bytes (e.g. FULL512)
+remain valid v2 images without metadata. `XVER <id|name>` in SHELL.P65
+prints the loaded header CRC32 and Git commit or GIT UNKNOWN. Provenance
+is informational, not an authenticity guarantee; a dirty build cannot
+be reconstructed from its base commit alone. The examples build saves
+a P65BUILD.TXT catalog with filenames, CRC32, lengths, commit and SHA256.
+On a PC use `python tools/build_identity.py --inspect FILE.P65`.
+
 ## Version 1 images
 
 Version 1 addressed banks physically (bank 0 to n-1), which a resident loader

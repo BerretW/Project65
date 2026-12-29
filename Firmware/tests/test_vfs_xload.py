@@ -7,6 +7,7 @@ import tempfile
 from test_fat12 import floppy, load
 from test_vfs import Machine, build_image
 from p65_format import MODULE_TYPES
+from build_identity import FOOTER_SIZE, image_identity
 
 def disk(payload):
     # Three fragmented clusters, including a FAT entry split across sectors.
@@ -29,8 +30,14 @@ def mock_image(work, examples, *defines):
     obj = work/'mock.o'
     raw = work/'mock.bin'
     flags = [x for define in defines for x in ('-D',define)]
+    # The mock provider has two 128-byte files and byte-sized offsets.
+    # Keep its deliberately tiny test fixture independent of optional metadata.
+    fixture = (examples/'HELLO.P65').read_bytes()
+    if image_identity(fixture):
+        fixture = build_image([fixture[:-FOOTER_SIZE]], 'HELLO', 0, 0x8040)
+    (work/'HELLO.P65').write_bytes(fixture)
     subprocess.run(['ca65','-I',str(root/'Firmware/src'),'--bin-include-dir',
-                    str(examples.resolve()),'-D','MOCK_XLOAD=1',*flags,
+                    str(work.resolve()),'-D','MOCK_XLOAD=1',*flags,
                     str(root/'examples/p65/mockfs.asm'),'-o',str(obj)],check=True)
     subprocess.run(['ld65','-C',str(root/'Firmware/config/p65_bank0.cfg'),
                     str(obj),'-o',str(raw)],check=True)
@@ -148,7 +155,7 @@ def test(cli, rom, examples):
             m.command(f"sd-import-p65 /HELLO.P65 {(examples/'HELLO.P65').resolve()}")
             m.shell('XLOAD SD:/HELLO.P65',b'?EXRAM/P65 ERROR')
             fd=m.open('SD:/HELLO.P65')
-            assert fd==5 and m.read_file(fd,128)==(0,hello)
+            assert fd==5 and m.read_file(fd,len(hello))==(0,hello)
             assert m.close_fd(fd)==0
         finally:
             m.close()

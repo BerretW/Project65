@@ -78,12 +78,20 @@ XS_AMBIGUOUS = 3
 CMD_MAX = 63
 cmd_buf:    .res CMD_MAX+1  ; raw input line
 cmd_token:  .res 9          ; current parsed token (8 chars + NUL)
+.if !P65_EXTERNAL_SHELL
 .if P65_EXTERNAL_BASIC
 os_name:    .res 18         ; 16 chars + overflow sentinel + NUL
 .else
 os_name:    .res 9
 .endif
+.endif
+.if !P65_EXTERNAL_SHELL
 dump_end:   .res 2
+.endif
+.if P65_EXTERNAL_SHELL
+shell_executing: .res 1
+.export _shell_execute, _shell_getline
+.endif
 
 RDF_RUN = $02
 
@@ -363,6 +371,13 @@ _os_main:
     LDA #$F2
     STA $C0FF
 @no_fence:
+.if P65_EXTERNAL_SHELL
+    ; OS_SHELL and RESET abandon their caller. Do not accumulate a hardware
+    ; stack frame on every reset from the long-lived external shell.
+    LDX #$FF
+    TXS
+    STZ shell_executing
+.endif
     ; Check RAMDisk – format if no valid signature found
 .if P65_ENABLE_EXRAM
     JSR _p65_reset          ; probes EXRAM
@@ -387,6 +402,9 @@ _os_main:
     LDX #>str_sub
     JSR _acia_print_nl
     JSR _acia_put_newline
+.if P65_EXTERNAL_SHELL
+    JSR shell_boot
+.endif
 
 ; ---------------------------------------------------------------------------
 ; Main shell loop. Every handler is entered with JMP and ends in _shell_loop,
@@ -394,6 +412,12 @@ _os_main:
 ; ---------------------------------------------------------------------------
 
 _shell_loop:
+.if P65_EXTERNAL_SHELL
+    LDA shell_executing
+    BEQ :+
+    RTS                         ; return to the fixed-ROM bridge, not another prompt
+:
+.endif
     LDX #MSG_PROMPT
     JSR _msg_puts
     LDA #<cmd_buf
@@ -405,6 +429,7 @@ _shell_loop:
     LDX #MSG_LONG
     BCS _shell_reply        ; never run a truncated command
 
+shell_dispatch:
     STZ parse_idx
     JSR _tok_next
     BEQ _shell_loop
@@ -473,12 +498,16 @@ commands:
     shell_entry "DIR", _cmd_dir
     shell_entry "FREE", _cmd_free
 .if P65_EXTERNAL_BASIC
+.if !P65_EXTERNAL_SHELL
     shell_entry "COPY", _cmd_copy
+.endif
 .endif
 .if P65_SHELL_PACK
     shell_entry "PACK", _cmd_pack
 .endif
+    .if !P65_EXTERNAL_SHELL
     shell_entry "DUMP", _cmd_dump
+    .endif
     shell_entry "SDDIR", _cmd_sddir
 .if !P65_EXTERNAL_BASIC
     shell_entry "SDRUN", _cmd_sdrun
@@ -487,13 +516,21 @@ commands:
 .endif
     shell_entry "FORMAT", _cmd_format
 .if P65_EXTERNAL_BASIC
+.if !P65_EXTERNAL_SHELL
     shell_entry "FDCINFO", _cmd_fdcinfo
+.endif
     shell_entry "IRQ", _cmd_irq
 .endif
     shell_entry "LOAD", _cmd_load
+    .if !P65_EXTERNAL_SHELL
     shell_entry "SAVE", _cmd_save
+    .endif
+    .if !P65_EXTERNAL_SHELL
     shell_entry "DEL", _cmd_del
+    .endif
+    .if !P65_EXTERNAL_SHELL
     shell_entry "RUN", _cmd_run
+    .endif
     shell_entry "GO", _cmd_go
     shell_entry "BASIC", _cmd_basic
     shell_entry "RESET", _RST
@@ -504,7 +541,9 @@ commands:
     shell_entry "XDEL", _cmd_xdel
     shell_entry "XINFO", _cmd_xinfo
     shell_entry "XTEST", _cmd_xtest
+    .if !P65_EXTERNAL_SHELL
     shell_entry "XMAP", _cmd_xmap
+    .endif
     shell_entry "XLIST", _cmd_xlist
 .endif
 commands_end:
@@ -552,6 +591,7 @@ irq_ok_msg:    .asciiz "IRQ OK"
 .endif
 
 .if P65_ENABLE_EXRAM
+.if !P65_EXTERNAL_SHELL
 ; Read-only apart from the probe, which restores what it touches.
 _cmd_xmap:
     JSR _ex_probe
@@ -615,7 +655,17 @@ xm_puts:
 @done:
     RTS
 
+.endif
+
 _cmd_xbank:
+.if P65_EXTERNAL_SHELL
+    LDA shell_executing
+    BEQ :+
+    LDA #<shell_monitor_only
+    LDX #>shell_monitor_only
+    JMP shell_print
+:
+.endif
     JSR _tok_next
     BEQ @error
     LDY #0
@@ -873,6 +923,9 @@ _cmd_xinfo:
     BRA @bank
 @end:
     JSR _acia_put_newline
+    .if P65_EXTERNAL_SHELL
+    JSR xs_build_info
+    .endif
     LDX os_arg1
     JSR _mod_info           ; exported and required interfaces
     JMP _shell_loop
@@ -882,6 +935,21 @@ xs_field:
     JSR _con_space
     PLA
     JMP _print_byte
+
+.if P65_EXTERNAL_SHELL
+; The original header CRC identifies the loaded image, including provenance.
+xs_build_info:
+    LDA #<xs_crc_label
+    LDX #>xs_crc_label
+    JSR _acia_puts
+    LDX #3
+@crc:
+    LDA block+$10,X
+    JSR _print_byte
+    DEX
+    BPL @crc
+    JMP _acia_put_newline
+.endif
 
 ; Z=1 when no module is loaded.
 xs_any:
@@ -1111,7 +1179,7 @@ shell_print:
     JMP _shell_loop
 
 _cmd_dir:
-.if P65_EXTERNAL_BASIC
+.if P65_EXTERNAL_BASIC .and !P65_EXTERNAL_SHELL
     LDX parse_idx
     STX copy_start
     JSR _tok_next
@@ -1119,6 +1187,13 @@ _cmd_dir:
     STX parse_idx
     LDA cmd_token
     jne shell_vfs_dir
+.elseif P65_EXTERNAL_SHELL
+    JSR _tok_next
+    BEQ :+
+    LDA #<shell_module_only
+    LDX #>shell_module_only
+    JMP shell_print
+:
 .endif
     JSR _rd_list
     JMP _shell_loop
@@ -1143,6 +1218,7 @@ _cmd_pack:
     JMP _shell_reply
 .endif
 
+.if !P65_EXTERNAL_SHELL
 ; DUMP start end, inclusive; only internal RAM and ROM are read.
 _cmd_dump:
     JSR _hex_arg
@@ -1232,11 +1308,19 @@ _cmd_dump:
 @done:
     JMP _shell_loop
 
+.endif
+
 _cmd_format:
 .if P65_EXTERNAL_BASIC
     JSR _tok_next
     BEQ @ram
+.if P65_EXTERNAL_SHELL
+    LDA #<shell_module_only
+    LDX #>shell_module_only
+    JMP shell_print
+.else
     JMP _cmd_format_fd
+.endif
 @ram:
 .endif
     LDA #<str_fmt_confirm
@@ -1253,82 +1337,8 @@ _cmd_format:
 @cancel:
     JMP _shell_cancelled
 
-.if P65_EXTERNAL_BASIC
-; FORMAT with no arguments keeps the RAMDisk behavior.
-; Floppy-specific policy and all destructive operations live in FDC.P65.
-_cmd_format_fd:
-    LDY #4
-@unit:
-    LDA cmd_token,Y
-    CMP fmt_fd0,Y
-    jne _shell_bad_args
-    DEY
-    BPL @unit
-    JSR _tok_next
-    jeq _shell_bad_args
-    LDX #0
-@profile:
-    LDY #0
-@compare:
-    LDA fmt_profiles,X
-    CMP cmd_token,Y
-    BNE @next
-    CMP #0
-    BEQ @matched
-    INX
-    INY
-    BRA @compare
-@next:
-    LDA fmt_profiles,X
-    BEQ :+
-    INX
-    BRA @next
-:
-    INX
-    INX
-    CPX #(fmt_profiles_end-fmt_profiles)
-    BCC @profile
-    JMP _shell_bad_args
-@matched:
-    LDA fmt_profiles+1,X
-    PHA
-    JSR _tok_next
-    BEQ :+
-    PLA
-    JMP _shell_bad_args
-:
-    PLA
-    LDX #1                  ; FDC_CTL_FORMAT
-    BRA shell_fdc_control
-
-_cmd_fdcinfo:
-    JSR _tok_next
-    jne _shell_bad_args
-    LDX #0                  ; FDC_CTL_DIAG
-shell_fdc_control:
-    JSR _iface_call
-    .byte $11,1
-    jcc _shell_loop
-    PHA
-    LDA #<fmt_error
-    LDX #>fmt_error
-    JSR _acia_puts
-    PLA
-    JSR _print_byte
-    JSR _acia_put_newline
-    JMP _shell_loop
-fmt_error: .asciiz "?FDC ERROR "
-fmt_fd0: .asciiz "FD0:"
-fmt_profiles:
-    .asciiz "1440K"
-    .byte 0
-    .asciiz "360K"
-    .byte 1
-    .asciiz "720K"
-    .byte 2
-    .asciiz "1200K"
-    .byte 3
-fmt_profiles_end:
+.if P65_EXTERNAL_BASIC .and !P65_EXTERNAL_SHELL
+.include "appartus_shell_fdc.inc"
 .endif
 
 _cmd_load:
@@ -1348,6 +1358,7 @@ _cmd_load:
 @reply:
     JMP _shell_reply
 
+.if !P65_EXTERNAL_SHELL
 ; SAVE <name> <addr> <size> [DATA]
 _cmd_save:
 .if P65_EXTERNAL_BASIC
@@ -1413,8 +1424,13 @@ _cmd_del:
 @reply:
     JMP _shell_reply
 
+.endif
+
 .import __BSS_RUN__, __BSS_SIZE__
 .assert __BSS_RUN__ + __BSS_SIZE__ <= $1800, lderror, "OS overlaps GO program area"
+.if P65_EXTERNAL_SHELL
+.assert __BSS_RUN__ + __BSS_SIZE__ <= $1000, lderror, "OS overlaps shell workspace"
+.endif
 _cmd_go:
     JSR _hex_arg
     BCS _shell_args
@@ -1442,6 +1458,7 @@ _go_call:
 _shell_args:
     JMP _shell_bad_args
 
+.if !P65_EXTERNAL_SHELL
 _cmd_run:
     JSR _find_arg
     BCS @reply
@@ -1449,6 +1466,8 @@ _cmd_run:
     BCC _shell_done
 @reply:
     JMP _shell_reply
+
+.endif
 
 _cmd_basic:
 .if P65_EXTERNAL_BASIC
@@ -1470,6 +1489,7 @@ _cmd_basic:
 ; Argument parsing
 ; ---------------------------------------------------------------------------
 
+.if !P65_EXTERNAL_SHELL
 ; Look up the RAMDisk file named by the next token.
 ; C=0 found (rd_idx, rd_ptr); C=1, X = message.
 _find_arg:
@@ -1522,6 +1542,8 @@ _file_arg:
     JMP _rd_find
 @done:
     RTS
+.endif
+
 .endif
 
 ; Take the rest of the line as an SD path; a missing leading slash is added.
@@ -1635,7 +1657,9 @@ _hex_arg:
     RTS
 
 .segment "BSS"
-dump_last:  .res 1          ; index of the last byte in the current row
+.if !P65_EXTERNAL_SHELL
+dump_last:  .res 1
+.endif          ; index of the last byte in the current row
 
 .segment "RODATA"
 
@@ -1660,6 +1684,7 @@ xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
                   .word str_p65_conflict, str_p65_depend, str_p65_init
 xs_types:   .byte "APP DRV LIB EXT SVC "
 xs_all:     .byte "ALL",0
+.if !P65_EXTERNAL_SHELL
 xm_text:
 xm_exram:   .byte "EXRAM: ",0
 xm_none:    .byte "0",0
@@ -1669,13 +1694,29 @@ xm_bank:    .byte " KiB",13,10,"BANK: ",0
 xm_free:    .byte " FREE: ",0
 xm_used:    .byte " USED: ",0
 .endif
+.endif
 str_banner:
+.if P65_EXTERNAL_SHELL
+    .byte "AppartusOS v2.1",13,10
+    .if .defined(P65_BUILD_ID)
+        .include "p65_build_id.inc"
+    .else
+        .asciiz "ROM GIT UNKNOWN"
+    .endif
+xs_crc_label: .asciiz "CRC32 "
+.else
     .byte "AppartusOS v2.1",0
+.endif
 str_sub:
     .byte "HELP for help.",0
 str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
+.if P65_EXTERNAL_SHELL
+    .byte "ROM MONITOR: HELP VER DIR SDDIR FREE FORMAT LOAD",13,10
+    .byte "GO BASIC RESET XLOAD XLIST XRUN XDEL XINFO",13,10
+    .byte "IRQ XBANK XTEST",13,10,0
+.else
     .byte "HELP VER DIR SDDIR "
 .if !P65_EXTERNAL_BASIC
     .byte "SDRUN SDLOAD SDSAVE "
@@ -1704,6 +1745,7 @@ str_help:
     .byte "XBANK 0-31 XTEST XMAP",13,10
 .endif
     .byte 0
+.endif
 .if P65_EXTERNAL_BASIC
 basic_module_name: .asciiz "BASIC"
 .endif
@@ -1716,6 +1758,132 @@ str_load_warn:
 str_start:
     .byte "Starting RAM.",0
 
-.if P65_EXTERNAL_BASIC
+.if P65_EXTERNAL_BASIC .and !P65_EXTERNAL_SHELL
 .include "appartus_copy.inc"
+.endif
+
+.if P65_EXTERNAL_SHELL
+.segment "CODE"
+; The existing registry survives an OS soft reset. Reuse an already loaded
+; SHELL instead of allocating a second copy, else load preferred SD path.
+shell_boot:
+    LDA _ex_count
+    BEQ @done
+    LDA #<shell_skip
+    LDX #>shell_skip
+    JSR _acia_print_nl
+    ; Bounded by CPU cycles rather than the IRQ tick: works even if a
+    ; peripheral has been quarantined. Hold ESC while resetting.
+    LDX #0
+    LDY #0
+@poll:
+    JSR _acia_poll
+    BCS @next
+    CMP #$1B
+    BEQ @done
+@next:
+    INX
+    BNE @poll
+    INY
+    BNE @poll
+    LDX #5
+@name:
+    LDA shell_name,X
+    STA cmd_buf,X
+    DEX
+    BPL @name
+    STZ parse_idx
+    JSR xs_arg
+    BCC @run
+    CMP #XS_MISSING
+    BNE @done
+    JSR _sd_present
+    BCS @done
+    LDA #<shell_path
+    LDX #>shell_path
+    LDY #shell_path_end-shell_path
+    JSR shell_load
+    BCC @loaded
+    LDA #<shell_root
+    LDX #>shell_root
+    LDY #shell_root_end-shell_root
+    JSR shell_load
+    BCS @done
+@loaded:
+    TAX
+    DEX
+@run:
+    JSR _mod_run
+@done:
+    RTS
+shell_load:
+    STA os_ptr
+    STX os_ptr+1
+    TYA
+    TAX
+    INC shell_boot_load
+    JSR _p65_sd
+    STZ shell_boot_load
+    RTS
+
+; Fixed-RAM 64-byte buffer address A/Y. No bank change.
+_shell_getline:
+    PHA
+    LDA mod_current
+    BEQ @bad
+    CMP shell_owner
+    BNE @bad
+    PLA
+    STA os_ptr
+    STY os_ptr+1
+    LDA #63
+    JMP _con_getline
+@bad:
+    PLA
+    SEC
+    RTS
+
+; Copy caller's command into ROM monitor buffer before running any code that
+; can switch the bank. 64th byte must be NUL. The dispatcher is not reentrant.
+_shell_execute:
+    LDX shell_executing
+    BNE @bad
+    STA os_ptr
+    LDA mod_current
+    BEQ @bad
+    CMP shell_owner
+    BNE @bad
+    STY os_ptr+1
+    LDY #0
+@copy:
+    LDA (os_ptr),Y
+    STA cmd_buf,Y
+    BEQ @ready
+    INY
+    CPY #64
+    BCC @copy
+@bad:
+    SEC
+    RTS
+@ready:
+    INC shell_executing
+    LDA _ex_bank
+    PHA
+    JSR shell_dispatch
+    PLA
+    TAX
+    STA $C080,X
+    STA _ex_bank
+    STZ shell_executing
+    CLC
+    RTS
+.segment "RODATA"
+shell_skip: .asciiz "ESC=ROM monitor"
+shell_name: .asciiz "SHELL"
+shell_path: .byte "/SYSTEM/SHELL.P65"
+shell_path_end:
+shell_root: .byte "/SHELL.P65"
+shell_root_end:
+shell_monitor_only: .asciiz "?EXIT TO ROM MONITOR"
+shell_module_only: .asciiz "?REQUIRES SHELL.P65"
 .endif

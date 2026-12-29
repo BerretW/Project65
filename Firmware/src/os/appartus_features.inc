@@ -21,3 +21,11 @@ P65_EXTERNAL_BASIC = 0
 .if P65_EXTERNAL_BASIC
 .assert P65_ENABLE_EXRAM = 1, error, "External BASIC requires EXRAM firmware"
 .endif
+
+; Optional external shell boot experiment. Only on the external BASIC kernel.
+.ifndef P65_EXTERNAL_SHELL
+P65_EXTERNAL_SHELL = 0
+.endif
+.if P65_EXTERNAL_SHELL
+.assert P65_EXTERNAL_BASIC = 1, error, "External shell requires external BASIC"
+.endif

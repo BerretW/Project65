@@ -15,6 +15,12 @@
 .ifndef P65_EXTERNAL_BASIC
 P65_EXTERNAL_BASIC = 0
 .endif
+.ifndef P65_EXTERNAL_SHELL
+P65_EXTERNAL_SHELL = 0
+.endif
+.if P65_EXTERNAL_SHELL
+.import mod_current
+.endif
 .if P65_EXTERNAL_BASIC
 .import _provider_pinned
 .export _provider_find
@@ -642,11 +648,33 @@ _mod_unload_all:
     BPL @slot
     TYA
     BNE @pass
+.if P65_EXTERNAL_SHELL
+    ; A resident foreground shell is not part of XDEL ALL.
+    LDA mod_current
+    BNE :+
+.endif
     JSR end_foreground
+.if P65_EXTERNAL_SHELL
+:
+.endif
     LDX #MOD_SLOTS-1
     LDA #0
 @left:
+.if P65_EXTERNAL_SHELL
+    TAY
+    TXA
+    INC A
+    CMP mod_current
+    BEQ @current
+    TYA
+.endif
     ORA mod_state,X
+.if P65_EXTERNAL_SHELL
+    BRA @skip_current
+@current:
+    TYA
+@skip_current:
+.endif
     DEX
     BPL @left
     CMP #1

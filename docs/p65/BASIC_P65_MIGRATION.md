@@ -11,9 +11,7 @@ the bank-safe dynamic BASIC extension bridge remains to be implemented.
 Use the usual cc65 toolchain on PATH. On Windows, from the repository root:
 
 ```powershell
-$env:P65_EXTERNAL_BASIC = "1"
-.\build_appartus.bat C
-Remove-Item Env:P65_EXTERNAL_BASIC
+.\build_appartus.bat E
 .\build_p65_examples.bat
 ```
 
@@ -147,3 +145,31 @@ CI has a separate experimental build and regression step.
 - Run the new CI and repeat acceptance on actual hardware. Once green,
   replace the temporary legacy EXRAM profiles with the final two release
   variants: standard ROM BASIC and EXRAM kernel plus BASIC.P65.
+
+
+## Binary data files (external BASIC)
+
+File channels 1–3 are independent of program LOAD/SAVE and share the kernel's
+three user descriptors. A backend may limit simultaneous opens (SD and FAT12
+each support one active file/session). OPEN is read-only. Example on profile F:
+
+```basic
+10 OPEN 1,"SD:/DATA.BIN"
+20 SEEK 1,70000
+30 A=GET(1)
+40 PRINT A
+50 CLOSE 1
+60 END
+```
+
+- `GET(channel)` returns one byte (0–255), or -1 at end of file; keyboard
+  `GET A$` is unchanged. Errors are reported as `?VFS xx`.
+- `SEEK channel,offset` accepts an unsigned decimal literal, 0–4294967295.
+  For computed positions use `SEEK channel,(low),(high)`, where each word is
+  a BASIC 16-bit expression interpreted as unsigned; high defaults to zero.
+  Offset = high × 65536 + low. Example: `SEEK 1,(4464),(1)` = 70000.
+- Seeking beyond EOF is an error; seeking to EOF is valid. Negative offsets
+  and overflowing decimal literals are rejected. Only absolute read seeks
+  are supported. SEEK needs profile F ROM; old ROMs return unsupported.
+- `CLOSE channel` frees the descriptor; `BYE` closes all open channels.
+  `NEW`, `RUN` and `END` do not implicitly close data files.

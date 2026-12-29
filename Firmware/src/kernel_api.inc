@@ -220,8 +220,12 @@ VFS_OP_OPEN       = 0
 VFS_OP_CLOSE      = 1
 VFS_OP_READ       = 2
 VFS_OP_WRITE      = 3
+VFS_OP_SEEK       = 4     ; read descriptor, absolute unsigned byte offset
 VFS_OP_OPENDIR    = 5
 VFS_OP_READDIR    = 6
+VFS_OP_STAT       = 7     ; path, flags=0, dirent buffer/count; done=102
+VFS_OP_DELETE     = 8     ; file path, flags=0; no descriptor allocated
+VFS_OP_RENAME     = 9     ; path + buffer (second path), count includes NUL, flags=0
 VFS_DIRENT_SIZE   = 102
 VFS_DIRENT_ATTR   = 0
 VFS_DIRENT_LEN    = 1
@@ -269,6 +273,34 @@ OS_IRQ_BIND_ACK   = $FFE0
 OS_IRQ_FAULT      = $FFE3 ; A=0 no fault, A=1..8 IRQ0..7 (read-only)
 IRQ_ACK_ABI_VERSION = 1
 IRQ_ACK_CODE_SIZE = 32
+; Optional external shell bridge ("SHLL",1); check all five signature bytes.
+; EXEC: A/Y points to a NUL-terminated uppercase line (max 63 bytes).
+; Returns C=0 when dispatched (command prints its own result), C=1 if invalid
+; or nested. Always restores caller's bank; XBANK is monitor-only.
+; GETLINE: A/Y points to a fixed RAM buffer of 64 bytes, returns Y=length,
+; C=1 overflow. Existing console history/echo/ESC behavior.
+; Reserved shell workspace $1000-$11FF on this profile only.
+OS_SHELL_SIG      = $FFE6
+OS_SHELL_EXEC     = $FFEB
+OS_SHELL_GETLINE  = $FFEE
+; Versioned module control gateway: X=operation. LOAD_PATH: A/Y points
+; to fixed-RAM VFS path, A=module ID on success, C=1, A=P65_ERR_* on failure;
+; Y=VFS error (0 for image error), X=retained descriptor if cleanup failed.
+; RUN_ID: A=module ID, C=1 refused. Both restore caller's selected bank.
+; Unknown operation returns C=1 and A=MOD_ERR_ENTRY.
+OS_MOD_CONTROL     = $FFF1
+MOD_CTL_LOAD_PATH  = 0
+MOD_CTL_RUN_ID     = 1
+; Exclusive shell workspace. ENTER/LEAVE use current module ID, no arguments.
+; Claim before touching $1000-$11FF or calling shell EXEC/GETLINE; release
+; before returning. RESET clears the claim, as does return from XRUN.
+MOD_CTL_SHELL_ENTER = 2
+MOD_CTL_SHELL_LEAVE = 3
+MOD_CTL_BANK_OWNER  = 4 ; A=physical bank, returns A=owner or C=1 invalid
+MOD_CTL_RD_REPLY    = 5 ; A=opaque error token returned in X by OS_RD_*, prints message
+SHELL_ABI_VERSION = 1
+SHELL_WORKSPACE   = $1000
+
 VFS_PROVIDER_MIN  = $60   ; available general filesystem interface IDs
 VFS_PROVIDER_MAX  = $7F
 
@@ -283,6 +315,7 @@ VFS_REQ_PATH      = 2     ; word, OPEN: NUL-terminated path
 VFS_REQ_BUFFER    = 4     ; word, READ/WRITE: buffer in fixed RAM
 VFS_REQ_COUNT     = 6     ; word, READ/WRITE: bytes wanted
 VFS_REQ_DONE      = 8     ; word, output: confirmed bytes transferred
+VFS_REQ_OFFSET    = 10    ; dword, SEEK absolute position
 VFS_REQ_RESERVED  = 15    ; must be 0
 VFS_REQ_SIZE      = 16
 VFS_PATH_MAX      = 95    ; bytes without the NUL, device prefix included

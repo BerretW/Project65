@@ -14,6 +14,14 @@
 .ifndef P65_EXTERNAL_BASIC
 P65_EXTERNAL_BASIC = 0
 .endif
+.ifndef P65_EXTERNAL_SHELL
+P65_EXTERNAL_SHELL = 0
+.endif
+.if P65_EXTERNAL_SHELL
+.export shell_boot_load, shell_owner
+.import _msg_print
+.importzp MSG_RUNERR
+.endif
 .if P65_EXTERNAL_BASIC
 .import _provider_forget, _provider_reset_files, _vfs, _irq_forget
 .export _p65_vfs, xload_vfs_error, xload_vfs_req
@@ -87,11 +95,18 @@ xload_filled: .res 1
 .endif
 
 mod_active: .res MOD_SLOTS      ; gate entries currently on the stack
+.if P65_EXTERNAL_SHELL
+shell_boot_load: .res 1          ; enforce SHELL identity before activation
+shell_owner: .res 1              ; exclusive fixed-RAM shell workspace owner
+.endif
 mod_busy:   .res 1              ; nonzero while loading or shutting down
 mod_init:   .res 1              ; ID whose init is running, else 0
 
 .segment "RODATA"
 signature:  .byte "P65C",2,64,0
+.if P65_EXTERNAL_SHELL
+boot_shell_name: .asciiz "SHELL"
+.endif
 serial_source:
     .byte P65_SOURCE_PADDED
     .word serial_open, serial_read, serial_close
@@ -109,6 +124,10 @@ vfs_source:
 ; dropped and the foreground scratch banks are freed. A hardware reset has
 ; already cleared the registry and the ownership table.
 _p65_reset:
+.if P65_EXTERNAL_SHELL
+    STZ shell_boot_load
+    STZ shell_owner
+.endif
     STZ mod_busy
     STZ mod_init
     LDX #MOD_SLOTS-1
@@ -300,6 +319,40 @@ begin:
     LDA #P65_ERR_LEGACY         ; version 1 assumed physical banks 0 to n-1
     jmp refuse
 @module:
+.if P65_EXTERNAL_SHELL
+    LDA shell_boot_load
+    BNE @boot_type
+    LDA shell_owner
+    BEQ @normal
+    LDY #24
+    LDX #0
+@duplicate:
+    LDA (rd_src),Y
+    CMP boot_shell_name,X
+    BNE @normal
+    INY
+    INX
+    CPX #6
+    BNE @duplicate
+    LDA #P65_ERR_CONFLICT
+    JMP refuse
+@boot_type:
+    LDY #56
+    LDA (rd_src),Y
+    CMP #P65_TYPE_APP
+    jne fail
+    LDY #24
+    LDX #0
+@boot_name:
+    LDA (rd_src),Y
+    CMP boot_shell_name,X
+    jne fail
+    INY
+    INX
+    CPX #6
+    BNE @boot_name
+@normal:
+.endif
     LDY #56
     LDA (rd_src),Y              ; any module type
     DEC A
@@ -1138,6 +1191,14 @@ _mod_run:
     LDA mod_ebank,X
     JSR call_entry
     PLX
+.if P65_EXTERNAL_SHELL
+    TXA
+    INC A
+    CMP shell_owner
+    BNE :+
+    STZ shell_owner
+:
+.endif
     LDA mod_state,X
     CMP #STATE_RUNNING
     BNE @finished
@@ -1153,3 +1214,67 @@ _mod_run:
     SEC
 @end:
     RTS
+
+.if P65_EXTERNAL_SHELL
+.export _mod_control
+.segment "CODE"
+_mod_control:
+    CPX #MOD_CTL_LOAD_PATH
+    BEQ @load
+    CPX #MOD_CTL_SHELL_ENTER
+    BEQ @enter
+    CPX #MOD_CTL_SHELL_LEAVE
+    BEQ @leave
+    CPX #MOD_CTL_BANK_OWNER
+    BEQ @owner
+    CPX #MOD_CTL_RD_REPLY
+    BEQ @rd_reply
+    CPX #MOD_CTL_RUN_ID
+    BNE @bad
+    TAX
+    DEX
+    CPX #MOD_SLOTS
+    BCS @bad
+    JMP _mod_run
+@rd_reply:
+    CMP #MSG_RUNERR+1
+    BCS @bad
+    TAX
+    JSR _msg_print
+    CLC
+    RTS
+@owner:
+    TAX
+    CPX _ex_count
+    BCS @bad
+    LDA _ex_owners,X
+    CLC
+    RTS
+@load:
+    STA os_ptr
+    STY os_ptr+1
+    JSR _p65_vfs
+    LDX xload_vfs_req
+    LDY xload_vfs_error
+    RTS
+@enter:
+    LDA shell_owner
+    BNE @bad
+    LDA mod_current
+    BEQ @bad
+    STA shell_owner
+    CLC
+    RTS
+@leave:
+    LDA mod_current
+    BEQ @bad
+    CMP shell_owner
+    BNE @bad
+    STZ shell_owner
+    CLC
+    RTS
+@bad:
+    LDA #MOD_ERR_ENTRY
+    SEC
+    RTS
+.endif

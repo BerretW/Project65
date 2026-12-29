@@ -25,16 +25,20 @@ který Git ignoruje. Buildy různých projektů si výstupy navzájem nemažou.
 | Skript | Potřebuje | Výsledek |
 |---|---|---|
 | [`build_minimal.bat`](build_minimal.bat) | cc65 | `output/firmware/MIN_ROM.bin` |
-| [`build_appartus.bat`](build_appartus.bat) | cc65 | `output/firmware/APPARTUS_OS.bin`; s `P65_ENABLE_EXRAM=1` `APPARTUS_OS_EXRAM.bin` |
+| [`build_appartus.bat`](build_appartus.bat) | cc65 | Výběr profilu A–F/R, samostatné ROM a přehled funkcí v `output/firmware/` |
 | [`build_studio.bat`](build_studio.bat) | CMake, MSVC, Qt 6 | `output/studio/p65studio.exe` a `p65studio-cli.exe` |
 | [`build_studio2.bat`](build_studio2.bat) | CMake, MSVC, Ninja, `VCPKG_ROOT` | `output/studio2/bin/p65studio2.exe` a `output/studio2/build/p65studio2-cli.exe` |
 | [`build_p65_examples.bat`](build_p65_examples.bat) | Python, cc65 | `output/examples/p65/` |
 | [`build_shmup.bat`](build_shmup.bat) | Python s Pillow, cc65 | `output/examples/shmup/` |
 
-Například pro AppartusOS ve Studiu v PowerShellu:
+Pro aktuální Project65 s EXRAM zvol profil **F** (externí BASIC a shell)
+příkazem `.\build_appartus.bat F`. Bez parametrů skript nabídne menu
+profilů i frekvence. [Přehled variant](Firmware/README.md#builds).
+
+Například pro standardní AppartusOS ve Studiu v PowerShellu:
 
 ```powershell
-.\build_appartus.bat
+.\build_appartus.bat A
 .\build_studio.bat C:\Qt\6.8.3\msvc2022_64
 .\output\studio\p65studio-cli.exe --board v11-2-1 --pico-slot 15 --interactive .\output\firmware\APPARTUS_OS.bin
 ```

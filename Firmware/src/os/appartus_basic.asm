@@ -188,6 +188,11 @@ _basic_sd_repl:
     JMP _bas_ready
 
 _bas_init:
+.if P65_BASIC_APP
+    STZ bas_data_fds
+    STZ bas_data_fds+1
+    STZ bas_data_fds+2
+.endif
 .if P65_ENABLE_EXRAM
     LDA mem_top
     SEC
@@ -958,6 +963,9 @@ _bas_cmd_list:
     JMP _bas_ready
 
 _bas_bye:
+.if P65_BASIC_APP
+    JSR bas_close_all
+.endif
     LDX bas_sp
     TXS
     CLC

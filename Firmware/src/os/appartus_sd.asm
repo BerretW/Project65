@@ -35,7 +35,7 @@
 .if P65_ENABLE_VFS
 .export sd_mounted, sd_owner, sd_fat
 .if P65_EXTERNAL_BASIC
-.export _sd_write_block, sd_written
+.export _sd_write_block, sd_written, _sd_delete
 .importzp rd_dst
 .endif
 .endif
@@ -372,6 +372,10 @@ _sd_open:
     CMP #34
     BEQ @valid
     CMP #43
+.if P65_EXTERNAL_BASIC
+    BEQ @valid
+    CMP #46
+.endif
     BNE _sd_fail
 @valid:
     PHA
@@ -531,6 +535,15 @@ sd_new_file:
     SEC
 sd_return:
     RTS
+
+; ST_REMOVE (46) checks that the target is a regular file in PicoVGA.
+.if P65_EXTERNAL_BASIC
+_sd_delete:
+    LDA #46
+    JSR _sd_open
+    BCS sd_return
+    JMP _sd_close
+.endif
 
 _sd_replace:
     LDA #46
@@ -792,29 +805,116 @@ _sd_dir_close:
     JMP _sd_close
 :
     JMP _sd_cleanup
+ .if P65_EXTERNAL_SHELL
+.export _sd_stat, _sd_rename, _sd_seek
+; Absolute byte position; device rejects positions past EOF without moving.
+_sd_seek:
+    LDA #39
+    LDX #4
+    JSR _sd_do
+    BCC @ack
+    CMP #5
+    BNE @failed
+    JSR sd_register
+    BCS @failed
+    CMP #3                      ; ST_RANGE
+    BNE @failed
+    JSR _sd_ack
+    BCS @failed
+    LDA #1                      ; VFS_ERR_INVALID
+    SEC
+    RTS
+@ack:
+    STZ sd_count
+    STZ sd_index
+    RTS
+@failed:
+    JSR _sd_cleanup
+    LDA #9                      ; VFS_ERR_IO
+    SEC
+    RTS
+; os_ptr=source, rd_dst=destination, both stripped absolute paths.
+_sd_rename:
+    JSR _sd_mount
+    BCS @done
+    LDX #0
+    LDY #0
+@source:
+    LDA (os_ptr),Y
+    STA sd_buffer,X
+    INX
+    INY
+    CMP #0
+    BNE @source             ; source <= 95 bytes
+    LDY #0
+@dest:
+    LDA (rd_dst),Y
+    BEQ @send
+    CPX #128
+    BEQ @long
+    STA sd_buffer,X
+    INX
+    INY
+    BRA @dest
+@send:
+    LDA #<sd_buffer
+    STA os_ptr
+    LDA #>sd_buffer
+    STA os_ptr+1
+    LDA #47
+    JSR _sd_do
+    BCS @error
+    JMP _sd_close
+@long:
+    JSR _sd_close
+    BCS @done
+    LDA #2
+    SEC
+@done:
+    RTS
+@error:
+    JMP _sd_cleanup
+; STAT returns the same result payload as DIR_NEXT. Mount, read, ACK, release.
+_sd_stat:
+    PHX
+    JSR _sd_mount
+    PLX
+    BCS @done
+    LDA #42
+    JSR _sd_command
+    BCS @error
+    JSR sd_dirent
+    BCS @done
+    JMP _sd_close
+@error:
+    JMP _sd_cleanup
+@done:
+    RTS
+.endif
 ; rd_dst = cleared VFS dirent. A=0 EOF or 102 bytes, C=1 error.
 _sd_readdir:
     LDA #44
     JSR _sd_empty
-    BCS @failed
+    BCS sd_dirfail
     LDA #4
     JSR _sd_meta
-    BCS @failed
+    BCS sd_dirfail
     AND #2
-    BNE @end
+    BNE sd_dirend
+sd_dirent:
     LDA #1
     JSR _sd_meta
-    BCS @failed
-    BNE @failed
+    BCS sd_dirfail
+    BNE sd_dirfail
     LDA #0
     JSR _sd_meta
-    BCS @failed
+    BCS sd_dirfail
     SEC
     SBC #5
-    BCC @failed
-    BEQ @failed
+    BCC sd_dirfail
+    BEQ sd_dirfail
     CMP #96
-    BCS @failed
+    BCS sd_dirfail
     LDY #1
     STA (rd_dst),Y
     CLC
@@ -822,9 +922,9 @@ _sd_readdir:
     STA sd_remaining
     LDA #0
     JSR _sd_cursor
-    BCS @failed
+    BCS sd_dirfail
     JSR _sd_data
-    BCS @failed
+    BCS sd_dirfail
     ; FatFs attributes: read-only=bit0, directory=bit4.
     TAX
     AND #1
@@ -844,25 +944,25 @@ _sd_readdir:
     BEQ @record
     LDA #2
     JSR _sd_empty
-    BCS @failed
+    BCS sd_dirfail
     JSR _sd_data
-    BCS @failed
+    BCS sd_dirfail
     LDY sd_index
     STA (rd_dst),Y
     INC sd_index
     BRA @next
 @record:
     JSR _sd_ack
-    BCS @failed
+    BCS sd_dirfail
     LDA #102
     CLC
     RTS
-@end:
+sd_dirend:
     JSR _sd_ack
-    BCS @failed
+    BCS sd_dirfail
     LDA #0
     CLC
     RTS
-@failed:
+sd_dirfail:
     JMP _sd_cleanup
 .endif

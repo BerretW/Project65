@@ -1,0 +1,587 @@
+; Export a resident P65 image through the existing module, EXRAM and VFS ABI.
+; Use the original header (including CRC); never serialize transport padding,
+; physical bank numbers, kernel registry or mutable fixed-RAM workspace.
+; The first pass checks CRC before creating any file. The second pass checks
+; CRC again before CLOSE. Overwrite only with /Y; shared COPY error/abort semantics.
+.segment "BSS"
+xs_name:    .res 2
+xs_id:      .res 1
+xs_found:   .res 1
+xs_bank:    .res 1
+xs_logical: .res 1
+xs_addr:    .res 2
+xs_size:    .res 3
+xs_left:    .res 3
+xs_expected:.res 4
+xs_crc:     .res 4
+xs_count:   .res 1
+xs_index:   .res 1
+xs_first:   .res 1
+xs_pass:    .res 1
+xs_version_mode: .res 1
+
+.segment "CODE"
+shell_xver:
+    LDA #1
+    STA xs_version_mode
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA xs_name
+    STY xs_name+1
+    JSR _tok_next
+    jne _shell_bad_args
+    JMP xs_select
+
+shell_xsave:
+    STZ xs_version_mode
+    LDX #CP_REQ_SIZE-1
+@clear:
+    STZ copy_req,X
+    DEX
+    BPL @clear
+    STZ copy_src
+    STZ copy_dst
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA xs_name
+    STY xs_name+1
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA copy_path
+    STY copy_path+1
+    JSR shell_write_mode
+    jcs _shell_bad_args
+xs_select:
+    LDA xs_name
+    STA OS_ZP_OSPTR
+    LDA xs_name+1
+    STA OS_ZP_OSPTR+1
+    LDY #0
+    LDA (OS_ZP_OSPTR),Y
+    CMP #'1'
+    BCC @by_name
+    CMP #'1'+MOD_SLOTS
+    BCS @by_name
+    TAX
+    INY
+    LDA (OS_ZP_OSPTR),Y
+    BNE @by_name
+    TXA
+    SEC
+    SBC #'0'
+    STA xs_id
+    BRA @selected
+@by_name:
+    STZ xs_found
+    LDA #1
+    STA xs_id
+@scan:
+    JSR xs_header
+    BCS @next
+    LDA xs_name
+    STA OS_ZP_OSPTR
+    LDA xs_name+1
+    STA OS_ZP_OSPTR+1
+    LDY #0
+@compare:
+    LDA (OS_ZP_OSPTR),Y
+    CMP copy_buf+$18,Y
+    BNE @next
+    CMP #0
+    BEQ @match
+    INY
+    CPY #32
+    BNE @compare
+    BRA @next
+@match:
+    LDA xs_found
+    jne xs_ambiguous
+    LDA xs_id
+    STA xs_found
+@next:
+    INC xs_id
+    LDA xs_id
+    CMP #MOD_SLOTS+1
+    BCC @scan
+    LDA xs_found
+    jeq xs_missing
+    STA xs_id
+@selected:
+    JSR xs_header
+    jcs xs_missing
+    LDA xs_version_mode
+    jne xs_version
+    ; Check P65 v2 identity, exact image length and logical bank count.
+    LDX #6
+@magic:
+    LDA copy_buf,X
+    CMP xs_signature,X
+    jne xs_changed
+    DEX
+    BPL @magic
+    LDA copy_buf+11
+    jne xs_changed
+    LDA copy_buf+10
+    CMP #9
+    jcs xs_changed
+    ORA copy_buf+9
+    BNE @size_ok
+    LDA copy_buf+8
+    CMP #65
+    jcc xs_changed
+@size_ok:
+    LDA copy_buf+10
+    ASL A
+    ASL A
+    STA xs_count
+    LDA copy_buf+9
+    LSR A
+    LSR A
+    LSR A
+    LSR A
+    LSR A
+    LSR A
+    CLC
+    ADC xs_count
+    STA xs_count
+    LDA copy_buf+9
+    AND #$3F
+    ORA copy_buf+8
+    BEQ :+
+    INC xs_count
+:
+    LDA xs_count
+    CMP #33
+    jcs xs_changed
+    CMP copy_buf+7
+    jne xs_changed
+    LDX #2
+@size:
+    LDA copy_buf+8,X
+    STA xs_size,X
+    DEX
+    BPL @size
+    LDX #3
+@crc:
+    LDA copy_buf+$10,X
+    STA xs_expected,X
+    DEX
+    BPL @crc
+    ; Verify the registry actually owns exactly the declared banks.
+    LDA xs_count
+    DEC A
+    LDX xs_id
+    JSR OS_MOD_BANK
+    jcs xs_changed
+    LDA xs_count
+    LDX xs_id
+    JSR OS_MOD_BANK
+    jcc xs_changed
+    STZ xs_pass
+    JSR xs_stream
+    jcs xs_changed
+    LDA copy_path
+    STA copy_req+CP_PATH
+    LDA copy_path+1
+    STA copy_req+CP_PATH+1
+    LDA copy_flags
+    STA copy_req+CP_FLAGS
+    LDX #CP_OPEN
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_req+CP_FD
+    STA copy_dst
+    STA copy_req+CP_FD
+    LDA #<copy_buf
+    STA copy_req+CP_BUFFER
+    LDA #>copy_buf
+    STA copy_req+CP_BUFFER+1
+    INC xs_pass
+    JSR xs_stream
+    jcs copy_fail
+    LDA copy_dst
+    STA copy_req+CP_FD
+    LDX #CP_CLOSE
+    JSR copy_call
+    jcs copy_fail
+    STZ copy_dst
+    LDA #<xs_saved_msg
+    LDX #>xs_saved_msg
+    JMP shell_print
+xs_missing:
+    LDA #<xs_missing_msg
+    LDX #>xs_missing_msg
+    JMP shell_print
+xs_ambiguous:
+    LDA #<xs_ambiguous_msg
+    LDX #>xs_ambiguous_msg
+    JMP shell_print
+xs_changed:
+    LDA #<xs_changed_msg
+    LDX #>xs_changed_msg
+    JMP shell_print
+
+; Read header of xs_id, preserving currently mapped (executing) shell bank.
+xs_header:
+    STZ xs_logical
+    JSR xs_map
+    BCS @done
+    LDA #64
+    STA xs_count
+    JSR xs_read
+@done:
+    RTS
+
+xs_map:
+    LDA xs_logical
+    LDX xs_id
+    JSR OS_MOD_BANK
+    BCS @done
+    STA xs_bank
+    STZ xs_addr
+    LDA #$80
+    STA xs_addr+1
+@done:
+    RTS
+
+; Read <=128 bytes from a single bank. OS_EXRAM_READ restores the shell.
+xs_read:
+    LDA xs_addr
+    STA OS_ZP_OSPTR
+    LDA xs_addr+1
+    STA OS_ZP_OSPTR+1
+    STZ xs_index
+@next:
+    LDX xs_bank
+    JSR OS_EXRAM_READ
+    BCS @done
+    LDX xs_index
+    STA copy_buf,X
+    INC OS_ZP_OSPTR
+    BNE :+
+    INC OS_ZP_OSPTR+1
+:
+    INC xs_index
+    LDA xs_index
+    CMP xs_count
+    BNE @next
+    LDA OS_ZP_OSPTR
+    STA xs_addr
+    LDA OS_ZP_OSPTR+1
+    STA xs_addr+1
+    CLC
+@done:
+    RTS
+
+; Traverse exact size in ascending logical bank order, CRC with header CRC
+; bytes treated as zero. Pass 0 reads only, pass 1 also writes each chunk.
+xs_stream:
+    LDX #2
+@left:
+    LDA xs_size,X
+    STA xs_left,X
+    DEX
+    BPL @left
+    LDX #3
+    LDA #$FF
+@init:
+    STA xs_crc,X
+    DEX
+    BPL @init
+    STZ xs_logical
+    LDA #1
+    STA xs_first
+    JSR xs_map
+    jcs @corrupt
+@chunk:
+    LDA xs_left+2
+    ORA xs_left+1
+    BNE @full
+    LDA xs_left
+    CMP #CP_CHUNK
+    BCC @count
+@full:
+    LDA #CP_CHUNK
+@count:
+    STA xs_count
+    JSR xs_read
+    jcs @corrupt
+    ; CRC field itself is masked for calculation, but must also match
+    ; the original header on BOTH passes.
+    LDA xs_first
+    BEQ @crc_bytes
+    LDX #3
+@header_crc:
+    LDA copy_buf+$10,X
+    CMP xs_expected,X
+    jne @corrupt
+    DEX
+    BPL @header_crc
+@crc_bytes:
+    LDY #0
+@byte:
+    LDA xs_first
+    BEQ @data
+    CPY #$10
+    BCC @data
+    CPY #$14
+    BCS @data
+    LDA #0
+    BRA @compute
+@data:
+    LDA copy_buf,Y
+@compute:
+    EOR xs_crc
+    TAX
+    LDA xs_crc+1
+    EOR xs_table0,X
+    STA xs_crc
+    LDA xs_crc+2
+    EOR xs_table1,X
+    STA xs_crc+1
+    LDA xs_crc+3
+    EOR xs_table2,X
+    STA xs_crc+2
+    LDA xs_table3,X
+    STA xs_crc+3
+    INY
+    CPY xs_count
+    BNE @byte
+    STZ xs_first
+    LDA xs_pass
+    BEQ @advance
+    LDA copy_dst
+    STA copy_req+CP_FD
+    LDA xs_count
+    STA copy_req+CP_COUNT
+    STZ copy_req+CP_COUNT+1
+    LDX #CP_WRITE
+    JSR copy_call
+    BCS @done
+    LDA copy_req+CP_DONE+1
+    BNE @io
+    LDA copy_req+CP_DONE
+    CMP xs_count
+    BNE @io
+@advance:
+    SEC
+    LDA xs_left
+    SBC xs_count
+    STA xs_left
+    LDA xs_left+1
+    SBC #0
+    STA xs_left+1
+    LDA xs_left+2
+    SBC #0
+    STA xs_left+2
+    ORA xs_left+1
+    ORA xs_left
+    BEQ @check
+    LDA xs_addr+1
+    CMP #$C0
+    jne @chunk
+    INC xs_logical
+    JSR xs_map
+    jcc @chunk
+@corrupt:
+    LDA #VFS_ERR_CORRUPT
+    SEC
+    RTS
+@io:
+    LDA #VFS_ERR_IO
+    SEC
+@done:
+    RTS
+@check:
+    LDX #3
+@verify:
+    LDA xs_crc,X
+    EOR #$FF
+    CMP xs_expected,X
+    BNE @corrupt
+    DEX
+    BPL @verify
+    CLC
+    RTS
+
+.segment "RODATA"
+xs_signature: .byte "P65C",2,64,0
+xs_saved_msg: .asciiz "P65 saved."
+xs_missing_msg: .asciiz "?NO SUCH P65"
+xs_ambiguous_msg: .asciiz "?AMBIGUOUS NAME"
+xs_changed_msg: .asciiz "?P65 IMAGE CHANGED"
+; Reflected CRC-32/ISO-HDLC polynomial $EDB88320, four byte planes.
+xs_table0:
+    .byte $00,$96,$2C,$BA,$19,$8F,$35,$A3,$32,$A4,$1E,$88,$2B,$BD,$07,$91
+    .byte $64,$F2,$48,$DE,$7D,$EB,$51,$C7,$56,$C0,$7A,$EC,$4F,$D9,$63,$F5
+    .byte $C8,$5E,$E4,$72,$D1,$47,$FD,$6B,$FA,$6C,$D6,$40,$E3,$75,$CF,$59
+    .byte $AC,$3A,$80,$16,$B5,$23,$99,$0F,$9E,$08,$B2,$24,$87,$11,$AB,$3D
+    .byte $90,$06,$BC,$2A,$89,$1F,$A5,$33,$A2,$34,$8E,$18,$BB,$2D,$97,$01
+    .byte $F4,$62,$D8,$4E,$ED,$7B,$C1,$57,$C6,$50,$EA,$7C,$DF,$49,$F3,$65
+    .byte $58,$CE,$74,$E2,$41,$D7,$6D,$FB,$6A,$FC,$46,$D0,$73,$E5,$5F,$C9
+    .byte $3C,$AA,$10,$86,$25,$B3,$09,$9F,$0E,$98,$22,$B4,$17,$81,$3B,$AD
+    .byte $20,$B6,$0C,$9A,$39,$AF,$15,$83,$12,$84,$3E,$A8,$0B,$9D,$27,$B1
+    .byte $44,$D2,$68,$FE,$5D,$CB,$71,$E7,$76,$E0,$5A,$CC,$6F,$F9,$43,$D5
+    .byte $E8,$7E,$C4,$52,$F1,$67,$DD,$4B,$DA,$4C,$F6,$60,$C3,$55,$EF,$79
+    .byte $8C,$1A,$A0,$36,$95,$03,$B9,$2F,$BE,$28,$92,$04,$A7,$31,$8B,$1D
+    .byte $B0,$26,$9C,$0A,$A9,$3F,$85,$13,$82,$14,$AE,$38,$9B,$0D,$B7,$21
+    .byte $D4,$42,$F8,$6E,$CD,$5B,$E1,$77,$E6,$70,$CA,$5C,$FF,$69,$D3,$45
+    .byte $78,$EE,$54,$C2,$61,$F7,$4D,$DB,$4A,$DC,$66,$F0,$53,$C5,$7F,$E9
+    .byte $1C,$8A,$30,$A6,$05,$93,$29,$BF,$2E,$B8,$02,$94,$37,$A1,$1B,$8D
+xs_table1:
+    .byte $00,$30,$61,$51,$C4,$F4,$A5,$95,$88,$B8,$E9,$D9,$4C,$7C,$2D,$1D
+    .byte $10,$20,$71,$41,$D4,$E4,$B5,$85,$98,$A8,$F9,$C9,$5C,$6C,$3D,$0D
+    .byte $20,$10,$41,$71,$E4,$D4,$85,$B5,$A8,$98,$C9,$F9,$6C,$5C,$0D,$3D
+    .byte $30,$00,$51,$61,$F4,$C4,$95,$A5,$B8,$88,$D9,$E9,$7C,$4C,$1D,$2D
+    .byte $41,$71,$20,$10,$85,$B5,$E4,$D4,$C9,$F9,$A8,$98,$0D,$3D,$6C,$5C
+    .byte $51,$61,$30,$00,$95,$A5,$F4,$C4,$D9,$E9,$B8,$88,$1D,$2D,$7C,$4C
+    .byte $61,$51,$00,$30,$A5,$95,$C4,$F4,$E9,$D9,$88,$B8,$2D,$1D,$4C,$7C
+    .byte $71,$41,$10,$20,$B5,$85,$D4,$E4,$F9,$C9,$98,$A8,$3D,$0D,$5C,$6C
+    .byte $83,$B3,$E2,$D2,$47,$77,$26,$16,$0B,$3B,$6A,$5A,$CF,$FF,$AE,$9E
+    .byte $93,$A3,$F2,$C2,$57,$67,$36,$06,$1B,$2B,$7A,$4A,$DF,$EF,$BE,$8E
+    .byte $A3,$93,$C2,$F2,$67,$57,$06,$36,$2B,$1B,$4A,$7A,$EF,$DF,$8E,$BE
+    .byte $B3,$83,$D2,$E2,$77,$47,$16,$26,$3B,$0B,$5A,$6A,$FF,$CF,$9E,$AE
+    .byte $C2,$F2,$A3,$93,$06,$36,$67,$57,$4A,$7A,$2B,$1B,$8E,$BE,$EF,$DF
+    .byte $D2,$E2,$B3,$83,$16,$26,$77,$47,$5A,$6A,$3B,$0B,$9E,$AE,$FF,$CF
+    .byte $E2,$D2,$83,$B3,$26,$16,$47,$77,$6A,$5A,$0B,$3B,$AE,$9E,$CF,$FF
+    .byte $F2,$C2,$93,$A3,$36,$06,$57,$67,$7A,$4A,$1B,$2B,$BE,$8E,$DF,$EF
+xs_table2:
+    .byte $00,$07,$0E,$09,$6D,$6A,$63,$64,$DB,$DC,$D5,$D2,$B6,$B1,$B8,$BF
+    .byte $B7,$B0,$B9,$BE,$DA,$DD,$D4,$D3,$6C,$6B,$62,$65,$01,$06,$0F,$08
+    .byte $6E,$69,$60,$67,$03,$04,$0D,$0A,$B5,$B2,$BB,$BC,$D8,$DF,$D6,$D1
+    .byte $D9,$DE,$D7,$D0,$B4,$B3,$BA,$BD,$02,$05,$0C,$0B,$6F,$68,$61,$66
+    .byte $DC,$DB,$D2,$D5,$B1,$B6,$BF,$B8,$07,$00,$09,$0E,$6A,$6D,$64,$63
+    .byte $6B,$6C,$65,$62,$06,$01,$08,$0F,$B0,$B7,$BE,$B9,$DD,$DA,$D3,$D4
+    .byte $B2,$B5,$BC,$BB,$DF,$D8,$D1,$D6,$69,$6E,$67,$60,$04,$03,$0A,$0D
+    .byte $05,$02,$0B,$0C,$68,$6F,$66,$61,$DE,$D9,$D0,$D7,$B3,$B4,$BD,$BA
+    .byte $B8,$BF,$B6,$B1,$D5,$D2,$DB,$DC,$63,$64,$6D,$6A,$0E,$09,$00,$07
+    .byte $0F,$08,$01,$06,$62,$65,$6C,$6B,$D4,$D3,$DA,$DD,$B9,$BE,$B7,$B0
+    .byte $D6,$D1,$D8,$DF,$BB,$BC,$B5,$B2,$0D,$0A,$03,$04,$60,$67,$6E,$69
+    .byte $61,$66,$6F,$68,$0C,$0B,$02,$05,$BA,$BD,$B4,$B3,$D7,$D0,$D9,$DE
+    .byte $64,$63,$6A,$6D,$09,$0E,$07,$00,$BF,$B8,$B1,$B6,$D2,$D5,$DC,$DB
+    .byte $D3,$D4,$DD,$DA,$BE,$B9,$B0,$B7,$08,$0F,$06,$01,$65,$62,$6B,$6C
+    .byte $0A,$0D,$04,$03,$67,$60,$69,$6E,$D1,$D6,$DF,$D8,$BC,$BB,$B2,$B5
+    .byte $BD,$BA,$B3,$B4,$D0,$D7,$DE,$D9,$66,$61,$68,$6F,$0B,$0C,$05,$02
+xs_table3:
+    .byte $00,$77,$EE,$99,$07,$70,$E9,$9E,$0E,$79,$E0,$97,$09,$7E,$E7,$90
+    .byte $1D,$6A,$F3,$84,$1A,$6D,$F4,$83,$13,$64,$FD,$8A,$14,$63,$FA,$8D
+    .byte $3B,$4C,$D5,$A2,$3C,$4B,$D2,$A5,$35,$42,$DB,$AC,$32,$45,$DC,$AB
+    .byte $26,$51,$C8,$BF,$21,$56,$CF,$B8,$28,$5F,$C6,$B1,$2F,$58,$C1,$B6
+    .byte $76,$01,$98,$EF,$71,$06,$9F,$E8,$78,$0F,$96,$E1,$7F,$08,$91,$E6
+    .byte $6B,$1C,$85,$F2,$6C,$1B,$82,$F5,$65,$12,$8B,$FC,$62,$15,$8C,$FB
+    .byte $4D,$3A,$A3,$D4,$4A,$3D,$A4,$D3,$43,$34,$AD,$DA,$44,$33,$AA,$DD
+    .byte $50,$27,$BE,$C9,$57,$20,$B9,$CE,$5E,$29,$B0,$C7,$59,$2E,$B7,$C0
+    .byte $ED,$9A,$03,$74,$EA,$9D,$04,$73,$E3,$94,$0D,$7A,$E4,$93,$0A,$7D
+    .byte $F0,$87,$1E,$69,$F7,$80,$19,$6E,$FE,$89,$10,$67,$F9,$8E,$17,$60
+    .byte $D6,$A1,$38,$4F,$D1,$A6,$3F,$48,$D8,$AF,$36,$41,$DF,$A8,$31,$46
+    .byte $CB,$BC,$25,$52,$CC,$BB,$22,$55,$C5,$B2,$2B,$5C,$C2,$B5,$2C,$5B
+    .byte $9B,$EC,$75,$02,$9C,$EB,$72,$05,$95,$E2,$7B,$0C,$92,$E5,$7C,$0B
+    .byte $86,$F1,$68,$1F,$81,$F6,$6F,$18,$88,$FF,$66,$11,$8F,$F8,$61,$16
+    .byte $A0,$D7,$4E,$39,$A7,$D0,$49,$3E,$AE,$D9,$40,$37,$A9,$DE,$47,$30
+    .byte $BD,$CA,$53,$24,$BA,$CD,$54,$23,$B3,$C4,$5D,$2A,$B4,$C3,$5A,$2D
+
+.segment "CODE"
+; XVER id/name: read optional CRC-covered footer, without changing banks,
+; reserving a descriptor, or requiring a new kernel API.
+xs_version:
+    LDA #<xs_version_crc
+    LDX #>xs_version_crc
+    JSR ROM_PUTS
+    LDX #3
+@crc:
+    LDA copy_buf+$10,X
+    JSR ROM_PRTBYTE
+    DEX
+    BPL @crc
+    JSR ROM_PUTNL
+    LDA copy_buf+9
+    AND #$3F
+    BNE @address
+    LDA copy_buf+8
+    BEQ @address
+    CMP #48
+    jcc @unknown
+@address:
+    ; Take last-bank-relative size minus 48; zero means full bank.
+    SEC
+    LDA copy_buf+8
+    SBC #48
+    STA xs_addr
+    LDA copy_buf+9
+    SBC #0
+    AND #$3F
+    ORA #$80
+    STA xs_addr+1
+    LDX xs_id
+    LDA copy_buf+7
+    DEC A
+    JSR OS_MOD_BANK
+    jcs @unknown
+    STA xs_bank
+    LDA #48
+    STA xs_count
+    JSR xs_read
+    BCS @unknown
+    LDX #3
+@magic:
+    LDA copy_buf,X
+    CMP xs_version_magic,X
+    BNE @unknown
+    DEX
+    BPL @magic
+    LDX #4
+@hex:
+    LDA copy_buf,X
+    CMP #'0'
+    BCC @unknown
+    CMP #'9'+1
+    BCC @next
+    CMP #'A'
+    BCC @unknown
+    CMP #'F'+1
+    BCS @unknown
+@next:
+    INX
+    CPX #44
+    BNE @hex
+    LDA copy_buf+44
+    CMP #'C'
+    BEQ @nul
+    CMP #'D'
+    BNE @unknown
+@nul:
+    LDA copy_buf+45
+    ORA copy_buf+46
+    ORA copy_buf+47
+    BNE @unknown
+    LDA #<xs_version_git
+    LDX #>xs_version_git
+    JSR ROM_PUTS
+    LDX #4
+@print:
+    LDA copy_buf,X
+    JSR ROM_PUTC
+    INX
+    CPX #44
+    BNE @print
+    LDA copy_buf+44
+    CMP #'D'
+    BEQ @dirty
+    LDA #<xs_version_clean
+    LDX #>xs_version_clean
+    JMP shell_print
+@dirty:
+    LDA #<xs_version_dirty
+    LDX #>xs_version_dirty
+    JMP shell_print
+@unknown:
+    LDA #<xs_version_unknown
+    LDX #>xs_version_unknown
+    JMP shell_print
+.segment "RODATA"
+xs_version_crc: .asciiz "CRC32 "
+xs_version_git: .asciiz "GIT "
+xs_version_clean: .asciiz " CLEAN"
+xs_version_dirty: .asciiz " DIRTY"
+xs_version_unknown: .asciiz "GIT UNKNOWN"
+xs_version_magic: .byte "P65B"

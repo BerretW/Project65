@@ -360,6 +360,15 @@ provider_open:
     JSR pv_match
     jcs pv_missing
     STX pv_index
+    LDA vfs_op
+    CMP #VFS_OP_DELETE
+    BEQ @path_only
+    .if P65_EXTERNAL_SHELL
+    CMP #VFS_OP_STAT
+    BEQ @path_only
+    CMP #VFS_OP_RENAME
+    BEQ @path_only
+    .endif
     JSR _fd_alloc
     jcs ebusy
     LDX fd_tmp
@@ -375,6 +384,11 @@ provider_open:
     INY
     LDA vfs_hdr+VFS_REQ_FLAGS
     STA (fio_ptr),Y
+    BRA @prepare
+@path_only:
+    JSR pv_volume_pinned
+    jcs ebusy
+@prepare:
     JSR pv_copy_request
     LDA pv_req+VFS_REQ_PATH
     CLC
@@ -386,6 +400,14 @@ provider_open:
     STZ pv_req+VFS_REQ_FD
     LDA vfs_op
     STA pv_op
+    CMP #VFS_OP_DELETE
+    BEQ @direct
+    .if P65_EXTERNAL_SHELL
+    CMP #VFS_OP_STAT
+    BEQ @stat
+    CMP #VFS_OP_RENAME
+    jeq provider_rename
+    .endif
     JSR pv_invoke
     PHP
     PHA
@@ -407,6 +429,64 @@ provider_open:
     STA (fio_ptr)
     PLA
     JMP fail
+ .if P65_EXTERNAL_SHELL
+@stat:
+    JSR pv_invoke
+    jcs fail
+    LDA pv_req+VFS_REQ_DONE+1
+    BNE @bad_stat
+    LDA pv_req+VFS_REQ_DONE
+    CMP #VFS_DIRENT_SIZE
+    BNE @bad_stat
+    JMP stat_ok
+@bad_stat:
+    LDA #VFS_ERR_IO
+    JMP fail
+.endif
+@direct:
+    JMP pv_invoke
+
+ .if P65_EXTERNAL_SHELL
+provider_rename:
+    ; Source and destination must name the same registered volume. Compare
+    ; the complete prefix before handing a stripped path to the provider.
+    LDA vfs_hdr+VFS_REQ_PATH
+    STA os_ptr
+    LDA vfs_hdr+VFS_REQ_PATH+1
+    STA os_ptr+1
+    LDA pv_req+VFS_REQ_BUFFER
+    STA rd_dst
+    LDA pv_req+VFS_REQ_BUFFER+1
+    STA rd_dst+1
+    LDY pv_pos
+    INY
+    CPY pv_req+VFS_REQ_COUNT
+    jcs einval
+    DEY
+    LDA (rd_dst),Y
+    CMP #'/'
+    jne einval
+@prefix:
+    DEY
+    LDA (rd_dst),Y
+    EOR (os_ptr),Y
+    AND #$DF
+    jne einval
+    CPY #0
+    BNE @prefix
+    LDA pv_req+VFS_REQ_BUFFER
+    CLC
+    ADC pv_pos
+    STA pv_req+VFS_REQ_BUFFER
+    BCC :+
+    INC pv_req+VFS_REQ_BUFFER+1
+:
+    LDA pv_req+VFS_REQ_COUNT
+    SEC
+    SBC pv_pos
+    STA pv_req+VFS_REQ_COUNT
+    JMP pv_invoke
+.endif
 
 ; Initialise private request without leaking caller-reserved fields.
 pv_clear_request:
@@ -469,6 +549,21 @@ provider_transfer:
     LDY #PV_FD_FLAGS
     AND (fio_ptr),Y
     jeq @badf
+ .if P65_EXTERNAL_SHELL
+    LDA pv_op
+    CMP #VFS_OP_SEEK
+    BNE @span
+    ; os_ptr still points at caller request (fd selection uses fio_ptr).
+    LDY #VFS_REQ_OFFSET+3
+@offset:
+    LDA (os_ptr),Y
+    STA pv_req,Y
+    DEY
+    CPY #VFS_REQ_OFFSET
+    BCS @offset
+    JSR pv_invoke
+    RTS
+ .endif
 @span:
     ; fixed RAM buffer and full span, including the zero-count case
     LDA pv_req+VFS_REQ_BUFFER+1

@@ -13,10 +13,18 @@ FIRMWARE = ROOT / "Firmware"
 sys.path.insert(0, str(ROOT / "tools"))
 from ihex_gen import bin_to_ihex
 from p65_format import BANK_SIZE, MODULE_TYPES, build_image
+from build_identity import git_identity, stamp_image, describe_image
 
 
 def build(output):
+    identity = git_identity(ROOT)
     output.mkdir(parents=True, exist_ok=True)
+    records = []
+
+    def emit(filename, banks, name, *args, **kwargs):
+        image = stamp_image(build_image(banks, name, *args, **kwargs), identity)
+        (output / (filename + ".P65")).write_bytes(image)
+        records.append(f"{filename}.P65 {describe_image(image)}")
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
 
@@ -51,10 +59,9 @@ def build(output):
                 "-D", f"FDC_SPT={spt}", "-D", f"FDC_CYLINDERS={cylinders}",
                 "-D", f"FDC_RATE={rate}", "-D", f"FDC_DOUBLE_STEP={double}",
             ])
-            (output/(filename+".P65")).write_bytes(build_image(
-                [raw], "FDC", 0, 0x8040, required_hardware=1,
+            emit(filename, [raw], "FDC", 0, 0x8040, required_hardware=1,
                 module_type=MODULE_TYPES["driver"], init_address=0x8043,
-                shutdown_address=0x8046, extension_address=0x8049))
+                shutdown_address=0x8046, extension_address=0x8049)
         fdctest = assemble("fdctest", True)
         fdcinfo = assemble("fdcinfo", True)
         fat12 = assemble("fat12", True)
@@ -68,6 +75,7 @@ def build(output):
         bankdemo = assemble("bankdemo", True).ljust(BANK_SIZE, b"\0")
         vgademo = assemble("vgademo", True).ljust(BANK_SIZE, b"\0")
         basic = assemble("basic", True, "p65_basic.cfg")
+        shell = assemble("shell", True, "p65_shell.cfg")
         vfswrite = assemble("vfswrite", True)
         vfsram = assemble("vfswrite", True, flags=["-D", "VFS_RAM_TEST=1"])
         mockfs = assemble("mockfs", True)
@@ -81,6 +89,7 @@ def build(output):
         for name, banks, hardware, kind in (
             ("HELLO", [hello], 0, "app"),
             ("BASIC", [basic], 0, "app"),
+            ("SHELL", [shell], 0, "app"),
             ("BASICEXT", [basicext], 0, "basic_ext"),
             ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),
@@ -106,15 +115,16 @@ def build(output):
             ("FULL512", [hello.ljust(BANK_SIZE, b"\0")] + [bytes(BANK_SIZE)] * 30
              + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
-            options = {}
+            options = {"minimum_abi": 3} if name == "SHELL" else {}
             if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS", "FAT12"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT"):
                 options = {"extension_address": 0x8043}
-            (output / (name + ".P65")).write_bytes(build_image(
-                banks, name, 0, 0x8080 if kind == "basic_ext" else 0x8040,
-                required_hardware=hardware, module_type=MODULE_TYPES[kind], **options))
+            emit(name, banks, name, 0, 0x8080 if kind == "basic_ext" else 0x8040,
+                required_hardware=hardware, module_type=MODULE_TYPES[kind], **options)
+
+    (output / "P65BUILD.TXT").write_text("GIT " + identity.label + "\n" + "\n".join(records) + "\n", encoding="ascii")
 
 
 if __name__ == "__main__":

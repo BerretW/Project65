@@ -3,12 +3,31 @@
 ; ABORT before CLOSE leaves the directory/FAT untouched. CLOSE I/O failure
 ; is not atomic across physical sectors; refuse further writes on this handle.
 writer_new:
+    lda operation
+    cmp #VFS_OP_DELETE
+    jeq not_found
     lda open_flags
     cmp #VFS_OPEN_READ
     jeq not_found
     stz replacing
     stz old_first
     stz old_first+1
+    jsr new_slots
+    jcs error
+    ldx #31
+@zero:
+    stz entrybuf,x
+    dex
+    bpl @zero
+    jsr entry_name
+    lda #$20
+    sta entrybuf+11
+    lda #$21
+    sta entrybuf+24
+    stz entrybuf+25             ; 1980-01-01, no RTC
+    jmp writer_open
+
+new_slots:
     lda #1
     sta slots
     lda base_len
@@ -21,27 +40,20 @@ writer_new:
     inc slots
 @alias:
     jsr choose_alias
-    jcs error
+    bcs @done
 :
-    jsr find_free
-    jcs error
-    ldx #31
-@zero:
-    stz entrybuf,x
-    dex
-    bpl @zero
+    jmp find_free
+@done:
+    rts
+
+entry_name:
     ldx #10
 @name:
     lda name,x
     sta entrybuf,x
     dex
     bpl @name
-    lda #$20
-    sta entrybuf+11
-    lda #$21
-    sta entrybuf+24
-    stz entrybuf+25             ; 1980-01-01, no RTC
-    bra writer_open
+    rts
 
 writer_existing:
     lda open_flags
@@ -57,6 +69,19 @@ writer_existing:
     lda #1
     sta replacing
     sta slots
+    lda operation
+    cmp #VFS_OP_DELETE
+    beq @lfn_count
+    cmp #VFS_OP_RENAME
+    bne :+
+@lfn_count:
+    ; Only erase LFN entries that are validated against this exact SFN.
+    stz slot_check
+    jsr lfn_valid
+    bcs :+
+    lda lfn_slots
+    sta slot_check
+:
     lda dir_index
     sta slot_start
     ldy #31
@@ -106,6 +131,11 @@ writer_open:
     beq @ready
     jsr validate_old
     jcs error
+    lda operation
+    cmp #VFS_OP_DELETE
+    jeq delete_entry
+    cmp #VFS_OP_RENAME
+    jeq rename_entry
 @ready:
     stz write_first
     stz write_first+1
@@ -456,13 +486,7 @@ validate_old:
     clc
     rts
 @nonempty:
-    ldx #0
-    lda #0
-@clear:
-    sta seen,x
-    sta seen+256,x
-    inx
-    bne @clear
+    jsr clear_seen
     lda old_first
     sta cluster
     lda old_first+1
@@ -893,6 +917,217 @@ finish_write:
     sta failed
     jmp error
 
+ ; Delete in safe ordering: hide the SFN first, then validated LFN slots,
+; then reclaim the old chain in both FAT copies. On a failure after the
+; SFN write the file is gone but clusters may leak; never expose a freed chain.
+delete_entry:
+    jsr hide_entry
+    jcs error
+    jsr free_old
+    jsr commit_fat
+    jcs error
+    jmp ok
+hide_entry:
+    jsr hide_sfn
+    bcs @done
+    jmp hide_lfn
+@done:
+    rts
+hide_sfn:
+    jsr validate_target
+    bcs @done
+    lda #$E5
+    sta (PTR)
+    jmp sector_write
+@done:
+    rts
+hide_lfn:
+    lda slot_check
+    beq @free
+    stz lfn_emit
+@next:
+    dec dir_index
+    inc lfn_emit
+    jsr root_uncached
+    jcs error
+    ldy #11
+    lda (PTR),y
+    cmp #$0F
+    jne corrupt
+    ldy #13
+    lda (PTR),y
+    cmp lfn_sum
+    jne corrupt
+    lda lfn_emit
+    cmp slot_check
+    bne :+
+    ora #$40
+:
+    cmp (PTR)
+    jne corrupt
+    lda #$E5
+    sta (PTR)
+    jsr sector_write
+    jcs error
+    lda lfn_emit
+    cmp slot_check
+    bne @next
+@free:
+    clc
+    rts
+
+ ; Rename only metadata. Stage new LFN while old file still exists. Do
+; not publish a second SFN referencing the same chain. The FAT is unchanged.
+rename_entry:
+    lda slot_start
+    sta rename_old
+    lda slot_check
+    sta rename_lfn
+    lda lfn_sum
+    sta rename_sum
+    ldx #10
+@save:
+    lda entrybuf,x
+    sta rename_name,x
+    dex
+    bpl @save
+    jsr request_ptr
+    jsr transfer_args
+    jcs error
+    lda count+1
+    jne invalid
+    ldy count
+    cpy #2
+    jcc invalid
+    cpy #19
+    jcs invalid
+    lda dest
+    sta PTR
+    lda dest+1
+    sta PTR+1
+    dey
+    lda (PTR),y
+    jne invalid
+@check:
+    dey
+    lda (PTR),y
+    jeq invalid
+    cpy #0
+    bne @check
+    jsr parse_name
+    jcs invalid
+    jsr find_name
+    bcs @missing
+    lda #VFS_ERR_EXISTS
+    jmp error
+@missing:
+    cmp #VFS_ERR_NOT_FOUND
+    jne error
+    ; Fast same-slot SFN-to-SFN path (one metadata sector write).
+    lda rename_lfn
+    bne @new
+    lda base_len
+    cmp #9
+    bcs @new
+    lda rename_old
+    sta slot_start
+    jsr validate_target
+    jcs error
+    jsr entry_name
+    jsr publish_sfn
+    jcs error
+    jmp ok
+@new:
+    jsr new_slots
+    jcs error
+    stz replacing
+    jsr validate_target
+    jcs error
+    lda slot_start
+    sta rename_new
+    jsr entry_name
+    jsr publish_prefix
+    jcs error
+    ; Restore exact old entry before validating/hiding it.
+    lda rename_old
+    sta slot_start
+    lda rename_lfn
+    sta slot_check
+    lda rename_sum
+    sta lfn_sum
+    ldx #10
+@restore:
+    lda rename_name,x
+    sta entrybuf,x
+    dex
+    bpl @restore
+    inc replacing
+    jsr hide_sfn
+    bcs rename_rollback
+    lda rename_new
+    sta slot_start
+    jsr entry_name
+    jsr publish_sfn
+    bcs rename_rollback
+    ; The new entry is durable. Old LFN records can now be cleared.
+    lda rename_old
+    sta dir_index
+    jsr hide_lfn
+    jcs error
+    jmp ok
+
+; If a failed sector operation left the old SFN deleted, restore it only
+; when the new SFN is confirmed absent and the remaining old bytes match.
+; Keep the old LFN intact until publication succeeds.
+rename_rollback:
+    cmp #VFS_ERR_IO
+    jne error
+    pha
+    lda rename_new
+    clc
+    adc slots
+    dec
+    sta dir_index
+    jsr root_uncached
+    bcs @done
+    lda (PTR)
+    beq @old
+    cmp #$E5
+    bne @done
+@old:
+    lda rename_old
+    sta dir_index
+    jsr root_uncached
+    bcs @done
+    lda (PTR)
+    cmp #$E5
+    bne @done
+    ldx #10
+@name:
+    lda rename_name,x
+    sta entrybuf,x
+    dex
+    bpl @name
+    ldy #31
+@compare:
+    lda (PTR),y
+    cmp entrybuf,y
+    bne @done
+    dey
+    bne @compare
+    lda entrybuf
+    sta (PTR)
+    jsr sector_write           ; best effort; never return false success
+@done:
+    pla
+    jmp error
+
+rename_old: .byte 0
+rename_new: .byte 0
+rename_lfn: .byte 0
+rename_sum: .byte 0
+rename_name: .res 11,0
+
 free_old:
     lda old_first
     sta cluster
@@ -969,8 +1204,14 @@ validate_target:
 ; New LFN slots are written in reverse ordinal order, SFN last (publication).
 ; For a replacement, keep the old short name and preceding LFN records.
 publish_entry:
+    jsr publish_prefix
+    bcs :+
+    jmp publish_sfn
+:
+    rts
+publish_prefix:
     lda replacing
-    bne @sfn
+    bne @done_ok
     lda slot_start
     clc
     adc slots
@@ -999,7 +1240,7 @@ publish_entry:
     lda slots
     dec
     sta lfn_emit
-    beq @sfn
+    beq @done_ok
     lda #<entrybuf
     sta PTR
     lda #>entrybuf
@@ -1015,7 +1256,11 @@ publish_entry:
     inc dir_index
     dec lfn_emit
     bne @next
-@sfn:
+@done_ok:
+    clc
+@done:
+    rts
+publish_sfn:
     lda slot_start
     clc
     adc slots
@@ -1023,6 +1268,9 @@ publish_entry:
     sta dir_index
     jsr root_uncached
     bcs @done
+    lda operation
+    cmp #VFS_OP_RENAME
+    beq @metadata
     lda write_first
     sta entrybuf+26
     lda write_first+1
@@ -1037,6 +1285,7 @@ publish_entry:
     lda entrybuf+11
     ora #$20
     sta entrybuf+11
+@metadata:
     ldy #31
 @copy:
     lda entrybuf,y

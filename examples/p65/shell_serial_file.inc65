@@ -1,0 +1,511 @@
+; File transfer via VFS and XMODEM-CRC (SOH, 128 bytes).
+; RECV path 8hex-length : exact byte count known before transfer.
+; SEND path : stream until EOF, report exact byte count after EOT.
+; Fixed RAM only. No P65 loader/activation, no new kernel ABI.
+SF_SOH = 1
+SF_EOT = 4
+SF_ACK = 6
+SF_NAK = $15
+SF_CAN = $18
+SF_RETRIES = 10
+
+.segment "BSS"
+sf_size: .res 4                 ; remaining receive or confirmed send bytes
+sf_arg: .res 2
+sf_seq: .res 1
+sf_num: .res 1
+sf_inv: .res 1
+sf_crc: .res 2
+sf_high: .res 1
+sf_retry: .res 1
+sf_reply: .res 1
+sf_seen: .res 1
+sf_count: .res 1
+sf_eof: .res 1
+sf_timeout: .res 1
+sf_crc_count: .res 1
+
+.segment "CODE"
+sf_init:
+    LDX #CP_REQ_SIZE-1
+@clear:
+    STZ copy_req,X
+    DEX
+    BPL @clear
+    STZ copy_src
+    STZ copy_dst
+    STZ sf_seen
+    STZ sf_eof
+    STZ sf_size
+    STZ sf_size+1
+    STZ sf_size+2
+    STZ sf_size+3
+    LDA #1
+    STA sf_seq
+    JSR copy_arg
+    BCS @bad
+    STA copy_req+CP_PATH
+    STY copy_req+CP_PATH+1
+    LDA #<copy_buf
+    STA copy_req+CP_BUFFER
+    LDA #>copy_buf
+    STA copy_req+CP_BUFFER+1
+    CLC
+@bad:
+    RTS
+
+shell_recv:
+    JSR sf_init
+    jcs _shell_bad_args
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA OS_ZP_OSPTR
+    STY OS_ZP_OSPTR+1
+    LDY #0
+@hex:
+    LDA (OS_ZP_OSPTR),Y
+    CMP #'0'
+    jcc _shell_bad_args
+    CMP #'9'+1
+    BCC @digit
+    CMP #'A'
+    jcc _shell_bad_args
+    CMP #'F'+1
+    jcs _shell_bad_args
+    SEC
+    SBC #'A'-10
+    BRA @shift
+@digit:
+    SEC
+    SBC #'0'
+@shift:
+    LDX #4
+@bits:
+    ASL sf_size
+    ROL sf_size+1
+    ROL sf_size+2
+    ROL sf_size+3
+    DEX
+    BNE @bits
+    ORA sf_size
+    STA sf_size
+    INY
+    CPY #8
+    BNE @hex
+    LDA (OS_ZP_OSPTR),Y
+    jne _shell_bad_args
+    JSR shell_write_mode
+    jcs _shell_bad_args
+    LDA copy_flags
+    STA copy_req+CP_FLAGS
+    LDX #CP_OPEN
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_req+CP_FD
+    STA copy_dst
+    LDA #<sf_recv_msg
+    LDX #>sf_recv_msg
+    JSR ROM_PUTS
+    JSR sf_print_size
+    JSR ROM_PUTNL
+    LDA #'C'
+    STA sf_reply
+    LDA #SF_RETRIES
+    STA sf_retry
+@receive:
+    LDA sf_reply
+    JSR ROM_PUTC
+@wait:
+    JSR sf_get
+    BCS @retry
+    CMP #SF_CAN
+    jeq sf_cancel
+    CMP #SF_EOT
+    jeq @finish
+    CMP #SF_SOH
+    BNE @nak
+    JSR sf_packet
+    BCS @nak
+    LDA sf_num
+    CMP sf_seq
+    BEQ @new
+    LDA sf_seen
+    BEQ @nak
+    LDA sf_num
+    INC A
+    CMP sf_seq
+    BNE @nak
+    ; A retransmission must never write bytes twice.
+    JMP @accepted
+@nak:
+    LDA #SF_NAK
+    STA sf_reply
+@retry:
+    DEC sf_retry
+    jeq sf_cancel
+    ; After a timeout only NAK can safely request retransmission.
+    LDA sf_reply
+    CMP #SF_ACK
+    BNE :+
+    LDA #SF_NAK
+    STA sf_reply
+:
+    BRA @receive
+@new:
+    LDA sf_size+1
+    ORA sf_size+2
+    ORA sf_size+3
+    BNE @full
+    LDA sf_size
+    jeq sf_cancel              ; extra block beyond declared length
+    CMP #128
+    BCC @count
+@full:
+    LDA #128
+@count:
+    STA sf_count
+    STA copy_req+CP_COUNT
+    STZ copy_req+CP_COUNT+1
+    LDA copy_dst
+    STA copy_req+CP_FD
+    LDX #CP_WRITE
+    JSR copy_call
+    jcs sf_vfs_fail
+    LDA copy_req+CP_DONE+1
+    jne sf_io_fail
+    LDA copy_req+CP_DONE
+    CMP sf_count
+    jne sf_io_fail
+    SEC
+    LDA sf_size
+    SBC sf_count
+    STA sf_size
+    LDA sf_size+1
+    SBC #0
+    STA sf_size+1
+    LDA sf_size+2
+    SBC #0
+    STA sf_size+2
+    LDA sf_size+3
+    SBC #0
+    STA sf_size+3
+    INC sf_seq
+    LDA #1
+    STA sf_seen
+@accepted:
+    LDA #SF_ACK
+    STA sf_reply
+    LDA #SF_RETRIES
+    STA sf_retry
+    JMP @receive
+@finish:
+    LDA sf_size
+    ORA sf_size+1
+    ORA sf_size+2
+    ORA sf_size+3
+    jne sf_cancel
+    LDA copy_dst
+    STA copy_req+CP_FD
+    LDX #CP_CLOSE
+    JSR copy_call
+    jcs sf_vfs_fail
+    STZ copy_dst
+    LDA #SF_ACK
+    JSR ROM_PUTC
+    LDA #<sf_received_msg
+    LDX #>sf_received_msg
+    JMP shell_print
+
+shell_send:
+    JSR sf_init
+    jcs _shell_bad_args
+    JSR _tok_next
+    jne _shell_bad_args
+    LDA #VFS_OPEN_READ
+    STA copy_req+CP_FLAGS
+    LDX #CP_OPEN
+    JSR copy_call
+    jcs copy_fail
+    LDA copy_req+CP_FD
+    STA copy_src
+    LDA #<sf_send_msg
+    LDX #>sf_send_msg
+    JSR ROM_PRINTNL
+    LDA #SF_RETRIES
+    STA sf_retry
+@start:
+    JSR sf_get
+    BCS @start_retry
+    CMP #'C'
+    BEQ @block
+    CMP #SF_CAN
+    jeq sf_cancel
+@start_retry:
+    DEC sf_retry
+    BNE @start
+    JMP sf_cancel
+@block:
+    STZ sf_count
+    LDA sf_eof
+    jne @end
+@fill:
+    LDA sf_count
+    CLC
+    ADC #<copy_buf
+    STA copy_req+CP_BUFFER
+    LDA #>copy_buf
+    ADC #0
+    STA copy_req+CP_BUFFER+1
+    SEC
+    LDA #128
+    SBC sf_count
+    STA copy_req+CP_COUNT
+    STZ copy_req+CP_COUNT+1
+    LDA copy_src
+    STA copy_req+CP_FD
+    LDX #CP_READ
+    JSR copy_call
+    jcs sf_vfs_fail
+    LDA copy_req+CP_DONE+1
+    jne sf_io_fail
+    LDA copy_req+CP_DONE
+    CMP copy_req+CP_COUNT
+    BEQ :+
+    jcs sf_io_fail
+:
+    CMP #0
+    BEQ @eof
+    CLC
+    ADC sf_count
+    STA sf_count
+    CMP #128
+    BNE @fill
+    BRA @frame
+@eof:
+    INC sf_eof
+    LDA sf_count
+    jeq @end
+    TAX
+    LDA #$1A
+@pad:
+    STA copy_buf,X
+    INX
+    BPL @pad
+@frame:
+    JSR sf_checksum
+    LDA #SF_RETRIES
+    STA sf_retry
+@send:
+    LDA #SF_SOH
+    JSR ROM_PUTC
+    LDA sf_seq
+    JSR ROM_PUTC
+    EOR #$FF
+    JSR ROM_PUTC
+    LDX #0
+@byte:
+    LDA copy_buf,X
+    JSR ROM_PUTC
+    INX
+    BPL @byte
+    LDA sf_crc+1
+    JSR ROM_PUTC
+    LDA sf_crc
+    JSR ROM_PUTC
+    JSR sf_get
+    BCS @again
+    CMP #SF_CAN
+    jeq sf_cancel
+    CMP #SF_ACK
+    BEQ @ack
+@again:
+    DEC sf_retry
+    BNE @send
+    JMP sf_cancel
+@ack:
+    CLC
+    LDA sf_size
+    ADC sf_count
+    STA sf_size
+    LDA sf_size+1
+    ADC #0
+    STA sf_size+1
+    LDA sf_size+2
+    ADC #0
+    STA sf_size+2
+    LDA sf_size+3
+    ADC #0
+    STA sf_size+3
+    jcs sf_io_fail
+    INC sf_seq
+    JMP @block
+@end:
+    LDA copy_src
+    STA copy_req+CP_FD
+    LDX #CP_CLOSE
+    JSR copy_call
+    jcs sf_vfs_fail
+    STZ copy_src
+    LDA #SF_RETRIES
+    STA sf_retry
+@eot:
+    LDA #SF_EOT
+    JSR ROM_PUTC
+    JSR sf_get
+    BCS @eot_retry
+    CMP #SF_CAN
+    jeq sf_cancel
+    CMP #SF_ACK
+    BEQ @sent
+@eot_retry:
+    DEC sf_retry
+    BNE @eot
+    JMP sf_cancel
+@sent:
+    LDA #<sf_sent_msg
+    LDX #>sf_sent_msg
+    JSR ROM_PUTS
+    JSR sf_print_size
+    ; Protect the final length independently of the payload CRCs.
+    LDX #3
+@length:
+    LDA sf_size,X
+    STA copy_buf,X
+    DEX
+    BPL @length
+    LDA #4
+    JSR sf_checksum_count
+    LDA #' '
+    JSR ROM_PUTC
+    LDA sf_crc+1
+    JSR ROM_PRTBYTE
+    LDA sf_crc
+    JSR ROM_PRTBYTE
+    JSR ROM_PUTNL
+    JMP _shell_loop
+
+sf_print_size:
+    LDX #3
+@print:
+    LDA sf_size,X
+    PHX
+    JSR ROM_PRTBYTE
+    PLX
+    DEX
+    BPL @print
+    RTS
+
+; Read raw ACIA, including binary zero. Bounded by CPU cycles rather than
+; the IRQ tick: even after IRQ quarantine this cannot hang indefinitely.
+sf_get:
+    PHX
+    PHY
+    LDA #4
+    STA sf_timeout
+    LDX #0
+    LDY #0
+@poll:
+    LDA ACIA_STATUS
+    AND #8
+    BNE @rx
+    DEX
+    BNE @poll
+    DEY
+    BNE @poll
+    DEC sf_timeout
+    BNE @poll
+    SEC
+    BRA @done
+@rx:
+    LDA ACIA_DATA
+    CLC
+@done:
+    PLY
+    PLX
+    RTS
+
+sf_packet:
+    JSR sf_get
+    BCS @bad
+    STA sf_num
+    JSR sf_get
+    BCS @bad
+    STA sf_inv
+    LDX #0
+@byte:
+    JSR sf_get
+    BCS @bad
+    STA copy_buf,X
+    INX
+    BPL @byte
+    JSR sf_get
+    BCS @bad
+    STA sf_high
+    JSR sf_get
+    BCS @bad
+    PHA
+    JSR sf_checksum
+    PLA
+    CMP sf_crc
+    BNE @bad
+    LDA sf_high
+    CMP sf_crc+1
+    BNE @bad
+    LDA sf_num
+    EOR sf_inv
+    CMP #$FF
+    BNE @bad
+    CLC
+    RTS
+@bad:
+    SEC
+    RTS
+
+sf_checksum:
+    LDA #128
+sf_checksum_count:
+    STA sf_crc_count
+    STZ sf_crc
+    STZ sf_crc+1
+    LDX #0
+@next:
+    LDA copy_buf,X
+    EOR sf_crc+1
+    LDY #8
+@bit:
+    ASL sf_crc
+    ROL A
+    BCC :+
+    EOR #$10
+    PHA
+    LDA sf_crc
+    EOR #$21
+    STA sf_crc
+    PLA
+:
+    DEY
+    BNE @bit
+    STA sf_crc+1
+    INX
+    CPX sf_crc_count
+    BNE @next
+    RTS
+
+sf_io_fail:
+    LDA #VFS_ERR_IO
+    BRA sf_vfs_fail
+sf_cancel:
+    LDA #VFS_ERR_IO
+sf_vfs_fail:
+    PHA
+    LDA #SF_CAN
+    JSR ROM_PUTC
+    JSR ROM_PUTC
+    PLA
+    JMP copy_fail
+
+.segment "RODATA"
+sf_recv_msg: .asciiz "FILE RECV "
+sf_send_msg: .asciiz "FILE SEND"
+sf_received_msg: .asciiz "FILE RECEIVED"
+sf_sent_msg: .asciiz "FILE SENT "

@@ -312,12 +312,44 @@ replacement across media/power loss is not promised; document media-specific
 failure behavior. Initially support only absolute SEEK; unsupported
 operations return a defined error, not a pretend success.
 
-READDIR record (implemented); STAT will reuse it: minimum buffer count 102; byte 0 attributes
+Profile F implements SEEK on open read descriptors for RAM, SD and FAT12.
+Set flags=0 and the unsigned little-endian 32-bit absolute byte offset at
+request bytes 10–13; zero unused input fields. Position 0 is the first
+byte, and exactly file size is legal (next READ returns done=0).
+Positions beyond EOF return INVALID (1), leaving the old cursor intact.
+Writes and directories return BADF (11); older profiles return UNSUPPORTED
+(10). SEEK always returns done=0 after request validation. SD uses ST_SEEK
+(39) and invalidates the native read-ahead buffer only on success. FAT12
+walks the validated cluster chain, invalidates the sector cache and latches
+I/O or corrupt-chain failures until CLOSE. There is no sparse extension,
+relative seek or read/write mode in this release.
+
+READDIR and STAT record: minimum buffer count 102; byte 0 attributes
 (bit 0 directory, bit 1 read-only), byte 1 name length 0..95, bytes 2..5
 32-bit byte size, bytes 6..101 NUL-terminated basename in a 96-byte field.
 READDIR returns done=102 for a record, done=0 for end. STAT uses the same
-record; path root may have a zero-length name. Reserve remaining attribute
-bits until specified.
+record. STAT (profile F) requires flags=0, a valid path and a full fixed-RAM
+buffer span; use separate nonoverlapping request, path and buffer storage.
+It returns done=102 on success, done=0 on failure after request validation,
+without allocating or modifying a public descriptor. Volume root has an
+empty name, directory attribute and size 0. SD uses native ST_STAT (42);
+RAM uses its directory entry; FAT12 resolves SFNs and validated LFNs.
+SD and mounted external providers return BUSY if the volume has an open
+descriptor/session. Providers that do not implement operation 7 return
+UNSUPPORTED. Legacy profiles including E return UNSUPPORTED for STAT.
+Reserve remaining attribute bits until specified.
+
+RENAME (profile F) requires flags=0, a valid source path and a second
+NUL-terminated destination in a separate fixed-RAM buffer; count is its
+exact length including NUL (maximum 96). Both must resolve to the same
+volume, otherwise INVALID. No descriptor is allocated or changed; done=0.
+For external providers both paths are passed with the volume prefixes
+removed; count includes the stripped destination terminator. An open
+session on that volume returns BUSY. Existing targets are refused, including
+aliases of the source; only regular writable files are supported.
+Unsupported providers return UNSUPPORTED. SD uses ST_RENAME (47), with
+a combined stripped-path transport limit of 128 bytes including separator.
+Legacy profiles return UNSUPPORTED.
 
 | A on failure | Meaning |
 |---:|---|
@@ -405,8 +437,10 @@ request, flags, path, buffer span and local handle; it must not return an
 unconfirmed byte count. The current kernel accepts OPEN READ, WRITE|CREATE
 and WRITE|CREATE|TRUNCATE, consistent with the native SD implementation.
 
-Supported here: OPEN, READ, WRITE, CLOSE and ABORT. Directory/seek/stat/delete/
-rename and explicit mount/unmount operations are future work. A driver may
+Supported here: OPEN, READ, WRITE, CLOSE, ABORT, directory operations,
+STAT, DELETE, RENAME and SEEK when implemented by the provider. SEEK is
+forwarded with the translated descriptor and all four offset bytes. Explicit
+mount/unmount operations remain future work. A driver may
 refuse unsupported modes or operations with the existing VFS error codes.
 Provider calls use the module gate with owner and interface resolution on
 each operation; existing nested `OS_IFACE_CALL` to block drivers is supported.
@@ -495,7 +529,13 @@ Recoverable FAT write errors trigger best-effort rollback; a persistent
 I/O error, disk swap or power failure may leave leaked clusters or
 divergent mirrors. This is not a journaled filesystem. Back up the disk,
 use a disposable disk for hardware acceptance, and close before swapping.
-No subdirectories, deletion, rename, formatting, automatic repair,
+Root DELETE refuses open files and protected media, marks the SFN deleted
+first, removes validated LFN slots, then frees the chain in both FATs.
+An interrupted delete can leak clusters; it is not journaled.
+STAT supports root entries, including subdirectory metadata, but not traversal
+of subdirectories. RENAME preserves the original chain and attributes. An LFN change needs free
+root slots and uses best-effort rollback; interrupted operations may leak
+clusters. No directory creation, automatic repair,
 media-swap detection or arbitrary Unicode paths. Dates for newly created
 entries default to 1980-01-01 (no RTC).
 
@@ -583,8 +623,10 @@ added relative to the preceding modular kernel).
 COPY is a kernel shell client independent of BASIC. It opens the source
 READ and the destination WRITE|CREATE, then streams bounded 128-byte chunks
 between them until EOF. Short successful reads are accepted. It closes the
-source before committing the destination. It never requests TRUNCATE; an
-existing destination returns $06. Exactly two paths are required; optional
+source before committing the destination. Legacy ROM COPY never requests
+TRUNCATE; external SHELL.P65 accepts an optional final /Y for explicit
+replacement. Without /Y, an existing destination returns $06. Two paths
+are required; optional
 paired quotes allow spaces where the provider supports them. The 63-character
 shell input limit applies to the whole command. Bare names select RAM, not SD.
 
@@ -670,7 +712,11 @@ applications (section 3.1b). Do not
 assume RAM binary BASIC files and text files are interchangeable.
 SD-specific kernel transport stays in ROM, including initial XLOAD from SD.
 Generic COPY and qualified DIR are implemented independently of BASIC;
-STAT, DELETE and RENAME remain future work.
+DELETE (operation 8, path, flags zero) is available on SD, RAM and writable
+FAT12 root files. External providers may implement DELETE without allocating
+a handle. The external shell exposes qualified DEL; bare DEL remains legacy
+RAMDisk via VFS in profile F. STAT and RENAME are implemented in profile F
+(SD, RAM and FAT12).
 
 ## 6. Implementation and acceptance gates
 
@@ -683,7 +729,7 @@ STAT, DELETE and RENAME remain future work.
    RAMDisk filename layout. Test no-EXRAM RAM/SD and running SAVE.
 4. D: mock filesystem provider then FAT12 over FDC. Prove load, unload,
    dependency rejection and bank restoration.
-5. E: generic COPY and qualified DIR (implemented), DEL, RENAME, STAT and external utilities.
+5. E: generic COPY and qualified DIR (implemented); VFS DELETE and external-shell DEL implemented; STAT and RENAME implemented in F; further external utilities pending.
 
 CI reports actual free ROM in A (standard), B (compact EXRAM), C (EXRAM+VFS)
 and D (all options), including separately the main ROM gap and jump-table

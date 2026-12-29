@@ -212,6 +212,11 @@ std::uint8_t PgaFatVolume::unlink(std::string_view path) {
     return f_unlink(state_->path(path).c_str());
 }
 
+std::uint8_t PgaFatVolume::rename(std::string_view source, std::string_view destination) {
+    std::lock_guard lock(fatMutex);
+    return f_rename(state_->path(source).c_str(), state_->path(destination).c_str());
+}
+
 std::uint32_t PgaFatVolume::fileSize() const { return f_size(&state_->file); }
 std::uint32_t PgaFatVolume::filePosition() const { return f_tell(&state_->file); }
 bool PgaFatVolume::fileOpen() const { return state_->fileOpen; }

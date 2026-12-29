@@ -131,6 +131,13 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     .byte "IRQA",1
     JMP _irq_bind_ack             ; $FFE0
     JMP _irq_fault_read           ; $FFE3
+.if P65_EXTERNAL_SHELL
+    .assert * = $FFE6, lderror, "External shell ABI moved"
+    .byte "SHLL",1
+    JMP _shell_execute            ; $FFEB
+    JMP _shell_getline            ; $FFEE
+    JMP _mod_control              ; $FFF1
+.endif
 .endif
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND

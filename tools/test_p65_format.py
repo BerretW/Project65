@@ -6,6 +6,7 @@ import zlib
 from pathlib import Path
 
 from p65_format import BANK_SIZE, HEADER_SIZE, IMAGE_SIZE_MAX, build_image, parse_image
+from build_identity import BuildIdentity, FOOTER_SIZE, stamp_image, image_identity
 
 
 def one_bank():
@@ -14,6 +15,28 @@ def one_bank():
 
 
 class P65FormatTests(unittest.TestCase):
+    def test_optional_build_identity(self):
+        identity = BuildIdentity("A" * 40, False)
+        original = one_bank()
+        stamped = stamp_image(original, identity)
+        self.assertEqual(len(stamped), len(original) + FOOTER_SIZE)
+        self.assertEqual(parse_image(stamped).bank_count, parse_image(original).bank_count)
+        self.assertEqual(image_identity(stamped), identity)
+        self.assertIsNone(image_identity(original))
+        self.assertNotEqual(parse_image(stamped).image_crc32, parse_image(original).image_crc32)
+        dirty = stamp_image(original, BuildIdentity("A" * 40, True))
+        self.assertTrue(image_identity(dirty).dirty)
+        self.assertNotEqual(parse_image(dirty).image_crc32, parse_image(stamped).image_crc32)
+        self.assertEqual(stamp_image(original, BuildIdentity()), original)
+        full = build_image([bytes(BANK_SIZE)], "FULL", 0, 0x8040)
+        self.assertEqual(stamp_image(full, identity), full)
+        multi = build_image([bytes(BANK_SIZE), b"X"], "MULTI", 0, 0x8040)
+        multi_stamped = stamp_image(multi, identity)
+        self.assertEqual(parse_image(multi_stamped).bank_count, 2)
+        self.assertEqual(image_identity(multi_stamped), identity)
+        with self.assertRaisesRegex(ValueError, "CRC32"):
+            image_identity(stamped[:-1] + b"X")
+
     def test_round_trip_and_crc32_iso_hdlc(self):
         image = one_bank()
         header = parse_image(image)

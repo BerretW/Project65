@@ -30,6 +30,9 @@ cmd_direct:
 cmd_statements:
 .if P65_BASIC_APP
     command kw_save, _bas_cmd_save
+    command kw_open, _bas_file_open
+    command kw_close, _bas_file_close
+    command kw_seek, _bas_file_seek
 .endif
     command kw_print, _bas_print
     command kw_if, _bas_if
@@ -56,6 +59,9 @@ cmd_statements:
     command kw_clear, _bas_clr
     .byte 0
 cmd_functions:
+.if P65_BASIC_APP
+    command kw_get, _bas_fn_file_get
+.endif
     command kw_peek, _bas_fn_peek
     command kw_rnd, _bas_fn_rnd
     command kw_int, _bas_paren          ; every value is an integer already
@@ -71,6 +77,9 @@ keywords:   .byte 0
 .if P65_BASIC_APP
 kw_auto:    .byte "AUTO",0
 kw_renum:   .byte "RENUM",0
+kw_open:    .byte "OPEN",0
+kw_close:   .byte "CLOSE",0
+kw_seek:    .byte "SEEK",0
 .endif
 kw_bye:     .byte "BYE",0
 kw_new:     .byte "NEW",0
