@@ -168,3 +168,167 @@ py -m unittest discover -s tools\asset-editor -p "test_*.py"
 ```
 
 Test sestavení výsledného include se spustí, pokud je dostupný `ca65`.
+
+## CLI – automatizace bez GUI
+
+CLI potřebuje pouze Python 3 a Pillow (nepotřebuje Tkinter ani displej).
+Pracuje přímo se stejným projektovým formátem v1 jako desktopový editor.
+Příklady z kořene repozitáře (na Windows lze použít `py` místo `python`):
+
+```sh
+python tools/asset-editor/cli.py --help
+python tools/asset-editor/cli.py -p tools/asset-editor/exampledata/project.p65assets.json info
+python tools/asset-editor/cli.py -p game.p65assets.json init
+python tools/asset-editor/cli.py -p game.p65assets.json import ship.png --kind sprite --auto-palette --palette 2
+python tools/asset-editor/cli.py -p game.p65assets.json add 0 0 0 --name ship --palette 2
+python tools/asset-editor/cli.py -p game.p65assets.json render ship ship-preview.png --scale 8
+python tools/asset-editor/cli.py -p game.p65assets.json export build/assets
+python tools/asset-editor/editor.py game.p65assets.json
+```
+
+Každý úspěšný příkaz vypisuje JSON s `ok: true` na stdout; při chybě
+zpracování vypíše JSON na stderr a vrátí nenulový kód. Chybná syntaxe
+argumentů vypíše nápovědu argparse. Všechny souřadnice, indexy zdrojů,
+palet a barev jsou od nuly; zdroj lze označit také jedinečným názvem.
+Názvy assetů a metaobjektů se při vyhledávání nerozlišují podle velikosti
+písmen. Přesná syntaxe: `cli.py -p projekt.json PŘÍKAZ --help`.
+
+| Příkaz | Účel |
+|---|---|
+| `init`, `info` / `list`, `validate` | Založení, inventář, validace |
+| `import` | PNG/BMP; volitelně `--all`, `--key`, `--auto-palette` |
+| `add` | Jedna buňka nebo obdélník (`--width`, `--height`, `--meta NAME`) |
+| `new-asset`, `paint`, `replace` | Prázdný asset, pixel, náhrada bitmapy |
+| `rename`, `remove`, `move`, `assign` | Správa assetů a jejich pořadí |
+| `source-remove` | Odstranění nepoužívaného zdroje |
+| `palette-set`, `palette-auto` | RGB333, automatická paleta (i `--rect X Y W H` v buňkách) |
+| `meta-create`, `meta-set`, `meta-rename`, `meta-remove` | Správa metatilů a metaspritů |
+| `render` | PNG náhled z převáděných dat, `--meta` pro metaobjekt |
+| `export` | ca65, BMP, binární data a manifest |
+| `batch` | Více změn v jediném uložení |
+
+Například pro generátor her lze připravit soubor `commands.json`:
+
+```json
+[
+  ["new-asset", "wall", "--kind", "tile", "--palette", "1"],
+  ["palette-set", "1", "1", "7", "4", "0"],
+  ["paint", "wall", "2", "3", "1"],
+  ["meta-create", "floor", "2", "1", "wall", "wall"]
+]
+```
+
+`python tools/asset-editor/cli.py -p game.p65assets.json batch commands.json`
+
+Batch přijímá pole argumentů (nikoli příkazy shellu). Pokud libovolná
+změna selže, původní projekt zůstane beze změny. Jednotlivé mutace se
+také validují před uložením. Přejmenování aktualizuje metaobjekty;
+odstranění použitého assetu vyžaduje `--detach`. Pozor: změna pořadí nebo
+odstranění dlaždice mění následná ID; malování a náhrada obrázku mění
+všechny assety sdílející stejnou zdrojovou buňku. Původní PNG se nemění.
+Stejné RGB333 barvy v paletě se při balení mapují na nejnižší index.
+
+### Binární výstup
+
+- `assets.inc65`: dosavadní kompatibilní assemblerový export.
+- `tiles.bin`: 32 B na dlaždici, v pořadí tile ID.
+- `sprites.bin`: 128 B na bitmapu spritu, v pořadí spritů; index
+  **není** hardwarové ID spritu.
+- `palettes.bin`: všech 16 palet, 32 B každá; dvojice LO, HI jako v ABI.
+- `manifest.json`: verze 1, názvy, zdroje, palety, metaobjekty a
+  soubor, offset, velikost, index a ca65 symbol každého assetu.
+- BMP sheety pro přítomné druhy assetů.
+
+Export a render bez `--force` nepřepisují existující soubory.
+Pro opakované sestavení používejte čistý výstupní adresář (export
+neodstraňuje starší nepoužívané BMP). Soubory jsou zapisovány atomicky
+jednotlivě, ne jako jedna transakce. GUI nově podporuje rychlé ukládání
+Ctrl+S, Uložit jako, otevření projektu z příkazové řádky, hledání assetů
+(včetně skrytých částí metaobjektů), posuvníky, zoom 1–4× a export
+celého binárního balíčku. Pokud byl
+projekt mezitím změněn přes CLI, GUI upozorní při uložení a je nutné
+projekt znovu otevřít. Kontrola změny na disku není zámek pro souběžné
+zápisy v témže okamžiku.
+
+## Herní data – tilemapy, animace, kolize
+
+Otevřete **Herní data…**. V samostatném okně jsou tři záložky.
+Změny se přenesou do hlavního projektu tlačítkem **Použít** (poté projekt
+uložte). Zrušení zahodí pouze změny herních dat.
+
+- **Tilemapy:** rozměr 1–64 buněk v každém směru, výběr dlaždice,
+  paleta buňky, vyplnění, metatilové razítko, kreslení tažením,
+  pravé tlačítko maže, zoom a posuvníky. V režimu kolizí lze malovat
+  hodnoty 0–255 (význam bitů určuje hra) s červeným překryvem.
+  Prázdné části metatilového razítka ponechávají podklad.
+- **Animace:** seznam snímků z dlaždic, spritů, metatilů či metaspritů
+  stejného typu, délka jednotlivého snímku 1–65535 herních ticků,
+  opakování nebo jednorázové přehrání. Náhled běží rychlostí 60 ticků/s;
+  vlastní hra může používat jinou frekvenci.
+- **Kolizní masky:** pixelové 1bitové masky nad 8×8/16×16 assetem,
+  generování podle neprůhlednosti, plná/prázdná maska a ruční kreslení.
+
+Projekt bez herních dat zůstává ve formátu v1. Projekt s herními daty
+má verzi 2: nový editor čte obě, starší editor v2 bezpečně odmítne.
+Přejmenování assetů a metaobjektů udržuje odkazy; odstranění položky
+používané mapou, animací nebo maskou je blokováno.
+
+### CLI
+
+```sh
+python tools/asset-editor/cli.py -p game.p65assets.json init
+python tools/asset-editor/cli.py -p game.p65assets.json batch tools/asset-editor/examples/game_data_demo.json
+python tools/asset-editor/cli.py -p game.p65assets.json render level level.png --map --collision --scale 3
+python tools/asset-editor/cli.py -p game.p65assets.json render spark spark.png --anim --frame 1 --scale 8
+python tools/asset-editor/cli.py -p game.p65assets.json render spark_hit mask.png --mask --scale 8
+python tools/asset-editor/cli.py -p game.p65assets.json export build/assets
+```
+
+Ukázka nepoužívá žádné externí obrázky. Seznam všech příkazů
+`cli.py --help`; přesný formát argumentů `cli.py -p game.p65assets.json map-set --help`.
+
+| Příkazy | Funkce |
+|---|---|
+| `map-create`, `map-set`, `map-fill`, `map-stamp` | Vytvořit mapu, malovat dlaždice/metatily |
+| `map-collision`, `map-rename`, `map-remove` | Kolizní příznaky a správa map |
+| `anim-create`, `anim-add`, `anim-set`, `anim-drop` | Animace a její snímky |
+| `anim-loop`, `anim-rename`, `anim-remove` | Opakování a správa animací |
+| `mask-create`, `mask-set`, `mask-reset`, `mask-rename`, `mask-remove` | Pixelové masky |
+
+Souřadnice map a masky, index snímku i paleta jsou od nuly.
+
+### Binární ABI herních dat (v2)
+
+Všechny herní soubory mají v manifestu příslušnou položku
+`game_files` s názvem, velikostí a assemblerovým symbolem.
+Dosavadní soubory a symboly zůstávají beze změny. Nová data jsou
+také součástí `assets.inc65` (pro větší projekty používejte jednotlivé
+binární soubory, aby se celý balíček nemusel vejít do jedné banky P65).
+
+| Soubor | Obsah |
+|---|---|
+| `map_NAME.bin` | 8192 B, přesně 64×64 buněk po řádcích, dvojice tile ID a paleta |
+| `map_collision_NAME.bin` | 4096 B, jeden byte příznaků na buňku, stride 64 |
+| `anim_NAME.bin` | 3 B hlavička + 5 B na snímek |
+| `mask_NAME.bin` | 8 B pro 8×8 nebo 32 B pro 16×16; řádky zleva, nejlevější pixel je bit 7 |
+
+Pro neprůhledné dlaždice se používá bitmapa zakódovaná výchozí paletou
+assetu. Paleta jednotlivé mapové buňky pouze přebarví existující indexy,
+stejně jako na PicoVGA. Pro prázdné buňky i doplnění menší mapy do 64×64
+musí projekt obsahovat alespoň jednu plně průhlednou dlaždici; export
+sám najde její aktuální ID a odmítne export, pokud chybí.
+Mapu lze nahrát do PicoVGA cíle 1 nebo 2 (BG0/BG1), od adresy 0;
+přenos je úlohou herního programu, nikoli editoru.
+
+Animace: hlavička `kind, loop, count` (kind 0 tile, 1 sprite,
+2 metatile, 3 metasprite). Snímek: `index_lo,index_hi,palette,ticks_lo,ticks_hi`.
+Index je tile ID, pořadí sprite bitmapy nebo pořadí metaobjektu v manifestu.
+Paleta je výchozí paleta assetu, pro metaobjekt FF (použijí se jeho
+palety). Assemblerový export přidá tabulku ukazatelů
+`p65_game_sprite_ptrs` nebo `p65_game_meta_ptrs`, pokud ji animace potřebuje.
+Nejde o hardwarová čísla sprite slotů. Animace i kolize jsou herní
+datové formáty, které musí zpracovat aplikační kód.
+
+Masky používají 1 pro kolizi, 0 pro volný pixel. Příznaky mapy mají
+význam definovaný hrou, například bit 0 = pevná stěna, bit 1 = nebezpečí.
+Změna grafiky masku automaticky nepřegeneruje; lze ji obnovit explicitně.
