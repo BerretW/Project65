@@ -78,6 +78,10 @@ def verify_built(output=ROOT / "output" / "firmware"):
         with redirect_stdout(expected):
             print_current(link_map, rom, actual_profile[1])
         assert expected.getvalue() in config, f"Missing or incorrect ROM budget: {manifest}"
+        commit = re.search(r"^GIT_COMMIT=([0-9A-F]{40}|UNKNOWN)$", config, re.MULTILINE)
+        assert commit and re.search(r"^GIT_DIRTY=(YES|NO)$", config, re.MULTILINE), config
+        if profile == "F":
+            assert f"ROM F 4MHz GIT {commit[1]}".encode() in rom.read_bytes()
     print("APPARTUS BUILD ARTIFACTS PASS")
 
 if __name__ == "__main__":

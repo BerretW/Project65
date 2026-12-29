@@ -42,6 +42,17 @@ The optional profile's monitor only supports the legacy RAM directory and
 SDDIR; use SHELL.P65 for VFS COPY/DIR and integrated floppy FORMAT/FDCINFO.
 The standalone FDCINFO.P65 application remains usable from the monitor.
 
+## Identify the installed build
+
+`VER` in profile F prints the ROM's Git commit, profile and CPU clock.
+`XINFO <id|name>` also shows the original loaded image CRC32. Use
+`XVER SHELL` or `XVER FAT12` to display a resident P65's Git commit
+and CRC32. Older modules report GIT UNKNOWN; the CRC is still useful.
+The metadata is optional and does not change module interface versions,
+ABI or logical bank count. Rebuild and install SHELL.P65 for XVER.
+The ROM build manifest also records provenance for legacy profiles,
+whose ROM version banner stays unchanged to preserve their tight budgets.
+
 ## What moved
 
 - Normal HELP and shell command dispatch for COPY, VFS DIR, floppy FORMAT

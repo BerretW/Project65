@@ -18,9 +18,22 @@ xs_count:   .res 1
 xs_index:   .res 1
 xs_first:   .res 1
 xs_pass:    .res 1
+xs_version_mode: .res 1
 
 .segment "CODE"
+shell_xver:
+    LDA #1
+    STA xs_version_mode
+    JSR copy_arg
+    jcs _shell_bad_args
+    STA xs_name
+    STY xs_name+1
+    JSR _tok_next
+    jne _shell_bad_args
+    JMP xs_select
+
 shell_xsave:
+    STZ xs_version_mode
     LDX #CP_REQ_SIZE-1
 @clear:
     STZ copy_req,X
@@ -38,6 +51,7 @@ shell_xsave:
     STY copy_path+1
     JSR shell_write_mode
     jcs _shell_bad_args
+xs_select:
     LDA xs_name
     STA OS_ZP_OSPTR
     LDA xs_name+1
@@ -95,6 +109,8 @@ shell_xsave:
 @selected:
     JSR xs_header
     jcs xs_missing
+    LDA xs_version_mode
+    jne xs_version
     ; Check P65 v2 identity, exact image length and logical bank count.
     LDX #6
 @magic:
@@ -463,3 +479,109 @@ xs_table3:
     .byte $86,$F1,$68,$1F,$81,$F6,$6F,$18,$88,$FF,$66,$11,$8F,$F8,$61,$16
     .byte $A0,$D7,$4E,$39,$A7,$D0,$49,$3E,$AE,$D9,$40,$37,$A9,$DE,$47,$30
     .byte $BD,$CA,$53,$24,$BA,$CD,$54,$23,$B3,$C4,$5D,$2A,$B4,$C3,$5A,$2D
+
+.segment "CODE"
+; XVER id/name: read optional CRC-covered footer, without changing banks,
+; reserving a descriptor, or requiring a new kernel API.
+xs_version:
+    LDA #<xs_version_crc
+    LDX #>xs_version_crc
+    JSR ROM_PUTS
+    LDX #3
+@crc:
+    LDA copy_buf+$10,X
+    JSR ROM_PRTBYTE
+    DEX
+    BPL @crc
+    JSR ROM_PUTNL
+    LDA copy_buf+9
+    AND #$3F
+    BNE @address
+    LDA copy_buf+8
+    BEQ @address
+    CMP #48
+    jcc @unknown
+@address:
+    ; Take last-bank-relative size minus 48; zero means full bank.
+    SEC
+    LDA copy_buf+8
+    SBC #48
+    STA xs_addr
+    LDA copy_buf+9
+    SBC #0
+    AND #$3F
+    ORA #$80
+    STA xs_addr+1
+    LDX xs_id
+    LDA copy_buf+7
+    DEC A
+    JSR OS_MOD_BANK
+    jcs @unknown
+    STA xs_bank
+    LDA #48
+    STA xs_count
+    JSR xs_read
+    BCS @unknown
+    LDX #3
+@magic:
+    LDA copy_buf,X
+    CMP xs_version_magic,X
+    BNE @unknown
+    DEX
+    BPL @magic
+    LDX #4
+@hex:
+    LDA copy_buf,X
+    CMP #'0'
+    BCC @unknown
+    CMP #'9'+1
+    BCC @next
+    CMP #'A'
+    BCC @unknown
+    CMP #'F'+1
+    BCS @unknown
+@next:
+    INX
+    CPX #44
+    BNE @hex
+    LDA copy_buf+44
+    CMP #'C'
+    BEQ @nul
+    CMP #'D'
+    BNE @unknown
+@nul:
+    LDA copy_buf+45
+    ORA copy_buf+46
+    ORA copy_buf+47
+    BNE @unknown
+    LDA #<xs_version_git
+    LDX #>xs_version_git
+    JSR ROM_PUTS
+    LDX #4
+@print:
+    LDA copy_buf,X
+    JSR ROM_PUTC
+    INX
+    CPX #44
+    BNE @print
+    LDA copy_buf+44
+    CMP #'D'
+    BEQ @dirty
+    LDA #<xs_version_clean
+    LDX #>xs_version_clean
+    JMP shell_print
+@dirty:
+    LDA #<xs_version_dirty
+    LDX #>xs_version_dirty
+    JMP shell_print
+@unknown:
+    LDA #<xs_version_unknown
+    LDX #>xs_version_unknown
+    JMP shell_print
+.segment "RODATA"
+xs_version_crc: .asciiz "CRC32 "
+xs_version_git: .asciiz "GIT "
+xs_version_clean: .asciiz " CLEAN"
+xs_version_dirty: .asciiz " DIRTY"
+xs_version_unknown: .asciiz "GIT UNKNOWN"
+xs_version_magic: .byte "P65B"

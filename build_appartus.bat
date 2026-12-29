@@ -270,6 +270,8 @@ if not exist "%WORK%\" (mkdir "%WORK%" || goto :build_failed)
 REM Never leave an older image behind when this build fails.
 if exist "%OUT%\%NAME%.bin" del "%OUT%\%NAME%.bin"
 if exist "%OUT%\%NAME%.build.txt" del "%OUT%\%NAME%.build.txt"
+python "%~dp0tools\build_identity.py" --rom-include "%WORK%\p65_build_id.inc" --manifest "%WORK%\build_identity.txt" --profile "%P65_BUILD_PROFILE%" --mhz "%P65_CPU_MHZ%"
+if errorlevel 1 ( echo CHYBA: Identifikace sestaveni. & goto :build_failed )
 
 REM ----------------------------------------------------------
 REM  Kompilace C souboru
@@ -331,7 +333,7 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & goto :build_failed )
 ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_fileio.asm -o "%WORK%\appartus_fileio.o" -l "%WORK%\appartus_fileio.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
+ca65 --cpu 65c02 -I "%WORK%" -D P65_BUILD_ID=1 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% os\appartus_tick.asm -o "%WORK%\appartus_tick.o" -l "%WORK%\appartus_tick.lst"
@@ -409,6 +411,8 @@ python "%~dp0tools\rom_report.py" "%OUT%\%MAP%" --image "%OUT%\%NAME%.bin" --pro
 if errorlevel 1 ( echo CHYBA: Nepodarilo se overit volnou ROM. & goto :build_failed )
 call :print_config > "%OUT%\%NAME%.build.txt"
 if errorlevel 1 goto :build_failed
+type "%WORK%\build_identity.txt" >> "%OUT%\%NAME%.build.txt"
+if errorlevel 1 goto :build_failed
 type "%WORK%\rom_budget.txt" >> "%OUT%\%NAME%.build.txt"
 if errorlevel 1 goto :build_failed
 REM Verify the final artifacts before reporting success.
@@ -443,6 +447,7 @@ echo ============================================================
 echo  Hotovo: "%OUT%\%NAME%.bin"
 echo  Map:    "%OUT%\%MAP%"
 echo  Funkce: "%OUT%\%NAME%.build.txt"
+type "%WORK%\build_identity.txt"
 type "%WORK%\rom_budget.txt"
 echo ============================================================
 exit /b 0

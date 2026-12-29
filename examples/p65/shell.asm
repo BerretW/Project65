@@ -414,6 +414,7 @@ commands:
     cmd "FDCINFO", _cmd_fdcinfo
     cmd "XRUN", shell_xrun
     cmd "XSAVE", shell_xsave
+    cmd "XVER", shell_xver
     cmd "RECV", shell_recv
     cmd "SEND", shell_send
 commands_end:
@@ -440,7 +441,7 @@ help:
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
     .byte "XSAVE <id|name> <path> [/Y]",13,10
     .byte "RECV <path> <8hex size> [/Y] | SEND <path>",13,10
-    .byte "XINFO [id|name] XTEST XMAP IRQ [ON]",13,10
+    .byte "XINFO [id|name] XVER id|name XTEST XMAP IRQ [ON]",13,10
     .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
     .byte "EXIT to ROM monitor for XBANK and destructive XTEST.",13,10,0
 

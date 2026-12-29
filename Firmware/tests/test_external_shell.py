@@ -1,11 +1,15 @@
 """External-shell boot, fallback, VFS migration, and nested foreground calls."""
 import argparse
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from test_p65 import Studio
 from test_vfs import Machine
 from test_fat12 import load
 from test_fdc_universal import format_request
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools"))
+from build_identity import image_identity
+from p65_format import parse_image, build_image
 
 class BootMachine(Machine):
     def __init__(self, cli, rom, **kwargs):
@@ -23,6 +27,19 @@ def boot_test(cli, rom, examples):
         shell_bank = m.bank()
         m.shell('HELP', b'COPY <src> <dst>')
         m.shell('XLIST', b'APP 01 SHELL')
+        module = (examples/'SHELL.P65').read_bytes()
+        provenance = image_identity(module)
+        ver = m.shell('VER', b'ROM F 4MHz GIT')
+        expected_crc = f"CRC32 {parse_image(module).image_crc32:08X}".encode()
+        m.shell('XINFO SHELL', expected_crc)
+        info = m.shell('XVER SHELL', expected_crc)
+        if provenance:
+            assert provenance.commit.encode() in ver, ver
+            assert b'GIT ' + provenance.commit.encode() + (b' DIRTY' if provenance.dirty else b' CLEAN') in info, info
+        else:
+            assert b'GIT UNKNOWN' in info, info
+        assert m.bank() == shell_bank
+        m.shell('XVER MISSING', b'?NO SUCH P65')
         m.shell('COPY SD:/HELLO.P65 RAM:/HELLO', b'Copied.')
         m.shell('DIR RAM:/', b'HELLO')
         m.shell('XLOAD RAM:/HELLO', b'EXRAM OK')
@@ -64,6 +81,26 @@ def boot_test(cli, rom, examples):
     finally:
         m.close()
 
+def version_test(cli, rom, examples):
+    m = BootMachine(cli, rom, banks=8, sd=True)
+    try:
+        for name in ('SHELL','BANKDEMO'):
+            m.command(f'sd-import-p65 /{name}.P65 {(examples/(name+".P65")).resolve()}')
+        m.until_prompt(b'')
+        bank = m.bank()
+        m.shell('XLOAD SD:/BANKDEMO.P65', b'EXRAM OK')
+        image = (examples/'BANKDEMO.P65').read_bytes()
+        identity = image_identity(image)
+        out = m.shell('XVER BANKDEMO', f"CRC32 {parse_image(image).image_crc32:08X}".encode())
+        assert (identity.commit.encode() if identity else b'GIT UNKNOWN') in out, out
+        legacy = build_image([bytes(64)+b'\x60'], 'OLD', 0, 0x8040)
+        load(m, legacy)
+        m.shell('XVER OLD', b'GIT UNKNOWN')
+        m.shell('XRUN OLD', b'EXRAM OK')
+        assert m.bank() == bank
+    finally:
+        m.close()
+
 def xsave_test(cli, rom, examples):
     m = BootMachine(cli, rom, banks=8, sd=True)
     try:
@@ -84,9 +121,14 @@ def xsave_test(cli, rom, examples):
         for path in ('SD:/NEWHELLO.P65', 'RAM:/HBACK'):
             fd = m.open(path)
             assert fd > 0
-            error, data = m.read_file(fd, 128)
-            assert not error and data == (examples/'HELLO.P65').read_bytes(), (path, data)
-            assert m.read_file(fd, 128) == (0, b'')
+            data = bytearray()
+            while True:
+                error, chunk = m.read_file(fd, 128)
+                assert not error, (path, error)
+                if not chunk:
+                    break
+                data.extend(chunk)
+            assert data == (examples/'HELLO.P65').read_bytes(), (path, data)
             assert m.close_fd(fd) == 0
         m.shell('XLOAD SD:/HELLO.P65', b'EXRAM OK')
         m.shell('XSAVE HELLO SD:/AMBIG.P65', b'?AMBIGUOUS NAME')
@@ -214,6 +256,7 @@ if __name__ == '__main__':
     p.add_argument('--examples', type=Path, required=True)
     a = p.parse_args()
     boot_test(a.cli, a.rom, a.examples)
+    version_test(a.cli, a.rom, a.examples)
     xsave_test(a.cli, a.rom, a.examples)
     fallback_test(a.cli, a.rom, a.examples, False)
     fallback_test(a.cli, a.rom, a.examples, True)

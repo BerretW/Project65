@@ -923,6 +923,9 @@ _cmd_xinfo:
     BRA @bank
 @end:
     JSR _acia_put_newline
+    .if P65_EXTERNAL_SHELL
+    JSR xs_build_info
+    .endif
     LDX os_arg1
     JSR _mod_info           ; exported and required interfaces
     JMP _shell_loop
@@ -932,6 +935,21 @@ xs_field:
     JSR _con_space
     PLA
     JMP _print_byte
+
+.if P65_EXTERNAL_SHELL
+; The original header CRC identifies the loaded image, including provenance.
+xs_build_info:
+    LDA #<xs_crc_label
+    LDX #>xs_crc_label
+    JSR _acia_puts
+    LDX #3
+@crc:
+    LDA block+$10,X
+    JSR _print_byte
+    DEX
+    BPL @crc
+    JMP _acia_put_newline
+.endif
 
 ; Z=1 when no module is loaded.
 xs_any:
@@ -1678,7 +1696,17 @@ xm_used:    .byte " USED: ",0
 .endif
 .endif
 str_banner:
+.if P65_EXTERNAL_SHELL
+    .byte "AppartusOS v2.1",13,10
+    .if .defined(P65_BUILD_ID)
+        .include "p65_build_id.inc"
+    .else
+        .asciiz "ROM GIT UNKNOWN"
+    .endif
+xs_crc_label: .asciiz "CRC32 "
+.else
     .byte "AppartusOS v2.1",0
+.endif
 str_sub:
     .byte "HELP for help.",0
 str_rd_fmt:

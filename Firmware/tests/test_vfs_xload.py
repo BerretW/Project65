@@ -148,7 +148,7 @@ def test(cli, rom, examples):
             m.command(f"sd-import-p65 /HELLO.P65 {(examples/'HELLO.P65').resolve()}")
             m.shell('XLOAD SD:/HELLO.P65',b'?EXRAM/P65 ERROR')
             fd=m.open('SD:/HELLO.P65')
-            assert fd==5 and m.read_file(fd,128)==(0,hello)
+            assert fd==5 and m.read_file(fd,len(hello))==(0,hello)
             assert m.close_fd(fd)==0
         finally:
             m.close()
