@@ -428,3 +428,11 @@ cycle-accurate bus behavior are not established by these tests.
 The 82077AA model also accepts native MFM FORMAT TRACK ($4D) for inserted PC
 images, checks CHRN and write protection, and exposes the disk-change latch
 on DIR bit 7. It does not emulate FM/GCR surfaces or physical head damage.
+
+### Full-screen serial applications
+
+SHELL.P65 terminal ABI applications such as TERMTEST.P65 use an 80x24 ANSI
+alternate screen with colors and decoded function/navigation keys. The
+original transcript and its encoding/scrollback are kept separately.
+The terminal automatically switches views on DEC ?1049h/l; use Return to
+serial transcript for local recovery if the program crashes.

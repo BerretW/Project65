@@ -1,0 +1,352 @@
+; Stateless, serial ANSI/VT100-compatible terminal service.
+; Uses the existing module gate; never writes its resident image or shell BSS.
+.segment "CODE"
+terminal_call:
+    CPX #13
+    jcs term_invalid
+    PHA
+    TXA
+    ASL A
+    TAX
+    PLA
+    JMP (term_dispatch,X)
+
+term_init:
+    LDA #<term_init_seq
+    LDX #>term_init_seq
+    JSR ROM_PUTS
+term_size:
+    LDA #80
+    LDY #24
+    CLC
+    RTS
+
+term_clear:
+    LDA #<term_clear_seq
+    LDX #>term_clear_seq
+    BRA term_print
+term_reset:
+    LDA #<term_reset_seq
+    LDX #>term_reset_seq
+    BRA term_print
+term_erase_line:
+    LDA #<term_line_seq
+    LDX #>term_line_seq
+term_print:
+    JSR ROM_PUTS
+term_ok:
+    LDA #0
+    CLC
+    RTS
+
+term_invalid:
+    LDA #TERM_ERR_INVALID
+    SEC
+    RTS
+term_bad_key:
+    LDA #TERM_ERR_SEQUENCE
+    SEC
+    RTS
+
+term_putc:
+    JSR ROM_PUTC
+    BRA term_ok
+
+; Print only validated printable ASCII, NUL within 255 bytes. Fixed app RAM
+; $1800-$7DFF is accessible from both banks and avoids kernel/shell workspace.
+; Validate the entire string before emitting anything.
+term_puts:
+    CPY #$18
+    BCC term_invalid
+    CPY #$7E
+    jcs term_invalid
+    STA OS_ZP_OSPTR
+    STY OS_ZP_OSPTR+1
+    LDY #0
+@check:
+    TYA
+    CLC
+    ADC OS_ZP_OSPTR
+    LDA OS_ZP_OSPTR+1
+    ADC #0
+    CMP #$7E
+    jcs term_invalid
+    LDA (OS_ZP_OSPTR),Y
+    BEQ @emit
+    CMP #32
+    BCC term_invalid
+    CMP #127
+    jcs term_invalid
+    INY
+    BNE @check
+    BRA term_invalid
+@emit:
+    LDA OS_ZP_OSPTR
+    LDX OS_ZP_OSPTR+1
+    BRA term_print
+
+; Emit CSI without altering A/Y, then unsigned decimal A (0..99).
+term_csi:
+    PHA
+    LDA #27
+    JSR ROM_PUTC
+    LDA #'['
+    JSR ROM_PUTC
+    PLA
+    RTS
+term_decimal:
+    LDX #'0'
+@tens:
+    CMP #10
+    BCC @units
+    SBC #10
+    INX
+    BRA @tens
+@units:
+    CPX #'0'
+    BEQ @last
+    PHA
+    TXA
+    JSR ROM_PUTC
+    PLA
+@last:
+    CLC
+    ADC #'0'
+    JMP ROM_PUTC
+
+term_gotoxy:
+    CMP #80
+    jcs term_invalid
+    CPY #24
+    jcs term_invalid
+    PHA
+    JSR term_csi
+    TYA
+    INC A
+    JSR term_decimal
+    LDA #';'
+    JSR ROM_PUTC
+    PLA
+    INC A
+    JSR term_decimal
+    LDA #'H'
+    BRA term_finish
+
+term_color:
+    CMP #8
+    jcs term_invalid
+    CPY #8
+    jcs term_invalid
+    JSR term_csi
+    CLC
+    ADC #30
+    JSR term_decimal
+    LDA #';'
+    JSR ROM_PUTC
+    TYA
+    CLC
+    ADC #40
+    JSR term_decimal
+    BRA term_sgr
+
+term_attr:
+    CMP #0
+    BEQ @valid
+    CMP #1
+    BEQ @valid
+    CMP #7
+    BEQ @valid
+    CMP #22
+    BEQ @valid
+    CMP #27
+    jne term_invalid
+@valid:
+    JSR term_csi
+    JSR term_decimal
+term_sgr:
+    LDA #'m'
+term_finish:
+    JSR ROM_PUTC
+    JMP term_ok
+
+term_cursor:
+    CMP #2
+    jcs term_invalid
+    CMP #0
+    BEQ @hide
+    LDA #<term_show_seq
+    LDX #>term_show_seq
+    JMP term_print
+@hide:
+    LDA #<term_hide_seq
+    LDX #>term_hide_seq
+    JMP term_print
+
+term_scroll:
+    CMP #1
+    jcc term_invalid
+    CMP #25
+    jcs term_invalid
+    CPY #2
+    jcs term_invalid
+    JSR term_csi
+    JSR term_decimal
+    LDA #'S'
+    CPY #0
+    BEQ term_finish
+    LDA #'T'
+    BRA term_finish
+
+; Inter-byte timeout is bounded (~40 ms at 4 MHz, CPU-speed dependent).
+; ROM_SCAN returns zero for no byte (NUL is not a terminal key).
+term_wait:
+    PHX
+    PHY
+    LDX #0
+    LDY #32
+@poll:
+    JSR ROM_SCAN
+    BNE @got
+    DEX
+    BNE @poll
+    DEY
+    BNE @poll
+    SEC
+    BRA @ret
+@got:
+    CLC
+@ret:
+    PLY
+    PLX
+    RTS
+
+term_getkey:
+    JSR ROM_GETC
+    jeq term_bad_key
+    CMP #27
+    BEQ @esc
+    CMP #$7F
+    BEQ @backspace
+    CMP #$80
+    jcs term_bad_key
+    CMP #10
+    BNE term_key_ok
+    LDA #13
+    BRA term_key_ok
+@backspace:
+    LDA #8
+    BRA term_key_ok
+@esc:
+    JSR term_wait
+    BCC @prefix
+    LDA #27
+    BRA term_key_ok
+@prefix:
+    CMP #'['
+    BEQ @csi
+    CMP #'O'
+    jne term_bad_key
+    JSR term_wait
+    jcs term_bad_key
+    BRA term_letter
+@csi:
+    JSR term_wait
+    jcs term_bad_key
+    CMP #'0'
+    BCC term_letter
+    CMP #'9'+1
+    BCS term_letter
+    ; Parse at most two digits. Unsupported/modified keys drain to final byte.
+    SEC
+    SBC #'0'
+    TAX
+    JSR term_wait
+    jcs term_bad_key
+    CMP #'0'
+    BCC @number_end
+    CMP #'9'+1
+    BCS @number_end
+    SEC
+    SBC #'0'
+    STA OS_ZP_OSPTR
+    TXA
+    ASL A
+    STA OS_ZP_OSPTR+1
+    ASL A
+    ASL A
+    CLC
+    ADC OS_ZP_OSPTR+1
+    ADC OS_ZP_OSPTR
+    TAX
+    JSR term_wait
+    jcs term_bad_key
+@number_end:
+    CMP #'~'
+    BNE term_drain
+    CPX #25
+    jcs term_bad_key
+    LDA term_numeric_keys,X
+    jeq term_bad_key
+term_key_ok:
+    LDY #0
+    CLC
+    RTS
+term_letter:
+    CMP #'A'
+    BCC term_drain
+    CMP #'D'+1
+    BCS @other
+    SEC
+    SBC #'A'
+    CLC
+    ADC #TERM_KEY_UP
+    BRA term_key_ok
+@other:
+    CMP #'H'
+    BNE :+
+    LDA #TERM_KEY_HOME
+    BRA term_key_ok
+:
+    CMP #'F'
+    BNE :+
+    LDA #TERM_KEY_END
+    BRA term_key_ok
+:
+    CMP #'P'
+    BCC term_drain
+    CMP #'S'+1
+    BCS term_drain
+    SEC
+    SBC #'P'
+    CLC
+    ADC #TERM_KEY_F1
+    BRA term_key_ok
+term_drain:
+    ; Drop unknown CSI through its final byte; bounded even for malformed input.
+    LDX #16
+@next:
+    CMP #$40
+    jcs term_bad_key
+    JSR term_wait
+    jcs term_bad_key
+    DEX
+    BNE @next
+    JMP term_bad_key
+
+.segment "RODATA"
+term_dispatch:
+    .addr term_init,term_clear,term_gotoxy,term_color,term_attr,term_cursor
+    .addr term_puts,term_getkey,term_size,term_scroll,term_reset,term_putc,term_erase_line
+term_clear_seq: .byte 27,"[2J",27,"[H",0
+term_init_seq:  .byte 27,"[?1049h",27,"[0m",27,"[?25h",0
+term_reset_seq: .byte 27,"[0m",27,"[?25h",27,"[?1049l",0
+term_line_seq:  .byte 27,"[2K",0
+term_show_seq:  .byte 27,"[?25h",0
+term_hide_seq:  .byte 27,"[?25l",0
+term_numeric_keys:
+    .byte 0,TERM_KEY_HOME,TERM_KEY_INSERT,TERM_KEY_DELETE,TERM_KEY_END
+    .byte TERM_KEY_PAGEUP,TERM_KEY_PAGEDOWN,TERM_KEY_HOME,TERM_KEY_END,0,0
+    .byte TERM_KEY_F1,TERM_KEY_F1+1,TERM_KEY_F1+2,TERM_KEY_F1+3,TERM_KEY_F1+4,0
+    .byte TERM_KEY_F1+5,TERM_KEY_F1+6,TERM_KEY_F1+7,TERM_KEY_F1+8,TERM_KEY_F1+9,0
+    .byte TERM_KEY_F1+10,TERM_KEY_F12
+.segment "CODE"

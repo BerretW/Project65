@@ -60,5 +60,25 @@ int main(int argc, char** argv) {
         std::cerr << "TCP response did not reach terminal\n";
         return 1;
     }
+    auto* screen = window.findChild<QPlainTextEdit*>("serialTerminalScreen");
+    if (!screen) return 1;
+    peer->write("\x1b[?1049h\x1b[2J\x1b[5;10H\x1b[37;44mHello");
+    if (!waitFor([&] { return screen->toPlainText().contains("Hello"); }) ||
+        !terminal->toPlainText().contains("remote response")) {
+        std::cerr << "ANSI alternate screen not rendered or transcript lost\n";
+        return 1;
+    }
+    QKeyEvent f5(QEvent::KeyPress, Qt::Key_F5, Qt::NoModifier);
+    QKeyEvent pageUp(QEvent::KeyPress, Qt::Key_PageUp, Qt::NoModifier);
+    QCoreApplication::sendEvent(screen, &f5);
+    QCoreApplication::sendEvent(screen, &pageUp);
+    if (!waitFor([&] { return peer->bytesAvailable() >= 9; }) ||
+        peer->readAll() != "\x1b[15~\x1b[5~") {
+        std::cerr << "ANSI function keys not transmitted\n";
+        return 1;
+    }
+    peer->write("\x1b[?1049lback to transcript");
+    if (!waitFor([&] { return terminal->toPlainText().contains("back to transcript"); }))
+        return 1;
     return 0;
 }

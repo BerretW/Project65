@@ -1,6 +1,7 @@
 #include "device_manager.hpp"
 #include "device_package.hpp"
 #include "uploader.hpp"
+#include "../../common/serial_terminal_qt.hpp"
 #include "p65/disassembler.hpp"
 #include "p65/intel_hex.hpp"
 #include "p65/machine.hpp"
@@ -36,6 +37,10 @@
 #include <QPixmap>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QStackedWidget>
+#include <QTextCharFormat>
+#include <QFont>
+#include <QColor>
 #include <QTableWidget>
 #include <QTimer>
 #include <QToolBar>
@@ -227,6 +232,10 @@ private:
     QPlainTextEdit* luaEditor_ = nullptr;
     QPlainTextEdit* trace_ = nullptr;
     QPlainTextEdit* terminalOutput_ = nullptr;
+    QPlainTextEdit* terminalScreen_ = nullptr;
+    QStackedWidget* terminalStack_ = nullptr;
+    QPushButton* terminalLeave_ = nullptr;
+    studio2::SerialTerminal ansiTerminal_;
     QLineEdit* terminalInput_ = nullptr;
     Uploader* uploader_ = nullptr;
     QTableWidget* viaRegisters_ = nullptr;
@@ -522,7 +531,26 @@ private:
         terminalOutput_->installEventFilter(this);
         terminalInput_ = new QLineEdit(panel);
         terminalInput_->setPlaceholderText("Type a line and press Enter");
-        layout->addWidget(terminalOutput_);
+        terminalStack_ = new QStackedWidget(panel);
+        terminalStack_->addWidget(terminalOutput_);
+        terminalScreen_ = new QPlainTextEdit(panel);
+        terminalScreen_->setObjectName("serialTerminalScreen");
+        terminalScreen_->setReadOnly(true);
+        terminalScreen_->setLineWrapMode(QPlainTextEdit::NoWrap);
+        terminalScreen_->setStyleSheet("font:10pt 'Cascadia Mono','Consolas';background:#000;");
+        terminalScreen_->setCursorWidth(0);
+        terminalScreen_->installEventFilter(this);
+        terminalStack_->addWidget(terminalScreen_);
+        layout->addWidget(terminalStack_);
+        terminalLeave_ = new QPushButton("Return to serial transcript", panel);
+        terminalLeave_->hide();
+        layout->addWidget(terminalLeave_);
+        connect(terminalLeave_, &QPushButton::clicked, this, [this] {
+            ansiTerminal_.leave();
+            terminalStack_->setCurrentWidget(terminalOutput_);
+            terminalLeave_->hide();
+            terminalOutput_->setFocus();
+        });
         terminalInput_->hide();
         connect(terminalInput_, &QLineEdit::returnPressed, this, [this] {
             uploader_->sendTerminal(terminalInput_->text().toUtf8() + '\r');
@@ -547,8 +575,21 @@ private:
             statusBar()->showMessage(message);
         });
         connect(uploader_, &Uploader::output, this, [this](const QByteArray& output) {
-            terminalOutput_->moveCursor(QTextCursor::End);
-            terminalOutput_->insertPlainText(QString::fromLatin1(output));
+            const auto transcript = ansiTerminal_.consume(
+                std::string_view(output.constData(), static_cast<std::size_t>(output.size())));
+            if (!transcript.empty()) {
+                terminalOutput_->moveCursor(QTextCursor::End);
+                terminalOutput_->insertPlainText(QString::fromLatin1(
+                    transcript.data(), static_cast<qsizetype>(transcript.size())));
+            }
+            auto* next = ansiTerminal_.active() ? terminalScreen_ : terminalOutput_;
+            if (terminalStack_->currentWidget() != next) {
+                const bool focused = terminalStack_->currentWidget()->hasFocus();
+                terminalStack_->setCurrentWidget(next);
+                if (focused) next->setFocus();
+            }
+            terminalLeave_->setVisible(ansiTerminal_.active());
+            if (ansiTerminal_.active()) studio2::renderSerialTerminal(terminalScreen_, ansiTerminal_);
         });
         dock("Serial terminal", "Terminal", Qt::BottomDockWidgetArea, panel);
     }
@@ -1516,7 +1557,16 @@ private:
     }
 
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (watched != terminalOutput_ || event->type() != QEvent::KeyPress)
+        if (watched != terminalOutput_ && watched != terminalScreen_)
+            return QObject::eventFilter(watched, event);
+        if (event->type() == QEvent::ShortcutOverride && ansiTerminal_.active()) {
+            const auto* key = static_cast<QKeyEvent*>(event);
+            if (key->modifiers() == Qt::NoModifier && key->key() >= Qt::Key_F1 && key->key() <= Qt::Key_F12) {
+                event->accept();
+                return true;
+            }
+        }
+        if (event->type() != QEvent::KeyPress)
             return QObject::eventFilter(watched, event);
 
         const auto* keyEvent = static_cast<const QKeyEvent*>(event);
@@ -1550,8 +1600,23 @@ private:
                 data.push_back('\x1b');
                 break;
             case Qt::Key_Delete:
-                data.push_back(0x7f);
+                if (ansiTerminal_.active()) data = {'\x1b', '[', '3', '~'};
+                else data.push_back(0x7f);
                 break;
+            case Qt::Key_Insert: data = {'\x1b', '[', '2', '~'}; break;
+            case Qt::Key_PageUp: data = {'\x1b', '[', '5', '~'}; break;
+            case Qt::Key_PageDown: data = {'\x1b', '[', '6', '~'}; break;
+            case Qt::Key_F1: case Qt::Key_F2: case Qt::Key_F3: case Qt::Key_F4:
+                data = {'\x1b', 'O', static_cast<std::uint8_t>('P' + keyEvent->key() - Qt::Key_F1)};
+                break;
+            case Qt::Key_F5: case Qt::Key_F6: case Qt::Key_F7: case Qt::Key_F8:
+            case Qt::Key_F9: case Qt::Key_F10: case Qt::Key_F11: case Qt::Key_F12: {
+                static constexpr std::array<int, 8> codes{15,17,18,19,20,21,23,24};
+                const int code = codes[keyEvent->key() - Qt::Key_F5];
+                data = {'\x1b', '[', static_cast<std::uint8_t>('0' + code / 10),
+                        static_cast<std::uint8_t>('0' + code % 10), '~'};
+                break;
+            }
             case Qt::Key_Left:
                 data = {'\x1b', '[', 'D'};
                 break;
