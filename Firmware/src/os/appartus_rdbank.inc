@@ -34,12 +34,10 @@ rd_mode:    .res 1          ; 0 not mounted (hardware reset), 1 internal, $80 EX
 rd_banks:   .res 1          ; logical banks in use
 rd_map:     .res RD_MAP_SIZE ; logical bank -> physical bank
 mem_top:    .res 1          ; MEM_TOP_HI or MEM_TOP_EXRAM_HI, set by _rd_mount
-rd_units:   .res 2          ; _rd_units result
 save_units: .res 2          ; units of the data being saved
 xfer_page:  .res 2
 xfer_left:  .res 1
 xfer_side:  .res 1
-bank_tmp:   .res 1
 bank_need:  .res 1
 
 .segment "CODE"

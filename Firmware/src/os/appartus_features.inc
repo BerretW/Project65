@@ -29,3 +29,14 @@ P65_EXTERNAL_SHELL = 0
 .if P65_EXTERNAL_SHELL
 .assert P65_EXTERNAL_BASIC = 1, error, "External shell requires external BASIC"
 .endif
+
+; Segment of per-operation kernel scratch: variables written before they are
+; read in every call, never state kept between calls. Without BASIC in ROM they
+; fit into the free kernel zero page below $40, which shortens the code.
+.macro KERNEL_SCRATCH
+.if P65_EXTERNAL_BASIC
+.segment "ZEROPAGE"
+.else
+.segment "BSS"
+.endif
+.endmacro

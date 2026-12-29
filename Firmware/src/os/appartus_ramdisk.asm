@@ -71,7 +71,14 @@
 .endif
 
 .segment "BSS"
+.if P65_ENABLE_EXRAM
+KERNEL_SCRATCH
+rd_units:   .res 2            ; _rd_units result (appartus_rdbank.inc)
+bank_tmp:   .res 1
+.endif
+KERNEL_SCRATCH
 rd_end:       .res 2            ; exclusive end of the last validated range
+.segment "BSS"
 save_src:     .res 2            ; _rd_save arguments; same order as rd_src,
 save_base:    .res 2            ; rd_dst and rd_size in the OS zero page
 save_size:    .res 2

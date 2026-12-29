@@ -16,19 +16,21 @@ pv_iface: .res PV_MAX
 pv_unit:  .res PV_MAX
 pv_names: .res PV_MAX*8          ; canonical, zero padded
 prov_busy: .res 1
-pv_name:  .res 8
 pv_reg_iface: .res 1
 pv_reg_unit: .res 1
 pv_reg_op: .res 1
 pv_index: .res 1
-pv_fd: .res 1
-pv_op: .res 1
-pv_result: .res 1
-pv_pos: .res 1
 pv_req: .res VFS_REQ_SIZE
 pv_byte: .res 1
 ; Shared only for the duration of a provider call; never application RAM.
 pv_workspace: .res VFS_WORKSPACE_SIZE
+
+.segment "ZEROPAGE"             ; per-call scratch, see KERNEL_SCRATCH
+pv_name:  .res 8
+pv_fd: .res 1
+pv_op: .res 1
+pv_result: .res 1
+pv_pos: .res 1
 
 .segment "CODE"
 ; A/Y = 522-byte volatile workspace (10-byte block request + sector).
@@ -63,20 +65,16 @@ provider_unregister:
     STA os_ptr
     STY os_ptr+1
     STX pv_reg_op
-    CPY #$80
+    ; The record must lie in the module window: $8040-$BFF6.
+    CMP #<$8040
+    TYA
+    SBC #>$8040
     jcc einval
-    CPY #$C0
+    LDA os_ptr
+    CMP #<$BFF7
+    TYA
+    SBC #>$BFF7
     jcs einval
-    CPY #$80
-    BNE :+
-    CMP #$40
-    jcc einval
-:
-    CPY #$BF
-    BNE :+
-    CMP #$F7
-    jcs einval
-:
     LDX mod_current
     jeq einval
     LDA mod_type-1,X
@@ -326,10 +324,7 @@ pv_volume_pinned:
 ; The native path classifier has already checked the complete path length
 ; and fixed RAM bounds. Parse arbitrary NAME:/path from the original pointer.
 provider_open:
-    LDA vfs_hdr+VFS_REQ_PATH
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_PATH+1
-    STA os_ptr+1
+    JSR load_path
     LDX #7
 @clear:
     STZ pv_name,X
@@ -371,13 +366,11 @@ provider_open:
     .endif
     JSR _fd_alloc
     jcs ebusy
-    LDX fd_tmp
-    STX pv_fd
-    JSR _fd_setptr
     ; Reserve before entering the provider. The slot is not exposed until OPEN
     ; returns successfully; a provider may not recursively call VFS/file I/O.
-    LDA #FDT_PROVIDER
-    STA (fio_ptr)
+    LDY #FDT_PROVIDER
+    JSR fd_claim
+    STX pv_fd
     LDY #PV_FD_DEV
     LDA pv_index
     STA (fio_ptr),Y
@@ -419,10 +412,8 @@ provider_open:
     LDY #PV_FD_HANDLE
     LDA pv_req+VFS_REQ_FD
     STA (fio_ptr),Y
-    JSR request
     LDA pv_fd
-    STA (os_ptr)
-    JMP pv_ok
+    JMP vfs_return_fd
 @failed:
     PHA
     LDA #0
@@ -450,10 +441,7 @@ provider_open:
 provider_rename:
     ; Source and destination must name the same registered volume. Compare
     ; the complete prefix before handing a stripped path to the provider.
-    LDA vfs_hdr+VFS_REQ_PATH
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_PATH+1
-    STA os_ptr+1
+    JSR load_path
     LDA pv_req+VFS_REQ_BUFFER
     STA rd_dst
     LDA pv_req+VFS_REQ_BUFFER+1
@@ -561,8 +549,7 @@ provider_transfer:
     DEY
     CPY #VFS_REQ_OFFSET
     BCS @offset
-    JSR pv_invoke
-    RTS
+    JMP pv_invoke
  .endif
 @span:
     ; fixed RAM buffer and full span, including the zero-count case
@@ -613,10 +600,7 @@ provider_transfer:
     BEQ @success
     CMP #VFS_DIRENT_SIZE
     BNE @bad_count
-    LDA vfs_hdr+VFS_REQ_BUFFER
-    STA os_ptr
-    LDA vfs_hdr+VFS_REQ_BUFFER+1
-    STA os_ptr+1
+    JSR load_buffer
     LDY #VFS_DIRENT_LEN
     LDA (os_ptr),Y
     BEQ @bad_count
@@ -655,13 +639,12 @@ provider_transfer:
     LDA #VFS_ERR_BADF
 @report:
     PHA
-    JSR request
     LDY #VFS_REQ_DONE
     LDA pv_req+VFS_REQ_DONE
-    STA (os_ptr),Y
+    STA (vfs_req),Y
     INY
     LDA pv_req+VFS_REQ_DONE+1
-    STA (os_ptr),Y
+    STA (vfs_req),Y
     PLA
     CMP #1
     RTS
@@ -675,9 +658,7 @@ pv_close:
     LDY prov_busy
     jne ebusy
     STA pv_op
-    PHX
-    JSR pv_clear_request
-    PLX
+    JSR pv_clear_request        ; keeps X
     JSR pv_select_fd
     JSR pv_invoke
     BCS @keep
@@ -696,9 +677,7 @@ _provider_legacy_getc:
     LDA (fio_ptr),Y
     AND #VFS_OPEN_READ
     jeq ebadf
-    PHX
     JSR pv_clear_request
-    PLX
     JSR pv_select_fd
     LDA #<pv_byte
     STA pv_req+VFS_REQ_BUFFER
