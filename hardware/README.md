@@ -16,6 +16,8 @@ GAL22V10 dekodéru je [`GAL/gal.pld`](GAL/gal.pld).
 | ISA-8 | Tři sloty X1–X3, dekodéry 74HC138 (IC18/IC20); na slotech jsou vyvedeny CS8–CS15 |
 | IRQ | Prioritní enkodér 74HC148 (IC17) a latch 74HC574 (IC27) |
 
+[Interaktivní kusovník a osazovací plán (iBOM)](../IBOM.md) – generování HTML a CI artefakty pro základní desku a karty.
+
 ## Adresní mapa V11
 
 | Adresa | Zařízení |

@@ -22,3 +22,8 @@ build-studio-baseline/
 *.wcp
 *.wo
 
+
+# Interactive BOM outputs and isolated Python environment
+/output/ibom/
+/.venv-ibom/
+/tools/__pycache__/
