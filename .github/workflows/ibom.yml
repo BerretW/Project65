@@ -1,0 +1,66 @@
+name: Interactive BOM
+on:
+  push:
+    branches: [master]
+    paths:
+      - '**/*.brd'
+      - 'tools/generate_ibom.py'
+      - 'requirements-ibom.txt'
+      - 'build_ibom.bat'
+      - '.github/workflows/ibom.yml'
+  pull_request:
+    paths:
+      - '**/*.brd'
+      - 'tools/generate_ibom.py'
+      - 'requirements-ibom.txt'
+      - 'build_ibom.bat'
+      - '.github/workflows/ibom.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements-ibom.txt
+      - run: python -m pip install -r requirements-ibom.txt
+      - run: python tools/generate_ibom.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interactive-bom
+          path: output/ibom/
+          if-no-files-found: error
+  package-pages:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.IBOM_PAGES == 'true'
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: interactive-bom
+          path: output/ibom/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: output/ibom/
+  deploy:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.IBOM_PAGES == 'true'
+    needs: package-pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: ibom-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy iBOM to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
