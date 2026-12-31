@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 TITLE = 'Project65'
 ACTIVE_ROOTS = ['hardware']
-ARCHIVED_BOARDS = ['archive/P65 Ver/V11/ExRam_v1.brd', 'archive/P65 Ver/V9/SBC_FD_v1.brd']
+ARCHIVED_BOARDS = ['archive/P65 Ver/V11/ExRam_v1.brd', 'archive/P65 Ver/V9/SBC_FD_v1.brd','archive/11_1_1/Eagle/SBC_65C02_IRQ_BigBoard_v11-1-1.brd']
 
 
 def discover(root=ROOT):
