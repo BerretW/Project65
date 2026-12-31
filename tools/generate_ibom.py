@@ -63,7 +63,8 @@ def generate(board, out, root=ROOT):
         raise ValueError(f"Not an EAGLE XML board: {board}")
     destination = out / board.with_suffix(".html")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, INTERACTIVE_HTML_BOM_NO_DISPLAY="1")
+    env = dict(os.environ, INTERACTIVE_HTML_BOM_CLI_MODE="1",
+               INTERACTIVE_HTML_BOM_NO_DISPLAY="1")
     with tempfile.TemporaryDirectory() as temporary:
         target = Path(temporary)
         input_board = source
