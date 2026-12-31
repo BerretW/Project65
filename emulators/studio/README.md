@@ -280,9 +280,15 @@ and PicoVGA chip-select.
 The VIA models ports, handshake/control lines, timers, interrupts and shift
 register; host-side board APIs can drive its input pins. The Studio does not
 emulate the PS/2 keyboard microcontroller or the TMS9918A/SAA1099 cards.
-The PGA2350 A4 video model supports its 256-color palette tables, RGB333/RGB332
-bitmap, two scrolling tilemaps, 256 sprites and terminal/HUD layer. Its A5 audio
-packet group is not synthesized or played by Studio.
+The shared PicoVGA A7-1024Tiles model (API ID `$A6`) supports 256-color palette
+tables, RGB333/RGB332 bitmap, two scrolling 64×64 tilemaps backed by a 32 KiB
+atlas of 1024 8×8 tiles, 256 sprites and terminal/HUD layer. Map entries use
+tile ID bits 0–7 in the first byte, palette bits 0–3 and ID bits 8–9 in bits
+4–5 of the second byte. Tile ID 0 is drawable; pixel index 0 is transparent.
+The graphics/response registers and fences work with or without a mounted
+emulated SD image. The renderer is shared with Studio2; it is a logical 320×240
+preview, not a physical VGA timing model. Audio synthesis and the complete
+direct sprite-register interface remain outside the scope of the emulator.
 
 ## Requirements
 

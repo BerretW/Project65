@@ -87,6 +87,7 @@ add_library(studio2_project65_devices STATIC
     devices/native/third_party/fatfs/ff.c
     devices/native/third_party/fatfs/ff_oem.c
     devices/native/src/board.cpp
+    devices/native/src/picovga.cpp
     devices/native/src/disassembler.cpp
     devices/native/src/gal.cpp
     devices/native/src/intel_hex.cpp
@@ -137,6 +138,9 @@ if(BUILD_TESTING)
         "${STUDIO2_FIRMWARE_OUTPUT}/MIN_ROM.bin")
     set_tests_properties(studio2-devices PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_executable(studio2_picovga_tests tests/picovga_atlas_test.cpp)
+    target_link_libraries(studio2_picovga_tests PRIVATE studio2_project65_devices)
+    add_test(NAME studio2-picovga-atlas COMMAND studio2_picovga_tests)
     add_executable(studio2_sd_service_tests tests/sd_service_test.cpp)
     target_include_directories(studio2_sd_service_tests PRIVATE devices/native/src)
     target_link_libraries(studio2_sd_service_tests PRIVATE studio2_project65_devices)

@@ -525,11 +525,11 @@ int main() {
             pgaMachine->loadRom(pgaRom);
             pgaMachine->reset();
             for (std::size_t i = 0; i < pgaOffset; ++i) pgaMachine->step();
-            require(pgaMachine->peek(0xc03f) == 0xa4, "PGA2350 graphics API ID");
+            require(pgaMachine->peek(0xc03f) == 0xa6, "PGA2350 graphics API ID");
             pgaMachine->renderVideo(pixels);
             require(pixels[0] == 0x00ff00 && pixels[1] == 0,
-                    "A4 tilemap, 4bpp tileset and palette rendering");
-            require(pixels[2] == 0x00ff00, "A4 renders sprite ID 255 in its top layer");
+                    "A6 tilemap, 4bpp tileset and palette rendering");
+            require(pixels[2] == 0x00ff00, "A6 renders sprite ID 255 in its top layer");
         }
         bool rejected = false;
         try { machine.loadRom(std::span<const std::uint8_t>(rom.data(), 3)); }

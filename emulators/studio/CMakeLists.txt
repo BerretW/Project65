@@ -28,6 +28,7 @@ configure_file(src/gal_default.hpp.in
 add_library(EmulatorCore STATIC
     src/board.cpp src/gal.cpp src/machine.cpp src/disassembler.cpp
     src/intel_hex.cpp src/prg.cpp src/srecord.cpp src/p65_image.cpp src/fdc.cpp
+    ../Studio2/devices/native/src/picovga.cpp
     ../Studio2/devices/native/src/pga_fat_volume.cpp
     ../Studio2/devices/native/src/pga_sd_service.cpp
     ../Studio2/devices/native/third_party/fatfs/ff.c
@@ -53,6 +54,9 @@ if(P65_BUILD_GUI)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(p65picovga-tests ../Studio2/tests/picovga_atlas_test.cpp)
+    target_link_libraries(p65picovga-tests PRIVATE EmulatorCore)
+    add_test(NAME picovga-atlas COMMAND p65picovga-tests)
     add_executable(p65board-tests tests/board_test.cpp)
     target_include_directories(p65board-tests PRIVATE
         ../Studio2/devices/native/src

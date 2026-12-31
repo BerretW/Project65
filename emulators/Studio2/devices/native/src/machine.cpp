@@ -1,6 +1,5 @@
 #include "p65/machine.hpp"
 #include "p65/w65c02.hpp"
-#include "picovga_font.hpp"
 #include "pga_fat_volume.hpp"
 
 #include <algorithm>
@@ -23,16 +22,7 @@ const BoardVia& viaFor(const Board& board, ViaId id) {
     throw std::invalid_argument("Unknown VIA.");
 }
 
-constexpr std::array<std::uint32_t, 8> colors{
-    0x000000, 0xff0000, 0x00ff00, 0xffff00,
-    0x0000ff, 0xff00ff, 0x00ffff, 0xffffff
-};
 
-std::uint8_t reverseBits(std::uint8_t value) {
-    value = static_cast<std::uint8_t>((value >> 4) | (value << 4));
-    value = static_cast<std::uint8_t>(((value & 0xcc) >> 2) | ((value & 0x33) << 2));
-    return static_cast<std::uint8_t>(((value & 0xaa) >> 1) | ((value & 0x55) << 1));
-}
 }
 
 Machine::Machine(BoardRevision revision)
@@ -350,65 +340,7 @@ void Machine::setViaControlLine(ViaId id, BoardControlLine line, bool level) {
 }
 
 void Machine::renderVideo(std::span<std::uint32_t> pixels) const {
-    constexpr std::size_t width = 320, height = 240, border = 20;
-    if (pixels.size() != width * height)
-        throw std::invalid_argument("PicoVGA frame must contain 320 x 240 pixels.");
-    const auto& pico = board_.picoVga();
-    std::fill(pixels.begin(), pixels.end(), colors[(pico.color >> 4) & 7]);
-    const bool cursorOn = (pico.control & 1) && pico.cursorVisible();
-    for (std::size_t y = 0; y < 25; ++y) {
-        for (std::size_t x = 0; x < 40; ++x) {
-            const auto index = y * 40 + x;
-            const auto character = pico.characters[index];
-            std::array<std::uint8_t, 8> glyph{};
-            if (character >= 0x20 && character <= 0x7e) {
-                for (std::size_t row = 0; row < glyph.size(); ++row)
-                    glyph[row] = reverseBits(detail::basicFont[character][row]);
-            } else if (character == 0x7f) {
-                glyph.fill(0xff);
-            } else if (character >= 0xa0) {
-                glyph = detail::graphicsFont[character - 0xa0];
-            }
-
-            const auto attribute = pico.attributes[index];
-            const bool inverse = ((attribute & 8) != 0)
-                ^ (cursorOn && pico.x == x && pico.y == y);
-            const auto foreground = colors[attribute & 7];
-            const auto background = colors[(attribute >> 4) & 7];
-            for (std::size_t gy = 0; gy < 8; ++gy) {
-                const auto start = (border + y * 8 + gy) * width + x * 8;
-                for (std::size_t gx = 0; gx < 8; ++gx) {
-                    pixels[start + gx] = (((glyph[gy] & (0x80 >> gx)) != 0) ^ inverse)
-                        ? foreground : background;
-                }
-            }
-        }
-    }
-
-    for (const auto& sprite : pico.sprites) {
-        if (!sprite.enabled) continue;
-        for (std::size_t sy = 0; sy < sprite.height; ++sy) {
-            for (std::size_t sx = 0; sx < sprite.width; ++sx) {
-                const auto x = static_cast<std::size_t>(sprite.x) + sx;
-                const auto y = static_cast<std::size_t>(sprite.y) + sy;
-                if (x >= width || y >= height) continue;
-                auto sourceX = sx * 16 / sprite.width;
-                auto sourceY = sy * 16 / sprite.height;
-                if (sprite.flip & 1) sourceX = 15 - sourceX;
-                if (sprite.flip & 2) sourceY = 15 - sourceY;
-                std::uint8_t color = sprite.color;
-                if (sprite.multicolor) {
-                    const auto byte = sprite.bitmap[sourceY * 8 + sourceX / 2];
-                    const auto index = static_cast<std::uint8_t>(sourceX % 2 == 0 ? byte >> 4 : byte & 15);
-                    if (index < 1 || index > 8) continue;
-                    color = index - 1;
-                } else if ((sprite.bitmap[sourceY * 2 + sourceX / 8] & (0x80 >> (sourceX % 8))) == 0) {
-                    continue;
-                }
-                pixels[y * width + x] = colors[color & 7];
-            }
-        }
-    }
+    renderPicoVga(board_.picoVga(), pixels);
 }
 
 void Machine::sendSerial(std::span<const std::uint8_t> bytes) {

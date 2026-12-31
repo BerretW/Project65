@@ -416,7 +416,7 @@ void videoAndPicoVga() {
     require(b.assignPicoVgaSlot(3) && b.picoVgaSlot() == 3, "PicoVGA slot assignment");
     require(!b.assignPicoVgaSlot(2) && !b.assignPicoVgaSlot(16)
         && b.picoVgaSlot() == 3, "reject invalid PicoVGA slots");
-    require(b.peek(0xc03f) == 0xa4 && b.peek(0xc03e) == 255,
+    require(b.peek(0xc03f) == 0xa6 && b.peek(0xc03e) == 255,
         "PGA2350 API ID and maximum sprite bank");
     for (const auto value : {27, 8, 3, 4, 0, 0, 0, 0, 27, 8, 4, 1, 0xaa})
         b.write(0xc030, static_cast<std::uint8_t>(value));
