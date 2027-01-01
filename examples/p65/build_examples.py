@@ -38,6 +38,7 @@ def build(output):
 
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
+        eetest = assemble("eetest", True)
         # Deterministic fixture read back by VFSTEST (generated there as well).
         fixture = bytes(((i * 13 + 5) ^ (i >> 8)) & 255 for i in range(1500))
         (output / "VFSFIX.BIN").write_bytes(fixture)
@@ -106,6 +107,7 @@ def build(output):
             ("MODCLIENT", [modclient], 0, "app"),
             ("TESTDRV", [testdrv], 0, "driver"),
             ("HWTEST", [hwtest], 1, "app"),
+            ("EETEST", [eetest], 0, "app"),
             ("VFSTEST", [vfstest], 0, "app"),
             ("VFSWRITE", [vfswrite], 0, "app"),
             ("VFSRAM", [vfsram], 0, "app"),
