@@ -532,7 +532,7 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
         }
         const auto offset = static_cast<std::uint8_t>(a);
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) { acia_.write(offset, v); return; }
-        if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); return; }
+        if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); spi_.update(via2_, offset); return; }
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return;
         if (fdcSelected(a)) { fdc_.write(offset, v); return; }
         if (!picoVgaSelected(a, true)) return;

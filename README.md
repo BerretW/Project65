@@ -39,8 +39,8 @@ naplnění](docs/p65/V12_KERNEL.md#první-naplnění-prázdné-ee0).
 .\build_appartus.bat
 .\build_p65_examples.bat
 .\build_studio.bat C:\Qt\6.8.3\msvc2022_64
-.\output\studio\p65studio-cli.exe --board v11-2-1 --exram --interactive .\output\firmware\APPARTUS_OS.bin
+.\output\studio\p65studio-cli.exe --board v11-2-1 --exram --ee0 ee0.bin --interactive .\output\firmware\APPARTUS_OS.bin
 ```
 
-Studio zatím neemuluje SPI NOR, takže ve Studiu kernel ohlásí `?EE0 FAULT`
-a zůstane v recovery monitoru.
+Studio emuluje SPI NOR; `ee0.bin` se vytvoří prázdný a uchová obsah
+([Studio a AppartusOS V12](docs/p65/V12_KERNEL.md#studio)).

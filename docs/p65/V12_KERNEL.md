@@ -85,20 +85,33 @@ Adresy veřejné jump table se nemění.
 | `XRUN jméno` | v SHELLu; monitor bere jen číslo slotu |
 | `XBANK`, `XTEST` | odstraněny (test EXRAM: `EXRTEST.P65`) |
 
-Nehotové: kopírování mezi EE zařízeními, `EEINFO`, emulace SPI NOR ve Studiu.
+Nehotové: kopírování mezi EE zařízeními a `EEINFO`.
+
+## Studio
+
+Obě Studia emulují SPI NOR na VIA PORTB desky V11. Obraz flash je soubor
+(chybějící se vytvoří prázdný, 8 MiB) a zápisy se do něj ukládají průběžně.
+
+- GUI: **Board → Attach EE0 flash image…** (Studio si cestu pamatuje);
+  Studio2: **Machine → Attach EE0 flash image…**.
+- CLI Studia: `--ee0 soubor.bin`, další čipy `nor attach 1..4 soubor` /
+  `nor detach n`. Studio2 CLI: `--ee0 soubor.bin`.
+
+Je nutné zapnout i EXRAM. Emulace neřeší časování, napětí ani ochranu zápisu.
 
 ## Testy
 
 ```bat
 build_appartus.bat
 build_p65_examples.bat
+build_studio.bat
 pip install py65==1.2.0
 python Firmware\tests\test_native_storage.py
-python Firmware\tests\test_v12_rom.py --rom output\firmware\APPARTUS_OS.bin --apps output\examples\p65
+python Firmware\tests\test_v12_rom.py --cli output\studio\build\bin\p65studio-cli.exe --rom output\firmware\APPARTUS_OS.bin --apps output\examples\p65
 python Firmware\tests\test_v12_kernel.py --rom output\firmware\APPARTUS_OS.bin
 ```
 
-`test_irq_tick.py` navíc potřebuje `p65studio-cli`.
+`test_irq_tick.py` také potřebuje `p65studio-cli`.
 
 ## Akceptace na hardwaru (neprovedeno)
 

@@ -69,6 +69,7 @@ public:
     void configureBoard(BoardRevision revision, std::optional<std::uint8_t> picoSlot = {});
     bool configureIoDeviceMap(const IoDeviceMap& map);
     bool enableExram(bool enabled = true);
+    SpiBus& spi() { return board_.spi(); }
     bool exramEnabled() const;
     std::uint8_t exramBank() const;
     std::span<const std::uint8_t> exram() const;

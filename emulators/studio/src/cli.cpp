@@ -25,7 +25,8 @@ void printUsage(std::ostream& out) {
            "  --exram-banks 8|32    Enable EXRAM with 128 KiB (mirrored) or 512 KiB\n"
            "  --pga-sd-volatile     Attach a blank volatile FAT SD image (requires --pico-slot)\n"
            "  --pga-sd-legacy       Card firmware without the $C0FF ordering fence\n"
-           "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n";
+           "  --gal-config FILE     Load a CUPL .pld source (v11 only)\n"
+           "  --ee0 FILE            SPI NOR image on /CS0; created erased (v11 only)\n";
 }
 
 std::uint8_t parseSlot(std::string_view text) {
@@ -70,6 +71,7 @@ struct Arguments {
     p65::BoardRevision revision = p65::BoardRevision::V10_2_1;
     std::optional<std::uint8_t> picoSlot;
     std::optional<std::string_view> galConfig;
+    std::optional<std::string_view> ee0;
     std::vector<std::string_view> positional;
 };
 
@@ -103,6 +105,7 @@ Arguments parseArguments(int argc, char** argv) {
         else if (arg == "--pga-sd-volatile") result.volatileSd = true;
         else if (arg == "--pga-sd-legacy") result.legacySd = true;
         else if (arg == "--gal-config") result.galConfig = next("--gal-config");
+        else if (arg == "--ee0") result.ee0 = next("--ee0");
         else if (arg == "--help" || arg == "-h") {
             printUsage(std::cout);
             std::exit(0);
@@ -145,6 +148,11 @@ int main(int argc, char** argv) {
             machine.setSdFence(false);
         if (hasGalConfig)
             machine.loadGalConfig(readGalConfig(*args.galConfig));
+        if (args.ee0) {
+            if (!p65::isV11Revision(args.revision))
+                throw std::invalid_argument("--ee0 requires a V11 board.");
+            machine.spi().attach(0, std::string(*args.ee0));
+        }
         const auto rom = readRom(args.positional[0]);
         machine.loadRom(rom);
         machine.reset();

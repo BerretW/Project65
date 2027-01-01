@@ -38,7 +38,7 @@ json registers(const p65::Machine& machine) {
 
 int machineInteractive(int argc, char** argv) {
     if (argc < 4)
-        throw std::invalid_argument("--machine-interactive requires PROFILE.json ROM.bin [--pico-slot 3-15] [--exram] [--pga-sd-volatile]");
+        throw std::invalid_argument("--machine-interactive requires PROFILE.json ROM.bin [--pico-slot 3-15] [--exram] [--pga-sd-volatile] [--ee0 FILE]");
     const auto profile = studio2::loadProfile(argv[2]);
     if (!profile.valid)
         throw std::invalid_argument(profile.error);
@@ -55,10 +55,13 @@ int machineInteractive(int argc, char** argv) {
     std::optional<std::uint8_t> picoSlot;
     bool volatileSd = false;
     bool exram = false;
+    std::optional<std::string> ee0;
     for (int i = 4; i < argc; ++i) {
         const std::string_view option(argv[i]);
         if (option == "--pga-sd-volatile" && !volatileSd) {
             volatileSd = true;
+        } else if (option == "--ee0" && !ee0 && i + 1 < argc) {
+            ee0 = argv[++i];
         } else if (option == "--exram" && !exram) {
             exram = true;
         } else if (option == "--pico-slot" && !picoSlot && i + 1 < argc) {
@@ -92,6 +95,11 @@ int machineInteractive(int argc, char** argv) {
     if (exram && !machine.enableExram())
         throw std::invalid_argument("--exram requires a V11 board with free CS8/CS9");
     if (volatileSd) machine.enableVolatilePgaSd();
+    if (ee0) {
+        if (!p65::isV11Revision(revision))
+            throw std::invalid_argument("--ee0 requires a V11 board");
+        machine.spi().attach(0, *ee0);
+    }
     machine.loadRom(image);
     machine.reset();
     std::cout << json({{"ok", true}, {"mode", "machine-interactive"},

@@ -66,15 +66,15 @@ jobs:
         run: pip install py65==1.2.0
       - name: Native storage tests
         run: python Firmware/tests/test_native_storage.py
-      - name: Boot, recovery and shell test
-        run: python Firmware/tests/test_v12_rom.py --rom output/firmware/APPARTUS_OS.bin --apps output/examples/p65
-      - name: Kernel API test
-        run: python Firmware/tests/test_v12_kernel.py --rom output/firmware/APPARTUS_OS.bin
       - name: Build Studio CLI
         run: |
           cmake -S emulators/studio -B output/studio-cli -DP65_BUILD_GUI=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build output/studio-cli --config Release --target p65studio-cli --parallel 4
+      - name: Boot, recovery and shell test in Studio
+        run: python Firmware/tests/test_v12_rom.py --cli output/studio-cli/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --apps output/examples/p65
+      - name: Kernel API test
+        run: python Firmware/tests/test_v12_kernel.py --rom output/firmware/APPARTUS_OS.bin
       - name: IRQ tick at 4 MHz
         run: python Firmware/tests/test_irq_tick.py --cli output/studio-cli/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
       - name: Upload ROM and P65 applications

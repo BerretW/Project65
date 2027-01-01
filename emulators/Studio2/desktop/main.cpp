@@ -307,6 +307,18 @@ private:
                 refreshViews();
             }
         });
+        addAction(machine, "Attach EE0 flash image…", [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "EE0 SPI flash image (V11 board)",
+                "ee0.bin", "Flash image (*.bin);;All files (*)", nullptr,
+                QFileDialog::DontConfirmOverwrite);
+            if (path.isEmpty()) return;
+            try {
+                machine_->spi().attach(0, std::filesystem::path(path.toStdU16String()));
+            } catch (const std::exception& error) {
+                reportError(QString::fromUtf8(error.what()));
+            }
+        });
+        addAction(machine, "Detach EE0 flash", [this] { machine_->spi().detach(0); });
 
         auto* view = menuBar()->addMenu("&View");
         auto* debug = menuBar()->addMenu("&Debug");
