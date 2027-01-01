@@ -1960,11 +1960,13 @@ shell_boot:
     BNE @done
     JSR _sd_present
     BCS @done
+.if !P65_NATIVE_FLASH
     LDA #<shell_path
     LDX #>shell_path
     LDY #shell_path_end-shell_path
     JSR shell_load
     BCC @loaded
+.endif
     LDA #<shell_root
     LDX #>shell_root
     LDY #shell_root_end-shell_root
@@ -2043,8 +2045,10 @@ _shell_execute:
 .segment "RODATA"
 shell_skip: .asciiz "ESC=ROM monitor"
 shell_name: .asciiz "SHELL"
+.if !P65_NATIVE_FLASH
 shell_path: .byte "/SYSTEM/SHELL.P65"
 shell_path_end:
+.endif
 shell_root: .byte "/SHELL.P65"
 shell_root_end:
 shell_monitor_only: .asciiz "?EXIT TO ROM MONITOR"
