@@ -11,6 +11,9 @@
 .setcpu "65C02"
 .macpack longbranch
 .include "../kernel_api.inc"
+.ifndef P65_NATIVE_FLASH
+P65_NATIVE_FLASH = 0
+.endif
 .ifndef P65_EXTERNAL_BASIC
 P65_EXTERNAL_BASIC = 0
 .endif
@@ -1226,6 +1229,14 @@ _mod_run:
 .export _mod_control
 .segment "CODE"
 _mod_control:
+.if P65_NATIVE_FLASH
+    CPX #MOD_CTL_STORAGE_QUERY
+    BNE :+
+    LDA #1
+    CLC
+    RTS
+:
+.endif
     CPX #MOD_CTL_LOAD_PATH
     BEQ @load
     CPX #MOD_CTL_SHELL_ENTER
