@@ -8,6 +8,12 @@ ABI 3 calls remain as documented in
 
 ## 1. Scope and layering
 
+> Storage direction (V11 hardware confirmed, V12+ ROM target): the primary
+> storage is now W25Q64 NOR on VIA SPI /CS0. See [P65F1 internal storage](P65F1_SPI_STORAGE.md).
+> The resident FLASH provider is the first acceptance step; the existing ROM
+> still boots from SD until the native SPI reader and recovery path are validated.
+> The SD-primary wording below describes the **current ROM**, not the target.
+
 SD is the primary storage and must be usable immediately after reset, without
 EXRAM or a dynamically loaded PicoVGA text driver. The existing native SD
 packet/mount/read/write routines stay in ROM. No CPU-side SPI is assumed:
