@@ -94,7 +94,7 @@ nor_enable:
     jsr nor_status
     and #3
     cmp #2
-    bne nor_error
+    jne nor_error
     clc
 @end:
     rts
@@ -156,7 +156,7 @@ nor_verify_page:
     jmp nor_error
 nor_program_page:
     lda addr
-    bne nor_error
+    jne nor_error
     jsr nor_enable
     bcs @end
     jsr select
@@ -176,16 +176,16 @@ nor_program_page:
     bcs @end
     jsr nor_status
     and #2
-    bne nor_error
+    jne nor_error
     jmp nor_verify_page
 @end:
     rts
 nor_erase:
     lda addr
-    bne nor_error
+    jne nor_error
     lda addr+1
     and #$0F
-    bne nor_error
+    jne nor_error
     jsr nor_enable
     bcs @end
     jsr select
