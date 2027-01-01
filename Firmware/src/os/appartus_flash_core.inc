@@ -1,5 +1,4 @@
-; P65F1 filesystem on SPI NOR. One implementation for the native kernel
-; (P65_FLASH_ROM=1) and for the resident FLASHFS.P65 driver.
+; P65F1 filesystem on SPI NOR.
 ;
 ; On media: sectors 0 and 1 hold two copies of the directory, data starts at
 ; sector 2 and every file is one contiguous run of 4 KiB sectors.
@@ -11,30 +10,17 @@
 ;
 ; Callers fill fs_rq (a VFS request; VFS_REQ_UNIT selects /CSn) and call
 ; fs_call with X = operation: C=0/A=0, or C=1/A=VFS_ERR_*.
-.ifndef P65_FLASH_ROM
-P65_FLASH_ROM = 0
-.endif
 .setcpu "65C02"
 .macpack longbranch
 .include "kernel_api.inc"
-; The resident driver runs from one writable RAM bank and has no BSS.
-.if P65_FLASH_ROM
-.define FS_BSS "BSS"
-.else
-.define FS_BSS "CODE"
-.endif
 PTR = OS_ZP_OSPTR
 IOPTR = OS_ZP_RDSRC
-IFACE = $62
-CONTROL = $63
 ENTRIES = 64
 E_START = 18
 E_SIZE = 20
 OP_FORMAT = 13
 OP_PROBE = 14
-OP_TAIL = 15                    ; resident driver only
 
-.if P65_FLASH_ROM
 .export _flash_dispatch = fs_call, _flash_probe, _flash_reset, fs_rq
 .segment "CODE"
 _flash_probe:
@@ -43,104 +29,6 @@ _flash_probe:
 _flash_reset:
     stz active
     rts
-.else
-.segment "HEADER"
-.res 64,0
-.segment "CODE"
-    jmp no_entry
-    jmp init
-    jmp shutdown
-    .byte 1,2,0,IFACE,1,0
-    .addr dispatch
-    .byte CONTROL,1,0
-    .addr control
-no_entry:
-    lda #VFS_ERR_UNSUPPORTED
-    sec
-    rts
-init:
-    cld
-    stz active
-    stz fs_rq+VFS_REQ_UNIT
-    ldx #OP_PROBE
-    jsr fs_call
-    bcs @done
-    lda #<mount_name
-    ldy #>mount_name
-    ldx #VFS_OP_REGISTER
-    jmp OS_VFS
-@done:
-    rts
-shutdown:
-    lda active
-    bne control_busy
-    clc
-    rts
-mount_name: .byte IFACE,0,"FLASH",0,0,0
-
-; Provider entry: A/Y = request in provider scratch, X = operation.
-dispatch:
-    sta PTR
-    sty PTR+1
-    ldy #VFS_REQ_SIZE-1
-@copy:
-    lda (PTR),y
-    sta fs_rq,y
-    dey
-    bpl @copy
-    stz fs_rq+VFS_REQ_UNIT
-    lda PTR
-    sta client
-    lda PTR+1
-    sta client+1
-    jsr fs_call
-    php
-    pha
-    lda client
-    sta PTR
-    lda client+1
-    sta PTR+1
-    lda fs_rq
-    sta (PTR)
-    ldy #VFS_REQ_DONE
-    lda fs_rq+VFS_REQ_DONE
-    sta (PTR),y
-    iny
-    lda fs_rq+VFS_REQ_DONE+1
-    sta (PTR),y
-    pla
-    plp
-    rts
-
-; X=0 quick format, X=1 last sector test; A=$A5 Y=$5A required.
-; The P65 utilities ask the user before issuing these calls.
-control:
-    cld
-    cpx #2
-    bcs no_entry
-    cmp #$A5
-    bne control_invalid
-    cpy #$5A
-    bne control_invalid
-    lda active
-    bne control_busy
-    stz fs_rq+VFS_REQ_UNIT
-    txa
-    beq :+
-    ldx #OP_TAIL
-    bra fs_call
-:
-    ldx #OP_FORMAT
-    bra fs_call
-control_invalid:
-    lda #VFS_ERR_INVALID
-    sec
-    rts
-control_busy:
-    lda #VFS_ERR_BUSY
-    sec
-    rts
-.endif
 
 ; ---------------------------------------------------------------- dispatcher
 fs_call:
@@ -149,11 +37,7 @@ fs_call:
     tsx
     stx fs_sp                   ; fail returns from here
     lda operation
-.if P65_FLASH_ROM
-    cmp #OP_TAIL
-.else
-    cmp #OP_TAIL+1
-.endif
+    cmp #OP_PROBE+1
     bcs e_unsupported
     asl
     tax
@@ -162,9 +46,6 @@ operations:
     .addr op_open, op_close, op_read, op_write, op_seek, op_opendir
     .addr op_readdir, op_stat, op_mutate, op_mutate, e_unsupported
     .addr e_unsupported, op_abort, op_format, op_probe
-.if !P65_FLASH_ROM
-    .addr op_tail
-.endif
 
 ; Each "lda #code" is skipped by the preceding BIT absolute opcode.
 e_invalid:     lda #VFS_ERR_INVALID
@@ -1214,49 +1095,9 @@ dirent_done:
     sta fs_rq+VFS_REQ_DONE
     jmp ok
 
-.if !P65_FLASH_ROM
-; Format-suite check of the last physical sector, if it is not allocated:
-; erase, program and verify its last page, erase again.
-op_tail:
-    jsr mount_fs
-    lda limit
-    sec
-    sbc #1
-    sta scan
-    sta extent
-    lda limit+1
-    sbc #0
-    sta scan+1
-    sta extent+1
-    jsr map_bit
-    and used,x
-    beq :+
-    jmp e_busy
-:
-    stz position+1
-    stz position+2
-    jsr file_addr
-    jsr nor_erase
-    lda #$0F
-    ora addr+1
-    sta addr+1
-    ldx #0
-@pattern:
-    txa
-    eor #$A5
-    sta page,x
-    inx
-    bne @pattern
-    jsr page_io
-    jsr nor_program
-    jsr file_addr
-    jsr nor_erase
-    jmp ok
-.endif
-
 .include "os/appartus_spi_nor.inc"
 
-.segment FS_BSS
+.segment "BSS"
 fs_rq: .res VFS_REQ_SIZE
 fs_sp: .res 1
 operation: .res 1
@@ -1287,9 +1128,6 @@ cached: .res 1
 filename: .res 17
 room: .res 1
 dotted: .res 1
-.if !P65_FLASH_ROM
-client: .res 2
-.endif
 entry: .res 32
 used: .res 256
 page: .res 256

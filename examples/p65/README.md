@@ -24,8 +24,8 @@ file before starting.
 the bank allocator and copy API. [`counter.asm`](counter.asm) builds
 `COUNTER.P65`, which keeps a run counter in its own bank: each `XRUN COUNTER`
 prints one more, so it shows that resident data survives other programs. The
-complete physical-board procedure, with expected output, is in
-[EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md).
+former [acceptance procedure](../../archive/pre_v12/docs/EXRAM_ACCEPTANCE.md)
+records expected output.
 
 All examples are [version 2 images](../../docs/p65/P65_FILE_FORMAT.md). Plain
 applications need kernel ABI 2; images with a type other than APP or with an
@@ -56,7 +56,7 @@ the [module guide](../../docs/p65/P65_MODULE_GUIDE.md) for how to write one.
 Load providers before the modules that require them: `XLOAD SERIAL`
 `TESTLIB.P65`, then `MODCLIENT.P65` (otherwise `?MISSING IFACE`), then
 `XRUN MODCLIENT`. The expected output is in
-[EXRAM_ACCEPTANCE.md](../../docs/p65/EXRAM_ACCEPTANCE.md#10-system-modules-phase-5b).
+[EXRAM_ACCEPTANCE.md](../../archive/pre_v12/docs/EXRAM_ACCEPTANCE.md#10-system-modules-phase-5b).
 
 ## RDPACK.P65: compact the RAMDisk
 
@@ -88,7 +88,7 @@ the RAM version `RDPACK.hex` instead: `LOAD` (send `RDPACK.hex`), then
 is not affected.
 
 Do not reset or power off the board while it runs: a file that is being moved
-could be damaged. See the [hardware test](../../docs/p65/EXRAM_ACCEPTANCE.md#13-rdpack-phase-5e-b0).
+could be damaged. See the [hardware test](../../archive/pre_v12/docs/EXRAM_ACCEPTANCE.md#13-rdpack-phase-5e-b0).
 
 ## VFSTEST.P65: native VFS reading
 
@@ -211,18 +211,6 @@ Datasheets: [25LC512](https://ww1.microchip.com/downloads/en/devicedoc/22065c.pd
 section 2.12 and [25LC1024](https://ww1.microchip.com/downloads/en/DeviceDoc/25LC1024-1-Mbit-SPI-Bus-Serial-EEPROM-20002064E.pdf)
 section 3.11; [W25Q64FV](https://media.digikey.com/pdf/Data%20Sheets/Winbond%20PDFs/W25Q64FV.pdf)
 JEDEC Read ID.
-
-## FLASHFS.P65: SPI NOR prototype driver
-
-The V12 ROM has native EE0–EE4 storage; this driver predates it and is kept for
-bring-up only. `FLASHFS.P65` mounts the W25Q64 on VIA /CS0 as `FLASH:`. Load the
-driver, then `FLASHTST.P65` and run `XRUN FLASHTST`. Choose F + Y
-only to format a disposable volume; T performs a test on an existing
-formatted volume, failing if either reserved test filename already exists.
-`FLASHFMT.P65` can format the volume separately after confirmation.
-
-See [P65F1 internal storage](../../docs/p65/P65F1_SPI_STORAGE.md) for the
-hardware acceptance procedure, exact media layout and constraints.
 
 ## Floppy loader (82077AA)
 

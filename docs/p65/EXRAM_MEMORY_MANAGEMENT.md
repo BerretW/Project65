@@ -286,4 +286,4 @@ were merged. VFS (profile C) left only 90 bytes, so profile D no longer includes
 | EXRAM, all options (D, before with `RDPACK`) | 16 | 13 | 4509 | 4508 | 75 |
 
 The limits of cooperative ownership are listed with the
-[manual hardware tests](EXRAM_ACCEPTANCE.md#known-limitations).
+[manual hardware tests](../../archive/pre_v12/docs/EXRAM_ACCEPTANCE.md#known-limitations).

@@ -397,7 +397,7 @@ OS_IFACE_CALL      = $FFA8
 ; X=module ID: run its shutdown and remove it. C=0 done; C=1, A=MOD_ERR_*.
 OS_MOD_UNLOAD      = $FFAB
 
-; BASIC extensions, ABI 1. See docs/p65/BASIC_EXTENSION_ABI.md.
+; BASIC extensions, ABI 1 (removed in V12; the numbers stay reserved).
 ; A BASIC_EXT module starts its code area at $8040 with the ABI version and
 ; its keyword list ("NAME",0 ...,0); the header entry handles every event.
 BASIC_EXT_ABI      = 1

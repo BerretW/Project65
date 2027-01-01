@@ -323,8 +323,7 @@ Reference modules built by
 Modules are native code with full access to the machine; load only code you
 trust.
 
-BASIC extensions (type `BASIC_EXT`) have their own
-[ABI](BASIC_EXTENSION_ABI.md).
+BASIC extensions (type `BASIC_EXT`) are no longer supported.
 
 ### Optional expansion interrupts (external BASIC kernel)
 

@@ -147,6 +147,11 @@ class V12RomTest(unittest.TestCase):
         session.type("BASIC")
         session.expect("BASIC> ")
         self.check_basic_language(session)
+        for line in ["NEW", '10 OPEN 1,"EE0:/HWTEST.TXT":SEEK 1,1', "20 PRINT GET(1):CLOSE 1"]:
+            session.command(line, "BASIC> ")
+        session.type("RUN")
+        self.assertIn("RUN\r\n54\r\n", session.expect("Ready."))  # "6" of P65-SD-OK
+        session.expect("BASIC> ")
         session.type("BYE")
         session.expect("> ")
 

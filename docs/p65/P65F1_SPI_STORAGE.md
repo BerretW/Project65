@@ -1,72 +1,17 @@
-# P65F1 internal SPI NOR storage — V11 acceptance / V12 kernel target
+# P65F1 SPI NOR storage format
 
-Status: resident driver accepted on physical V11 W25Q64 / CS0 at 4 MHz.
-EETEST confirmed EF 40 17 and WEL; FLASHTST passed format, final-sector
-program/erase, read/write/seek, abort, replacement, rename, stat and delete.
-The V12 ROM implements this format natively ([V12_KERNEL.md](V12_KERNEL.md));
-the ROM backend is verified in emulation only.
+The V12 ROM implements this format natively ([V12_KERNEL.md](V12_KERNEL.md)).
+The earlier resident prototype (`FLASHFS.P65`) passed acceptance on a physical
+V11 W25Q64 / CS0 at 4 MHz and is kept in the
+[archive](../../archive/pre_v12/examples/flashfs/); the ROM backend itself is
+verified in emulation only.
 
 ## Hardware
 
-The VIA SPI bus is the primary-storage design for Project65. V11 uses
-the attached level-shifter prototype; V12+ should integrate it on the board:
-PB0 MOSI, PB1 SCK, PB2 /CS0, PB7 MISO, /CS1..4 reserved; PORTA (keyboard),
-timer 1 and JP1 joystick unchanged. W25Q64 uses 3.3 V. Dedicated SPI ownership.
-The resident provider below is not needed with the V12 ROM.
-
-## P65 programs
-
-- FLASHFS.P65: resident VFS provider (interface $62 v1, mount FLASH:),
-  with control interface $63 v1 (X=0 quick format, X=1 final-sector diagnostic;
-  A=$A5/Y=$5A).
-- FLASHFMT.P65: standalone quick-format utility, asks for Y confirmation.
-- FLASHTST.P65: format (optional), create/write/read/seek/EOF, existing-name
-  rejection, aborted replacement, shorter replacement, rename, stat and
-  delete acceptance.
-- EETEST.P65: existing read-only NOR identification test.
-
-Use an EXRAM AppartusOS ROM with the VFSP provider capability. Build with
-`build_p65_examples.bat`. Upload FLASHFS and FLASHTST via `XLOAD SERIAL`
-(XMODEM-CRC), then:
-
-```text
-XRUN FLASHTST
-```
-
-Choose F, then Y on the blank/disposable flash to format and test. F destroys
-the existing filesystem directory! T runs without formatting, requires both
-SPITEST.BIN and SPIREN.BIN to be absent, and removes its file on success.
-Never power off during formatting or the test, and back up any data first.
-A failure can leave a test file; the test prints the VFS error code.
-
-Expected stages:
-```text
-PASS: FORMAT / EMPTY ROOT
-PASS: LAST SECTOR ERASE / LAST PAGE PROGRAM / ERASE
-PASS: CREATE / WRITE / READ / EOF / SEEK
-PASS: CREATE EXISTING REFUSED
-PASS: ABORT preserves original
-PASS: REPLACE (785 bytes) / READ / EOF
-PASS: RENAME / OLD NAME ABSENT / READ
-PASS: STAT exact length
-PASS: DELETE / ABSENT
-FLASHTST PASS
-```
-
-After confirmed format the test also verifies complete erase of the last
-sector ($7FF000), programs and checks its last page ($7FFF00), erases it again,
-and remounts metadata. It refuses that diagnostic when the sector is allocated.
-The first data pattern is 5137 bytes (20 pages plus 17 bytes), verified byte
-for byte across a 4096-byte sector boundary. The second version is 785 bytes
-(3 pages plus 17), with different contents and EOF. Abort stages a page
-without publishing a new directory. Each reopen remounts on-media metadata.
-The test verifies sector erase, page programming and page readback through
-the actual driver; it is not an exhaustive 8 MiB surface or wear test.
-
-For formatting separately, load FLASHFMT.P65 and run `XRUN FLASHFMT`.
-It erases both directory sectors and creates an empty new directory;
-data sectors are erased lazily before use. This is a quick logical format,
-not secure erasure of the whole chip.
+The VIA SPI bus is the primary storage of Project65: PB0 MOSI, PB1 SCK,
+PB2 /CS0, PB3–PB6 /CS1–4, PB7 MISO; PORTA (keyboard), timer 1 and the JP1
+joystick are unchanged. W25Q64 uses 3.3 V with level conversion.
+`EETEST.P65` is a read-only NOR identification test.
 
 ## P65F1 on-media layout (version 1, W25Q64)
 

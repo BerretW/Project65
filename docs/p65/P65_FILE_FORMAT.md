@@ -37,7 +37,7 @@ and an interface version other than the one it implements.
 | `$10` | 4 | Image CRC32 | CRC-32/ISO-HDLC over the image |
 | `$14` | 4 | Required hardware | Bit mask below; other bits are invalid |
 | `$18` | 32 | Application name | Printable ASCII, NUL-terminated and zero-padded |
-| `$38` | 1 | Module type | `1` APP, `2` DRIVER, `3` LIBRARY, `4` BASIC_EXT ([ABI](BASIC_EXTENSION_ABI.md)), `5` SERVICE |
+| `$38` | 1 | Module type | `1` APP, `2` DRIVER, `3` LIBRARY, `4` BASIC_EXT (removed in V12), `5` SERVICE |
 | `$39` | 1 | Module interface version | `1` |
 | `$3A` | 2 | Initialization entry | Bank 0 address, 0 = none |
 | `$3C` | 2 | Shutdown entry | Bank 0 address, 0 = none |

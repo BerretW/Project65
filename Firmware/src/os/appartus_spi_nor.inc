@@ -250,7 +250,7 @@ transfer:
     lda rx
     rts
 
-.segment FS_BSS
+.segment "BSS"
 shadow: .res 1
 selected: .res 1
 tx: .res 1

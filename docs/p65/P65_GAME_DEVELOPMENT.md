@@ -13,7 +13,7 @@ uses a PicoVGA sprite packet stored in its second bank.
 `HWTEST.P65` runs the real-hardware acceptance checks documented in
 [examples/p65/README.md](../../examples/p65/README.md), and `EXRTEST.P65` tests
 the bank allocator and copy calls; see the
-[acceptance procedure](EXRAM_ACCEPTANCE.md).
+[acceptance procedure](../../archive/pre_v12/docs/EXRAM_ACCEPTANCE.md) (historical).
 `FULL512.P65` occupies all 524288 bytes, including the header, and is useful
 for a maximum-size transfer check on an empty 32-bank card.
 

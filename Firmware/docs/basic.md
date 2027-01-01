@@ -446,12 +446,29 @@ použít beze změny. Sprity se ovládají přes `POKE $C0F0` podle
 PGA2350 může podporovat 256 sprite ID; jejich skutečné vykreslení a časování
 je nutné ověřit na hardwaru.
 
-Dřívější příkazy `VCLS`, `VCOLOR`, `VLOCATE`, `VPRINT` a `VPUT` v ROM nejsou;
-jejich zdrojový kód je v [basic_graphics.inc](../reference/basic_graphics.inc)
-pro pozdější rozšiřující modul.
+Dřívější příkazy `VCLS`, `VCOLOR`, `VLOCATE`, `VPRINT` a `VPUT` v BASICu nejsou.
 
 `GET A$` načte znak z ACIA bez čekání; pokud znak není k dispozici, nastaví
 proměnnou na prázdný znak. Porovnání řetězců podporuje `=` a `<>`.
+
+### Datové soubory
+
+```basic
+10 OPEN 1,"EE0:/DATA.BIN"
+20 SEEK 1,100
+30 A=GET(1)
+40 PRINT A
+50 CLOSE 1
+```
+
+- Kanály `1`–`3`, jen pro čtení. Na EE zařízeních může být otevřený jen jeden
+  soubor.
+- `GET(kanál)` vrací bajt 0–255, na konci souboru -1.
+- `SEEK kanál,offset` nastaví absolutní pozici (desítková konstanta), nebo
+  `SEEK kanál,(dolní),(horní)` pro vypočtené 32bitové pozice.
+- `CLOSE kanál` uvolní kanál; `BYE` zavře všechny. `NEW`, `RUN` a `END` je
+  nezavírají.
+- Chyby se hlásí jako `?VFS xx`.
 
 ### 4.16 DATA / READ
 
@@ -596,10 +613,6 @@ Chyba vždy zastaví program. BASIC vypíše jednu z těchto hlášek:
 60 PRINT "Cislo je kladne"
 70 END
 ```
-
-Starší hra [space_defender.bas](../reference/space_defender.bas) používá
-odstraněné příkazy `V*`, takže s aktuální ROM neběží; je uložená jako
-reference pro pozdější grafický modul.
 
 ## 9. Praktické poznámky
 

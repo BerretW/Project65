@@ -39,9 +39,6 @@ def build(output):
         hello = assemble("hello", True)
         hwtest = assemble("hwtest", True)
         eetest = assemble("eetest", True)
-        flashfs = assemble("flashfs", True)
-        flashfmt = assemble("flashfmt", True)
-        flashtst = assemble("flashtst", True)
         # Deterministic fixture read back by VFSTEST (generated there as well).
         fixture = bytes(((i * 13 + 5) ^ (i >> 8)) & 255 for i in range(1500))
         (output / "VFSFIX.BIN").write_bytes(fixture)
@@ -109,9 +106,6 @@ def build(output):
             ("TESTDRV", [testdrv], 0, "driver"),
             ("HWTEST", [hwtest], 1, "app"),
             ("EETEST", [eetest], 0, "app"),
-            ("FLASHFS", [flashfs], 0, "driver"),
-            ("FLASHFMT", [flashfmt], 0, "app"),
-            ("FLASHTST", [flashtst], 0, "app"),
             ("VFSTEST", [vfstest], 0, "app"),
             ("VFSWRITE", [vfswrite], 0, "app"),
             ("VFSRAM", [vfsram], 0, "app"),
@@ -126,7 +120,7 @@ def build(output):
              + [bytes(BANK_SIZE - 1) + b"\xA5"], 0, "app"),
         ):
             options = {"minimum_abi": 3} if name == "SHELL" else {}
-            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS", "FAT12", "FLASHFS"):     # init, shutdown, table
+            if name in ("FDC", "TESTLIB", "TESTDRV", "PICOVGA", "MOCKFS", "FAT12"):     # init, shutdown, table
                 options = {"init_address": 0x8043, "shutdown_address": 0x8046,
                            "extension_address": 0x8049}
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT", "SHELL", "TERMTEST", "P65CMD"):

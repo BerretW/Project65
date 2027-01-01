@@ -8,11 +8,8 @@
 - [EXRAM kernel API](EXRAM_KERNEL_API.md) – registry a služby firmware.
 - [Správa paměti EXRAM](EXRAM_MEMORY_MANAGEMENT.md) – vlastnictví bank; alokátor, kopírování, až 8 rezidentních programů (`XLIST`, `XDEL`), mapa bank (`XMAP`) a RAMDisk v EXRAM jsou hotové, BankBASIC zatím ne.
 - [Sériové nahrávání](P65_SERIAL_UPLOAD.md) – Studio, XMODEM a hardwarové požadavky.
-- [Ruční akceptace na hardwaru](EXRAM_ACCEPTANCE.md) – postup, očekávaný výstup a známá omezení (na fyzické desce zatím neprovedeno).
+- [P65 Commander](COMMANDER.md) – dvoupanelový správce souborů.
 
 ROM a úložiště popisuje [AppartusOS V12](V12_KERNEL.md).
-Zdrojové kódy příkladů jsou v [examples/p65](../../examples/p65/).
-
-- [BASIC.P65 – historie migrace](BASIC_P65_MIGRATION.md)
-
-- [P65 Commander](COMMANDER.md) – dvoupanelový správce souborů.
+Zdrojové kódy příkladů jsou v [examples/p65](../../examples/p65/), historické
+dokumenty v [archivu](../../archive/pre_v12/).

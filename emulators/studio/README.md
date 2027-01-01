@@ -309,8 +309,9 @@ serial input, set `P65_TEST_APPARTUS_ROM` to its absolute path before running
 CTest. The optional test waits for the shell prompt and sends `VER`.
 It also runs a small RAM program calling the ROM's `OS_FOPEN`, `OS_FPUTC`
 and `PICO_PUTC` entries and checks the resulting PicoVGA text memory.
-Set both `P65_TEST_PICO_HEX` and `P65_TEST_PICO_BIN` to the generated
-`output/examples/vga_test/pico_stress.hex` and `.bin` absolute paths to additionally
+Set both `P65_TEST_PICO_HEX` and `P65_TEST_PICO_BIN` to absolute paths of
+`pico_stress.hex` and `.bin`, built from the
+[archived V10 example](../../archive/pre_v12/examples/vga_test/), to additionally
 compare the real `$3100` HEX image against its binary byte-for-byte.
 With `P65_TEST_APPARTUS_ROM` and `P65_TEST_PICO_BIN` set, the CTest machine
 test also boots the ROM with the C++ CPU and executes the stress binary in

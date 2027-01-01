@@ -47,8 +47,7 @@ enough free banks (`?NOT ENOUGH BANKS`) or the image is version 1
 (`?OLD P65 (V1)`). A transfer that fails later (cancel, timeout, read error,
 early end, wrong CRC) releases only the banks claimed for it. The entry, init,
 shutdown and extension table addresses are checked once the image is stored;
-then the loader checks interfaces and
-[BASIC keywords](BASIC_EXTENSION_ABI.md) (`?CONFLICT`, `?MISSING IFACE`) and calls
+then the loader checks interfaces (`?CONFLICT`, `?MISSING IFACE`) and calls
 init (`?INIT FAILED`). Every failure removes only the new module. In every case
 the selected bank is restored.
 
@@ -150,7 +149,7 @@ is physical bank *n*.
 | `OS_IFACE_FIND` (`$FFA5`) | A = interface ID, Y = minimum version → C=0, X = module ID, A = version; C=1, A = `MOD_ERR_IFACE` |
 | `OS_IFACE_CALL` (`$FFA8`) | `JSR` + `.byte id, minimum version`; like `OS_MOD_CALL` into the current provider |
 | `OS_MOD_UNLOAD` (`$FFAB`) | X = module ID; shutdown and remove → C=0, or C=1 and A = `MOD_ERR_*` |
-| `OS_BASIC_EXT` (`$FFAE`) | interpreter services for the running [BASIC extension](BASIC_EXTENSION_ABI.md) |
+| `OS_BASIC_EXT` (`$FFAE`) | removed in V12, returns C=1 |
 | `OS_RD_MAINT` (`$FFB1`) | [RAMDisk maintenance](EXRAM_KERNEL_API.md#ramdisk-maintenance) for `RDPACK.P65` |
 
 Details and examples are in the [module guide](P65_MODULE_GUIDE.md).
@@ -207,7 +206,7 @@ unload (`P65_ERR_BUSY`, `MOD_ERR_BUSY`).
 | `APP` | 1 | foreground application, started by `XRUN` |
 | `DRIVER` | 2 | hardware driver exporting a device interface |
 | `LIBRARY` | 3 | shared routines |
-| `BASIC_EXT` | 4 | [AppartusBASIC statements](BASIC_EXTENSION_ABI.md) |
+| `BASIC_EXT` | 4 | removed in V12; the loader rejects it |
 | `SERVICE` | 5 | resident system service |
 
 `DRIVER`, `LIBRARY` and `SERVICE` behave the same; the type only tells the
