@@ -7,7 +7,7 @@ PTR = OS_ZP_OSPTR
 IOPTR = OS_ZP_RDSRC
 IFACE = $62
 CONTROL = $63
-ENTRIES = 32
+ENTRIES = 64
 ENTRY_SIZE = 32
 E_START = 18
 E_SIZE = 20
@@ -63,16 +63,16 @@ control:
     sta PTR
     lda #>directory
     sta PTR+1
-    ldx #4
+    ldx #8
     lda #0
     ldy #0
 @clear:
     sta (PTR),y
     iny
-    bne @clear
+    jne @clear
     inc PTR+1
     dex
-    bne @clear
+    jne @clear
     stz generation
     stz generation+1
     lda #1
@@ -127,19 +127,19 @@ dispatch:
     jmp unsupported
 
 invalid: lda #VFS_ERR_INVALID
-    bra error
+    jmp error
 busy: lda #VFS_ERR_BUSY
-    bra error
+    jmp error
 badfd: lda #VFS_ERR_BADF
-    bra error
+    jmp error
 unsupported: lda #VFS_ERR_UNSUPPORTED
-    bra error
+    jmp error
 not_found: lda #VFS_ERR_NOT_FOUND
-    bra error
+    jmp error
 exists: lda #VFS_ERR_EXISTS
-    bra error
+    jmp error
 full: lda #VFS_ERR_FULL
-    bra error
+    jmp error
 corrupt: lda #VFS_ERR_CORRUPT
 error: sec
     rts
@@ -192,7 +192,7 @@ parse_name:
 @clear:
     sta filename,x
     dex
-    bpl @clear
+    jpl @clear
     lda (PTR)
     cmp #'/'
     jne invalid
@@ -202,11 +202,11 @@ parse_name:
     stz component
 @next:
     lda (PTR),y
-    beq @end
+    jeq @end
     cpx #16
     jcs invalid
     cmp #'.'
-    beq @dot
+    jeq @dot
     cmp #'a'
     bcc :+
     cmp #'z'+1
@@ -214,34 +214,34 @@ parse_name:
     and #$DF
 :
     cmp #'A'
-    bcc @digit
+    jcc @digit
     cmp #'Z'+1
-    bcc @char
+    jcc @char
 @digit:
     cmp #'0'
-    bcc @special
+    jcc @special
     cmp #'9'+1
-    bcc @char
+    jcc @char
 @special:
     cmp #'_'
-    beq @char
+    jeq @char
     cmp #'-'
     jne invalid
 @char:
     inc component
     pha
     lda dotted
-    beq @base
+    jeq @base
     lda component
     cmp #4
-    bra @limit
+    jmp @limit
 @base:
     lda component
     cmp #13
 @limit:
     pla
     jcs invalid
-    bra @store
+    jmp @store
 @dot:
     lda dotted
     jne invalid
@@ -254,7 +254,7 @@ parse_name:
     sta filename,x
     inx
     iny
-    bra @next
+    jmp @next
 @end:
     lda component
     jeq invalid
@@ -278,27 +278,27 @@ lookup:
 @loop:
     jsr entry_ptr
     lda (PTR)
-    bne @match
+    jne @match
     lda free_index
     cmp #$FF
-    bne @next
+    jne @next
     stx free_index
-    bra @next
+    jmp @next
 @match:
     ldy #0
 @char:
     lda (PTR),y
     cmp filename,y
-    bne @next
+    jne @next
     iny
     cpy #17
-    bne @char
+    jne @char
     clc
     rts
 @next:
     inx
     cpx #ENTRIES
-    bne @loop
+    jne @loop
     lda #VFS_ERR_NOT_FOUND
     sec
     rts
@@ -318,21 +318,21 @@ open:
     lda (PTR),y
     sta flags
     cmp #VFS_OPEN_READ
-    beq @find
+    jeq @find
     cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE)
-    beq @find
+    jeq @find
     cmp #(VFS_OPEN_WRITE|VFS_OPEN_CREATE|VFS_OPEN_TRUNCATE)
     jne invalid
 @find:
     jsr lookup
-    bcs @missing
+    jcs @missing
     stx index
     lda flags
     cmp #VFS_OPEN_READ
-    beq @reader
+    jeq @reader
     and #VFS_OPEN_TRUNCATE
     jeq exists
-    bra @writer
+    jmp @writer
 @missing:
     lda flags
     cmp #VFS_OPEN_READ
@@ -350,7 +350,7 @@ open:
     lda addr,x
     sta next_page,x
     dex
-    bpl @save
+    jpl @save
     stz position
     stz position+1
     stz position+2
@@ -358,7 +358,7 @@ open:
     stz page_used
     jsr clear_page
     lda #2
-    bra @opened
+    jmp @opened
 @reader:
     jsr load_entry
     stz position
@@ -389,7 +389,7 @@ load_entry:
     iny
     inx
     cpx #3
-    bne @size
+    jne @size
     rts
 
 ; Validate caller fixed-RAM span. count and buffer are mutable private copies.
@@ -477,10 +477,10 @@ buf_ptr:
 at_end:
     lda position+2
     cmp length+2
-    bne @done
+    jne @done
     lda position+1
     cmp length+1
-    bne @done
+    jne @done
     lda position
     cmp length
 @done:
@@ -496,11 +496,11 @@ read_file:
 @loop:
     lda count
     ora count+1
-    beq @ok
+    jeq @ok
     jsr at_end
-    bcs @ok
+    jcs @ok
     lda cached
-    bne @copy
+    jne @copy
     jsr set_base
     clc
     lda addr+1
@@ -519,9 +519,9 @@ read_file:
     sta (PTR)
     jsr advance
     lda position
-    bne @loop
+    jne @loop
     stz cached
-    bra @loop
+    jmp @loop
 @ok:
     lda #0
     jmp report
@@ -538,17 +538,17 @@ seek:
     ldy #VFS_REQ_OFFSET+2
     lda (PTR),y
     cmp length+2
-    bcc @set
+    jcc @set
     jne invalid
     dey
     lda (PTR),y
     cmp length+1
-    bcc @set
+    jcc @set
     jne invalid
     dey
     lda (PTR),y
     cmp length
-    bcc @set
+    jcc @set
     jne invalid
 @set:
     ldy #VFS_REQ_OFFSET
@@ -559,7 +559,7 @@ seek:
     iny
     inx
     cpx #3
-    bne @copy
+    jne @copy
     stz cached
     jmp ok
 
@@ -574,22 +574,22 @@ write_file:
 @loop:
     lda count
     ora count+1
-    beq @ok
+    jeq @ok
     jsr at_end                  ; length is allocation capacity
-    bcs @full
+    jcs @full
     jsr buf_ptr
     ldx page_used
     lda (PTR)
     sta page,x
     inc page_used
-    beq @flush
+    jeq @flush
     jsr advance
-    bra @loop
+    jmp @loop
 @flush:
     jsr flush_page
-    bcs @fail
+    jcs @fail
     jsr advance
-    bra @loop
+    jmp @loop
 @full:
     lda #VFS_ERR_FULL
 @fail:
@@ -610,7 +610,7 @@ clear_page:
 @loop:
     sta page,x
     inx
-    bne @loop
+    jne @loop
     rts
 flush_page:
     ldx #2
@@ -618,16 +618,16 @@ flush_page:
     lda next_page,x
     sta addr,x
     dex
-    bpl @addr
+    jpl @addr
     lda addr+1
     and #$0F
-    bne @program
+    jne @program
     jsr nor_erase
-    bcs @end
+    jcs @end
 @program:
     jsr page_ptr
     jsr nor_program_page
-    bcs @end
+    jcs @end
     inc next_page+1
     bne :+
     inc next_page+2
@@ -640,11 +640,11 @@ flush_page:
 close:
     lda active
     cmp #2
-    bne abort
+    jne abort
     lda failed
     jne error
     lda page_used
-    beq @publish
+    jeq @publish
     jsr flush_page
     jcs error
 @publish:
@@ -655,13 +655,13 @@ close:
 @zero:
     sta (PTR),y
     dey
-    bpl @zero
+    jpl @zero
     ldy #16
 @name:
     lda filename,y
     sta (PTR),y
     dey
-    bpl @name
+    jpl @name
     ldy #E_START
     lda extent
     sta (PTR),y
@@ -676,9 +676,9 @@ close:
     iny
     inx
     cpx #3
-    bne @size
+    jne @size
     jsr commit
-    bcc abort
+    jcc abort
     sta failed
     jmp error
 abort:
@@ -689,18 +689,22 @@ abort:
 mutate:
     jsr prepare_path
     jcs error
+    jsr request_ptr
+    ldy #VFS_REQ_FLAGS
+    lda (PTR),y
+    jne invalid
     jsr lookup
     jcs not_found
     stx index
     lda operation
     cmp #VFS_OP_DELETE
-    bne @rename
+    jne @rename
     ldy #31
     lda #0
 @zero:
     sta (PTR),y
     dey
-    bpl @zero
+    jpl @zero
     jmp commit
 @rename:
     jsr request_ptr
@@ -723,7 +727,7 @@ mutate:
     jsr parse_name
     jcs error
     jsr lookup
-    bcs @newname
+    jcs @newname
     cpx index
     jeq ok
     jmp exists
@@ -735,7 +739,7 @@ mutate:
     lda filename,y
     sta (PTR),y
     dey
-    bpl @copy
+    jpl @copy
     jmp commit
 
 ; Root listing and stat. dirent is exactly 102 bytes.
@@ -785,7 +789,7 @@ stat_path:
     jsr dirent_args
     jcs error
     jsr root_path
-    bcs @file
+    jcs @file
     jsr zero_dirent
     lda #VFS_ATTR_DIR
     sta (IOPTR)
@@ -807,18 +811,18 @@ readdir:
 @loop:
     ldx dir_index
     cpx #ENTRIES
-    bcs @eof
+    jcs @eof
     inc dir_index
     jsr entry_ptr
     lda (PTR)
-    beq @loop
+    jeq @loop
     jmp emit_dirent
 @eof:
     lda #0
     jmp report
 dirent_args:
     lda count+1
-    bne @ok
+    jne @ok
     lda count
     cmp #VFS_DIRENT_SIZE
     jcc invalid
@@ -835,7 +839,7 @@ zero_dirent:
 @zero:
     sta (IOPTR),y
     dey
-    bpl @zero
+    jpl @zero
     rts
 emit_dirent:
     jsr zero_dirent
@@ -855,13 +859,13 @@ emit_dirent:
     sta (IOPTR),y
     inx
     cpx #3
-    bne @size
+    jne @size
     ldx #0
 @name:
     txa
     tay
     lda (PTR),y
-    beq @end
+    jeq @end
     pha
     txa
     clc
@@ -871,7 +875,7 @@ emit_dirent:
     sta (IOPTR),y
     inx
     cpx #16
-    bne @name
+    jne @name
 @end:
     txa
     ldy #VFS_DIRENT_LEN
