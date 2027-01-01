@@ -9,9 +9,48 @@ import random
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).parent))
-import test_v12_rom as v12  # noqa: E402
-from test_native_storage import Nor  # noqa: E402
+from py65.devices.mpu65c02 import MPU
+
+ROM = None
+
+
+class Board:
+    """RAM, EXRAM, ROM and an always-ready ACIA; no storage, no interrupts."""
+
+    def __init__(self, banks):
+        self.ram = bytearray(0x8000)
+        self.exram = [bytearray(b"\x5a" * 0x4000) for _ in range(banks)]
+        self.io = bytearray(b"\xff" * 0x100)
+        self.bank = 0
+        self.tx = bytearray()
+
+    def __len__(self):
+        return 0x10000
+
+    def __getitem__(self, address):
+        if isinstance(address, slice):
+            return [self[a] for a in range(*address.indices(0x10000))]
+        if address < 0x8000:
+            return self.ram[address]
+        if address < 0xC000:
+            return self.exram[self.bank][address - 0x8000]
+        if address < 0xC002:
+            return 0x10 if address == 0xC001 else 0  # ACIA: nothing received
+        if address < 0xC100:
+            return self.io[address - 0xC000]
+        return ROM[address - 0xC000]
+
+    def __setitem__(self, address, value):
+        if address < 0x8000:
+            self.ram[address] = value
+        elif address < 0xC000:
+            self.exram[self.bank][address - 0x8000] = value
+        elif address == 0xC000:
+            self.tx.append(value)
+        elif 0xC080 <= address < 0xC090:
+            self.bank = address & 7
+        elif address < 0xC100 and address != 0xC0FF:
+            self.io[address - 0xC000] = value
 
 RD_INIT, RD_FIND, RD_SAVE, RD_DEL, RD_CPY = 0xFF39, 0xFF3F, 0xFF42, 0xFF45, 0xFF4E
 FOPEN, FCLOSE, FGETC = 0xFF54, 0xFF57, 0xFF5A
@@ -25,9 +64,15 @@ SENTINEL = 0x0200
 
 class Machine:
     def __init__(self, banks=8):
-        self.session = v12.Session({0: Nor()}, banks)
-        self.session.expect("> ")
-        self.board, self.cpu = self.session.board, self.session.cpu
+        self.board = Board(banks)
+        self.cpu = MPU(memory=self.board)
+        self.cpu.pc = ROM[0x3FFC] | ROM[0x3FFD] << 8
+        for _ in range(5000):
+            for _ in range(2000):
+                self.cpu.step()
+            if self.board.tx.endswith(b"\r\n> "):
+                return
+        raise AssertionError(f"no monitor prompt: {bytes(self.board.tx)!r}")
 
     def call(self, address, a=0, x=0, y=0):
         """JSR address; returns (carry, A, X, Y)."""
@@ -178,5 +223,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--rom", required=True, type=Path)
     args, rest = parser.parse_known_args()
-    v12.ROM = args.rom.read_bytes()
+    ROM = args.rom.read_bytes()
     unittest.main(argv=[sys.argv[0], *rest])

@@ -12,7 +12,7 @@ byly odstraněny; starší revize zůstávají v předchozích commitech a vydá
 - sériová konzole 19200 8N1. PicoVGA je volitelná.
 
 Ovladač NOR byl na skutečné desce ověřen jen s W25Q64 a jen jako rezidentní
-P65 driver. **ROM V12 jako celek je ověřena pouze v emulaci (py65).**
+P65 driver. **ROM V12 jako celek je ověřena pouze v emulaci (Studio, py65).**
 
 ## Co je v ROM a co na EE0
 
