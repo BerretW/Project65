@@ -237,6 +237,19 @@ section 2.12 and [25LC1024](https://ww1.microchip.com/downloads/en/DeviceDoc/25L
 section 3.11; [W25Q64FV](https://media.digikey.com/pdf/Data%20Sheets/Winbond%20PDFs/W25Q64FV.pdf)
 JEDEC Read ID.
 
+## FLASHFS.P65: internal SPI NOR storage
+
+`FLASHFS.P65` mounts the W25Q64 on VIA /CS0 as `FLASH:`. Load the
+driver, then `FLASHTST.P65` and run `XRUN FLASHTST`. Choose F + Y
+only to format a disposable volume; T performs a test on an existing
+formatted volume, failing if either reserved test filename already exists.
+`FLASHFMT.P65` can format the volume separately after confirmation.
+
+See [P65F1 internal storage](../../docs/p65/P65F1_SPI_STORAGE.md) for the
+hardware acceptance procedure, exact media layout, constraints, and migration
+to native SPI boot in the next ROM revision. This prototype does not replace
+the current ROM's SD boot path yet.
+
 ## Floppy loader (82077AA)
 
 `build_examples.py` builds the floppy loader
