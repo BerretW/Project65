@@ -1,6 +1,6 @@
 ; P65F1 on-media layout: sectors 0 and 1 redundant directories.
 ; Header (page 0): "P65F", version 1, generation LE16, CRC16/CCITT LE16.
-; Pages 1..4 = 32 fixed-size records; empty record all zero.
+; Pages 1..8 = 64 fixed-size records; empty record all zero.
 ; Record: name[17] (NUL), reserved byte, start sector LE16, size LE24,
 ; reserved bytes. File data is contiguous from start sector * 4096.
 ; All writes are COW, header published last after page verification.
@@ -9,7 +9,7 @@ mount_fs:
     stz valid_a
     lda #0
     jsr load_slot
-    bcs @b
+    jcs @b
     inc valid_a
     lda generation
     sta gen_a
@@ -18,15 +18,15 @@ mount_fs:
 @b:
     lda #1
     jsr load_slot
-    bcs @only_a
+    jcs @only_a
     lda valid_a
-    beq @valid
+    jeq @valid
     sec
     lda generation
     sbc gen_a
     lda generation+1
     sbc gen_a+1
-    bpl @valid
+    jpl @valid
 @only_a:
     lda valid_a
     jeq corrupt
@@ -48,7 +48,7 @@ load_slot:
     cmp magic,x
     jne corrupt
     dex
-    bpl @magic
+    jpl @magic
     lda page+5
     sta generation
     lda page+6
@@ -63,7 +63,7 @@ load_slot:
     inc IOPTR+1
     inc addr+1
     dec dir_pages
-    bne @read
+    jne @read
     jsr dir_crc
     lda crc
     cmp saved_crc
@@ -92,7 +92,7 @@ commit:
     inc IOPTR+1
     inc addr+1
     dec dir_pages
-    bne @program
+    jne @program
     jsr dir_crc
     jsr clear_page
     ldx #4
@@ -100,7 +100,7 @@ commit:
     lda magic,x
     sta page,x
     dex
-    bpl @magic
+    jpl @magic
     lda generation
     sta page+5
     lda generation+1
@@ -130,23 +130,36 @@ dir_first_page:
     sta IOPTR
     lda #>directory
     sta IOPTR+1
-    lda #4
+    lda #8
     sta dir_pages
     rts
 ; CRC16-CCITT, polynomial $1021, initial $FFFF, no final XOR.
+; Feed generation LE16 first, then all directory bytes.
 dir_crc:
     lda #$FF
     sta crc
     sta crc+1
+    lda generation
+    jsr crc_byte
+    lda generation+1
+    jsr crc_byte
     lda #<directory
     sta PTR
     lda #>directory
     sta PTR+1
-    lda #4
+    lda #8
     sta dir_pages
     ldy #0
 @byte:
     lda (PTR),y
+    jsr crc_byte
+    iny
+    jne @byte
+    inc PTR+1
+    dec dir_pages
+    jne @byte
+    rts
+crc_byte:
     eor crc+1
     sta crc+1
     ldx #8
@@ -162,12 +175,7 @@ dir_crc:
     sta crc+1
 :
     dex
-    bne @bit
-    iny
-    bne @byte
-    inc PTR+1
-    dec dir_pages
-    bne @byte
+    jne @bit
     rts
 
 ; One byte per physical sector in this resident bank. Rebuilt from directory
@@ -183,10 +191,10 @@ build_map:
 @clear:
     sta (PTR),y
     iny
-    bne @clear
+    jne @clear
     inc PTR+1
     dex
-    bne @clear
+    jne @clear
     lda #1
     sta used
     sta used+1
@@ -241,14 +249,14 @@ build_map:
     lda extent_size+1
     and #$0F
     ora extent_size
-    beq @mark
+    jeq @mark
     inc blocks
-    bne @mark
+    jne @mark
     inc blocks+1
 @mark:
     lda blocks
     ora blocks+1
-    beq @next
+    jeq @next
     lda scan_sector+1
     cmp #8
     jcs corrupt
@@ -263,7 +271,7 @@ build_map:
     dec blocks+1
 :
     dec blocks
-    bra @mark
+    jmp @mark
 @next:
     inc scan_index
     lda scan_index
@@ -300,14 +308,14 @@ alloc_run:
 @loop:
     jsr map_ptr
     lda (PTR)
-    beq @free
+    jeq @free
     stz run_len
     stz run_len+1
-    bra @next
+    jmp @next
 @free:
     lda run_len
     ora run_len+1
-    bne @extend
+    jne @extend
     lda scan_sector
     sta run_start
     lda scan_sector+1
@@ -319,11 +327,11 @@ alloc_run:
 :
     lda run_len+1
     cmp best_len+1
-    bcc @next
-    bne @best
+    jcc @next
+    jne @best
     lda run_len
     cmp best_len
-    bcc @next
+    jcc @next
 @best:
     lda run_len
     sta best_len
@@ -337,7 +345,7 @@ alloc_run:
     jsr next_sector
     lda scan_sector+1
     cmp #8
-    bne @loop
+    jne @loop
     lda best_len
     ora best_len+1
     jeq full
