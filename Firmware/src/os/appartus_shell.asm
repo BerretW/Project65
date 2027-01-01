@@ -508,6 +508,11 @@ commands:
     .if !P65_EXTERNAL_SHELL
     shell_entry "DUMP", _cmd_dump
     .endif
+ .if P65_NATIVE_FLASH
+    shell_entry "FLASHDIR", _cmd_sddir
+    shell_entry "FLASHFMT", _cmd_flashfmt
+    shell_entry "FLASHWR", _cmd_flashwr
+.endif
     shell_entry "SDDIR", _cmd_sddir
 .if !P65_EXTERNAL_BASIC
     shell_entry "SDRUN", _cmd_sdrun
@@ -1120,6 +1125,156 @@ _shell_cancelled:
 ; ---------------------------------------------------------------------------
 ; SD commands
 ; ---------------------------------------------------------------------------
+.if P65_NATIVE_FLASH
+.import _flash_format, _sd_create, _sd_replace, _sd_write_block, _sd_finish, _sd_close
+.segment "BSS"
+flash_wr_path: .res 18
+flash_wr_length: .res 1
+flash_wr_source: .res 2
+flash_wr_left: .res 2
+flash_wr_chunk: .res 1
+.segment "RODATA"
+flash_fmt_prompt: .asciiz "FORMAT FLASH: ALL FILES LOST. Y = confirm "
+flash_replace_prompt: .asciiz "File exists. Replace? Y = confirm "
+.segment "CODE"
+_cmd_flashfmt:
+    jsr _tok_next
+    jne _shell_bad_args
+    lda #<flash_fmt_prompt
+    ldx #>flash_fmt_prompt
+    jsr _acia_puts
+    jsr _acia_getc
+    jsr _con_upper
+    cmp #'Y'
+    jne _shell_cancelled
+    jsr _flash_format
+    jcs _shell_sd_result
+    jmp _shell_done
+
+; Recovery for blank Flash, no EXRAM or P65 application required.
+; LOAD a binary encoded as Intel HEX to $1800..$5DFF, then
+; FLASHWR NAME.EXT start length (hex). Exact bytes, no transfer padding.
+_cmd_flashwr:
+    ldx parse_idx
+@skip:
+    lda cmd_buf,x
+    jeq _shell_bad_args
+    cmp #' '
+    bne @begin
+    inx
+    bra @skip
+@begin:
+    ldy #0
+    lda #'/'
+    sta flash_wr_path,y
+    iny
+@name:
+    lda cmd_buf,x
+    beq @end
+    cmp #' '
+    beq @end
+    cpy #17
+    jcs _shell_bad_args
+    sta flash_wr_path,y
+    iny
+    inx
+    bra @name
+@end:
+    cpy #2
+    jcc _shell_bad_args
+    sty flash_wr_length
+    lda #0
+    sta flash_wr_path,y
+    stx parse_idx
+    jsr _hex_arg
+    jcs _shell_bad_args
+    cpx #$18
+    jcc _shell_bad_args
+    sta flash_wr_source
+    stx flash_wr_source+1
+    jsr _hex_arg
+    jcs _shell_bad_args
+    sta flash_wr_left
+    stx flash_wr_left+1
+    ora flash_wr_left+1
+    jeq _shell_bad_args
+    clc
+    lda flash_wr_source
+    adc flash_wr_left
+    tay
+    lda flash_wr_source+1
+    adc flash_wr_left+1
+    jcs _shell_bad_args
+    cmp #$5E
+    bcc @range_ok
+    jne _shell_bad_args
+    cpy #0
+    jne _shell_bad_args
+@range_ok:
+    jsr _tok_next
+    jne _shell_bad_args
+    lda #<flash_wr_path
+    sta os_ptr
+    lda #>flash_wr_path
+    sta os_ptr+1
+    ldx flash_wr_length
+    jsr _sd_create
+    bcc @write
+    cmp #8
+    jne _shell_sd_result
+    lda #<flash_replace_prompt
+    ldx #>flash_replace_prompt
+    jsr _acia_puts
+    jsr _acia_getc
+    jsr _con_upper
+    cmp #'Y'
+    jne _shell_cancelled
+    jsr _sd_replace
+    jcs _shell_sd_result
+@write:
+    lda flash_wr_left+1
+    bne @full
+    lda flash_wr_left
+    cmp #128
+    bcc @count
+@full:
+    lda #128
+@count:
+    sta flash_wr_chunk
+    tax
+    lda flash_wr_source
+    sta os_ptr
+    lda flash_wr_source+1
+    sta os_ptr+1
+    jsr _sd_write_block
+    bcs @abort
+    clc
+    lda flash_wr_source
+    adc flash_wr_chunk
+    sta flash_wr_source
+    bcc :+
+    inc flash_wr_source+1
+:
+    sec
+    lda flash_wr_left
+    sbc flash_wr_chunk
+    sta flash_wr_left
+    lda flash_wr_left+1
+    sbc #0
+    sta flash_wr_left+1
+    ora flash_wr_left
+    bne @write
+    jsr _sd_finish
+    bcs @abort
+    jmp _shell_done
+@abort:
+    pha
+    jsr _sd_close
+    pla
+    sec
+    jmp _shell_sd_result
+.endif
+
 _cmd_sddir:
     JSR _path_arg
     BCC @list
@@ -1714,6 +1869,9 @@ str_rd_fmt:
 str_help:
 .if P65_EXTERNAL_SHELL
     .byte "ROM MONITOR: HELP VER DIR SDDIR FREE FORMAT LOAD",13,10
+.if P65_NATIVE_FLASH
+    .byte "FLASHFMT FLASHDIR FLASHWR name addr size",13,10
+.endif
     .byte "GO BASIC RESET XLOAD XLIST XRUN XDEL XINFO",13,10
     .byte "IRQ XBANK XTEST",13,10,0
 .else
@@ -1729,6 +1887,9 @@ str_help:
     .byte "PACK "
 .endif
     .byte "DUMP FORMAT LOAD",13,10
+.if P65_NATIVE_FLASH
+    .byte "FLASHFMT FLASHDIR FLASHWR name addr size",13,10
+.endif
 .if P65_ENABLE_EXRAM
     .byte "SAVE <n> <a> <sz> [DATA] DEL RUN GO <addr> BASIC RESET",13,10
 .else
