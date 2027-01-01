@@ -18,9 +18,8 @@ E_SIZE = 20
 .if P65_FLASH_ROM
 .export _flash_dispatch, _flash_control, _flash_probe, _flash_reset
 .segment "CODE"
-_flash_dispatch = dispatch
-_flash_control = control
-_flash_probe = nor_init
+_flash_probe:
+    jmp nor_init
 _flash_reset:
     stz active
     rts
@@ -55,6 +54,9 @@ mount: .byte IFACE,0,"FLASH",0,0,0
 
 ; Explicit control call X=0, A=$A5 Y=$5A: QUICK FORMAT.
 ; Formatter executable asks the human before issuing this call.
+.if P65_FLASH_ROM
+_flash_control:
+.endif
 control:
     cld
     cpx #2
@@ -133,6 +135,9 @@ tail_address:
     sta addr+2
     rts
 
+.if P65_FLASH_ROM
+_flash_dispatch:
+.endif
 dispatch:
     cld
     cpy #2
@@ -944,8 +949,8 @@ dirent_done:
     lda #0
     jmp report
 
-.include "appartus_flash_media.inc"
-.include "appartus_spi_nor.inc"
+.include "os/appartus_flash_media.inc"
+.include "os/appartus_spi_nor.inc"
 
 .if P65_FLASH_ROM
 .segment "BSS"
