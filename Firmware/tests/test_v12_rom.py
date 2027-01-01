@@ -194,8 +194,29 @@ class V12RomTest(unittest.TestCase):
         session.expect("BASIC> ")
         session.type("PRINT 6*7")
         session.expect("42")
+        session.expect("BASIC> ")
+        self.check_basic_language(session)
         session.type("BYE")
         session.expect("> ")
+
+    def check_basic_language(self, session):
+        for program, expected in (
+            (['10 PRINT 7/2;",";-7/2;",";7*-3;",";200*300'], "3,-3,-21,-5536"),
+            (["10 IF 1=2 THEN PRINT 1:PRINT 2", "20 PRINT 3"], "3"),
+            (['10 A$="AB":IF A$<>"AC" THEN PRINT 1'], "1"),
+            (["10 FOR I=5 TO 1 STEP -2:PRINT I;:NEXT:PRINT"], "531"),
+            (["10 A=0:WHILE A<3:A=A+1:PRINT A;:WEND:PRINT"], "123"),
+            (["10 DIM A(3):READ A(2):READ B:PRINT A(2);B", "20 DATA -7,2"], "-72"),
+            (["10 GOSUB 100:PRINT 2:END", "100 PRINT 1:RETURN"], "1\r\n2"),
+            (["10 POKE $1900,200:PRINT PEEK($1900)+1"], "201"),
+            (["10 PRINT 1/0"], "?DIV/0"),
+        ):
+            for line in ["NEW", *program]:
+                session.command(line, "BASIC> ")
+            session.type("RUN")
+            output = session.expect("Ready.")
+            self.assertIn(f"RUN\r\n{expected}\r\nReady.", output, program)
+            session.expect("BASIC> ")
 
     def test_missing_storage_is_reported(self):
         session = Session({})
