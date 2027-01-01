@@ -16,11 +16,13 @@ REM turn a selected legacy ROM into an external BASIC/shell ROM.
 REM With no arguments, show a menu. CI and ENV retain explicit flag mode.
 set "INTERACTIVE_BUILD="
 set "CONFIG_ONLY="
+set "P65_NATIVE_FLASH=0"
 set "P65_BUILD_PROFILE_NAME="
 if not "%~4"=="" goto :usage_error
 if /I "%~1"=="--help" goto :usage
 if /I "%~1"=="--list" goto :usage
-if not "%~3"=="" if /I not "%~3"=="--config" goto :usage_error
+if not "%~3"=="" if /I not "%~3"=="--config" if /I not "%~3"=="--spi-dev" goto :usage_error
+if /I "%~3"=="--spi-dev" set "P65_NATIVE_FLASH=1"
 if /I "%~3"=="--config" set "CONFIG_ONLY=1"
 if not "%~1"=="" (
     set "P65_BUILD_PROFILE=%~1"
@@ -241,6 +243,13 @@ if "%P65_EXTERNAL_SHELL%"=="1" (
     set "NAME=APPARTUS_OS_EXRAM_EXTERNAL_SHELL"
     set "MAPBASE=appartus_os_exram_external_shell"
 )
+set "STORAGE_OBJECTS=appartus_sd.o"
+if "%P65_NATIVE_FLASH%"=="1" (
+    set "PROFILE=%PROFILE%-spi-dev"
+    set "NAME=%NAME%_SPI_DEV"
+    set "MAPBASE=%MAPBASE%_spi_dev"
+    set "STORAGE_OBJECTS=appartus_flash.o appartus_flash_legacy.o"
+)
 REM Never overwrite the standard 4 MHz image with a different tick clock.
 if not "%P65_CPU_MHZ%"=="4" (
     set "PROFILE=%PROFILE%-%P65_CPU_MHZ%mhz"
@@ -333,21 +342,24 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_ramdisk.asm & goto :build_failed )
 ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_fileio.asm -o "%WORK%\appartus_fileio.o" -l "%WORK%\appartus_fileio.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_fileio.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -I "%WORK%" -D P65_BUILD_ID=1 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
+ca65 --cpu 65c02 -D P65_NATIVE_FLASH=%P65_NATIVE_FLASH% -I "%WORK%" -D P65_BUILD_ID=1 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% os\appartus_shell.asm -o "%WORK%\appartus_shell.o" -l "%WORK%\appartus_shell.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_shell.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D CPU_MHZ=%P65_CPU_MHZ% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% os\appartus_tick.asm -o "%WORK%\appartus_tick.o" -l "%WORK%\appartus_tick.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_tick.asm & goto :build_failed )
 
 REM Compile the native SPI backend in every profile while the migration is in progress.
-REM It is deliberately not linked until the compatibility adapter and ROM budget land.
+REM Only --spi-dev links the replacement; normal images keep their existing backend.
 ca65 --cpu 65c02 -I . os\appartus_flash.asm -o "%WORK%\appartus_flash.o" -l "%WORK%\appartus_flash.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_flash.asm & goto :build_failed )
+
+ca65 --cpu 65c02 -I . os\appartus_flash_legacy.asm -o "%WORK%\appartus_flash_legacy.o" -l "%WORK%\appartus_flash_legacy.lst"
+if errorlevel 1 ( echo CHYBA: ca65 appartus_flash_legacy.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -I os -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_sd.asm -o "%WORK%\appartus_sd.o" -l "%WORK%\appartus_sd.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -I os -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_vfs.asm -o "%WORK%\appartus_vfs.o" -l "%WORK%\appartus_vfs.lst"
+ca65 --cpu 65c02 -D P65_NATIVE_FLASH=%P65_NATIVE_FLASH% -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -I os -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_vfs.asm -o "%WORK%\appartus_vfs.o" -l "%WORK%\appartus_vfs.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_vfs.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_jmptbl_ext.asm -o "%WORK%\appartus_jmptbl_ext.o" -l "%WORK%\appartus_jmptbl_ext.lst"
@@ -399,7 +411,7 @@ ld65 -C "%~dp0Firmware\config\appartus_os.cfg" ^
      appartus_fileio.o ^
      appartus_shell.o ^
      appartus_tick.o ^
-     appartus_sd.o ^
+     %STORAGE_OBJECTS% ^
      appartus_vfs.o ^
      appartus_basic.o ^
      %EXRAM_OBJECTS% ^
@@ -464,7 +476,7 @@ popd
 exit /b 1
 
 :usage_error
-echo CHYBA: build_appartus.bat [A-F/R/ENV] [2/4/8] [--config]
+echo CHYBA: build_appartus.bat [A-F/R/ENV] [2/4/8] [--config/--spi-dev]
 exit /b 1
 
 :usage
@@ -498,6 +510,7 @@ echo.
 echo ============================================================
 echo Profil: %P65_BUILD_PROFILE% - %P65_BUILD_PROFILE_NAME%
 echo CPU/VIA: %P65_CPU_MHZ% MHz
+echo NATIVE_SPI_DEV=%P65_NATIVE_FLASH%
 echo CONFIG EXRAM=%P65_ENABLE_EXRAM% VFS=%P65_ENABLE_VFS% PACK=%P65_ENABLE_PACK% EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% CPU_MHZ=%P65_CPU_MHZ%
 if "%P65_ENABLE_EXRAM%"=="1" (echo EXRAM/P65: ANO) else (echo EXRAM/P65: NE)
 if "%P65_EXTERNAL_BASIC%"=="1" (echo BASIC: samostatny BASIC.P65) else (echo BASIC: v ROM)
