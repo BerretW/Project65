@@ -11,6 +11,13 @@
 .include "../kernel_api.inc"
 
 .export _vfs
+.if P65_NATIVE_FLASH
+.import _flash_vfs
+.export _vfs_legacy
+.segment "CODE"
+_vfs:
+    JMP _flash_vfs
+.endif
 .if P65_ENABLE_VFS .or P65_ENABLE_EXRAM
 .export _vfs_path
 .endif
@@ -76,7 +83,11 @@ rename_vol: .res 1
 .segment "CODE"
 
 ; X = operation, A/Y = request.
+.if P65_NATIVE_FLASH
+_vfs_legacy:
+.else
 _vfs:
+.endif
 .if P65_EXTERNAL_BASIC
     CPX #VFS_OP_WORKSPACE
     jeq provider_workspace
@@ -945,7 +956,11 @@ vfs_table:
 .else
 
 .segment "CODE"
+.if P65_NATIVE_FLASH
+_vfs_legacy:
+.else
 _vfs:
+.endif
     LDA #VFS_ERR_UNSUPPORTED
     SEC
     RTS
