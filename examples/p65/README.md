@@ -141,6 +141,70 @@ From the repository root, run `build_p65_examples.bat`; it writes the `.P65`
 files, `FDC.hex` and `RDPACK.hex` to `output/examples/p65`. CI publishes the same
 directory as the `p65-examples` artifact.
 
+## EETEST.P65: VIA SPI EEPROM bring-up (25LC1024)
+
+This standalone one-bank application needs the EXRAM kernel ABI 2 or newer.
+It does not need a new ROM, PicoVGA or a resident driver. It assumes the
+**dedicated V12 SPI wiring** and a 5 V 25LC1024 EEPROM (not W25Q NOR flash).
+Disconnect the previous joystick and other PORTB users before connecting it
+or running the test. Do not run competing SPI drivers.
+
+| Signal | VIA | JP8 (11-2-1 prototype) | 25LC1024 DIP-8 |
+|---|---|---|---|
+| MOSI | PB0 | 4 | 5 SI |
+| SCK | PB1 | 6 | 6 SCK |
+| /CS0 | PB2 | 8 | 1 /CS |
+| MISO | PB7 | 18 | 2 SO |
+| /CS1..4 | PB3..6 | 10/12/14/16 | unused |
+| +5 V | | 1 or 2 | 8 VCC, 3 /WP, 7 /HOLD |
+| GND | | 19 or 20 | 4 VSS |
+
+Use a 100 nF bypass capacitor next to VCC, 10 kOhm pull-ups on chip-selects
+and a 10 kOhm pull-down on SCK. An optional weak MISO pull-up gives a defined
+disconnected reading. Other selected SPI targets must release MISO when
+deselected. Wire with the power off. JP8 numbers refer only to BigBoard
+11-2-1, not a future V12 connector.
+
+Build with `build_p65_examples.bat`. The output is
+`output/examples/p65/EETEST.P65`, also in the CI `p65-examples` artifact.
+Load via `XLOAD SERIAL` (send the file with XMODEM-CRC), then `XRUN EETEST`.
+Alternatively use `XLOAD /EETEST.P65` with SD.
+
+The test checks STAT/WEL 0 -> 1 -> 0 without writing the array, reads the
+last byte of each 64 KiB half twice and prints both original values. It
+then asks for explicit Y consent before writing the last byte ($01FFFF).
+Enter any other character for a read-only array test.
+The write test verifies $55 and $AA, checks the lower-half address
+$00FFFF did not change, then restores and verifies the original byte.
+It does not alter block protection; the write is refused if BP bits are set.
+Use a blank chip or back up important data first: interruption, defective
+wiring or incompatible EEPROM can prevent successful restoration. This is
+not a full capacity test.
+
+Typical successful output on an erased chip:
+
+```text
+P65 SPI EEPROM TEST - 25LC1024
+PB0 MOSI PB1 SCK PB2 /CS PB7 MISO
+PORT B reserved for SPI; disconnect joystick.
+STATUS: $00
+PASS: WEL 0 -> 1 -> 0
+READ 00FFFF: $FF
+ORIGINAL 01FFFF: $FF
+Write 55/AA at 01FFFF and restore? Y = yes
+PASS: pattern and address guard $55
+PASS: pattern and address guard $AA
+PASS: original byte restored and verified
+EETEST PASS
+```
+
+On failure, record the terminal output and original byte. Status timeout
+can indicate MISO stuck high or a busy/unresponsive chip; WEL failure can
+also indicate MISO stuck low, incorrect CS or clock/data connections.
+The test uses bounded polling, does not touch PORTA/Timer 1 configuration,
+leaves interrupts enabled, and leaves PORTB configured as SPI with all
+chip-selects high and SCK low. It refuses to run if Timer 1 owns PB7.
+
 ## Floppy loader (82077AA)
 
 `build_examples.py` builds the floppy loader
