@@ -36,7 +36,8 @@ is the migration contract, not a claim that the ROM was already changed.
 ## P65 programs
 
 - FLASHFS.P65: resident VFS provider (interface $62 v1, mount FLASH:),
-  with control interface $63 v1 (X=0 quick format; A=$A5/Y=$5A).
+  with control interface $63 v1 (X=0 quick format, X=1 final-sector diagnostic;
+  A=$A5/Y=$5A).
 - FLASHFMT.P65: standalone quick-format utility, asks for Y confirmation.
 - FLASHTST.P65: format (optional), create/write/read/seek/EOF, existing-name
   rejection, aborted replacement, shorter replacement, rename, stat and
@@ -60,6 +61,7 @@ A failure can leave a test file; the test prints the VFS error code.
 Expected stages:
 ```text
 PASS: FORMAT / EMPTY ROOT
+PASS: LAST SECTOR ERASE / LAST PAGE PROGRAM / ERASE
 PASS: CREATE / WRITE / READ / EOF / SEEK
 PASS: CREATE EXISTING REFUSED
 PASS: ABORT preserves original
@@ -70,6 +72,9 @@ PASS: DELETE / ABSENT
 FLASHTST PASS
 ```
 
+After confirmed format the test also verifies complete erase of the last
+sector ($7FF000), programs and checks its last page ($7FFF00), erases it again,
+and remounts metadata. It refuses that diagnostic when the sector is allocated.
 The first data pattern is 5137 bytes (20 pages plus 17 bytes), verified byte
 for byte across a 4096-byte sector boundary. The second version is 785 bytes
 (3 pages plus 17), with different contents and EOF. Abort stages a page
@@ -130,7 +135,10 @@ never publishes its record. RENAME and DELETE change metadata only
 and publish the same way. On an interrupted commit the older valid directory
 usually remains, but there is no guarantee against physical flash faults or
 multiple failures. Both directory sectors receive frequent erase cycles;
-production use requires wear management and power-failure tests.
+production use requires wear management and power-failure tests. The older
+metadata copy is intended for recovery from an interrupted new commit, not a
+permanent snapshot: subsequent writes can reuse sectors no longer referenced
+by the current directory.
 
 No chip erase instruction is sent. The transport verifies ID twice before
 initialization, WEL and WIP, full sector erasure and every programmed page.
