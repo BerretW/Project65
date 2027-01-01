@@ -1,5 +1,7 @@
 # AppartusOS performance experiment
 
+> **Historical** (before V12); the benchmark scripts named here were removed.
+
 These are the results of the first optimization, before the kernel refactor. Current
 sizes and cycle counts are in [APPARTUS_REFACTOR_REPORT.md](APPARTUS_REFACTOR_REPORT.md).
 

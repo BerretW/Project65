@@ -73,7 +73,7 @@ za rozšířenou RAM, kterou lze bezpečně použít.
 Studio umí volitelně simulovat kartu EXRAM na V11:
 
 ```bat
-output\studio\p65studio-cli.exe --board v11-2-1 --exram --interactive output\firmware\APPARTUS_OS_EXRAM.bin
+output\studio\p65studio-cli.exe --board v11-2-1 --exram --interactive output\firmware\APPARTUS_OS.bin
 ```
 
 Při zapnuté emulaci je okno `$8000-$BFFF` mapováno do právě vybrané 16KB banky.
@@ -83,9 +83,8 @@ Emulace je vypnutá ve výchozím stavu a při resetu se vybírá banka 0. EXRAM
 rezervuje expanzní chip-selecty CS8 a CS9.
 
 Souborový formát a samostatný packer jsou popsány v
-[P65_FILE_FORMAT.md](../../docs/p65/P65_FILE_FORMAT.md). Volitelný
-[EXRAM build AppartusOS](../README.md#exram-512-and-p65) přidává nahrávání z SD i
-přes XMODEM a příkaz `XRUN`. V [návodu pro bankované hry](../../docs/p65/P65_GAME_DEVELOPMENT.md)
+[AppartusOS](../README.md#exram-and-p65) nahrává `.P65` z EE0 nebo
+přes XMODEM a spouští je příkazem `XRUN`. V [návodu pro bankované hry](../../docs/p65/P65_GAME_DEVELOPMENT.md)
 jsou příklady, nastavení linkeru a pravidla volání mezi bankami. Běžné
 nebankované aplikace nadále používají RAM `$1800-$5DFF`.
 

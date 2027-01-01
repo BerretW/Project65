@@ -1,5 +1,8 @@
 # EXRAM manual hardware acceptance
 
+> **Historical procedure (before V12):** it uses the old ROM profiles, SD and
+> `XTEST`. See [AppartusOS V12](V12_KERNEL.md) for the current system.
+
 **Status: not yet performed on physical hardware.** The expected output below was
 captured in Studio, including its 8-bank (128 KiB) mirroring model. It does not
 verify bus timing, signal integrity or a physical SD card. Start with an empty

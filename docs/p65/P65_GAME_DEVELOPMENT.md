@@ -15,9 +15,7 @@ uses a PicoVGA sprite packet stored in its second bank.
 the bank allocator and copy calls; see the
 [acceptance procedure](EXRAM_ACCEPTANCE.md).
 `FULL512.P65` occupies all 524288 bytes, including the header, and is useful
-for a maximum-size transfer check on an empty 32-bank card. Use `XTEST` for a
-destructive whole-card test; no application image is needed. Resident programs
-own their banks and `XTEST` is refused; run `XDEL ALL` first.
+for a maximum-size transfer check on an empty 32-bank card.
 
 Assemble banks separately with `ca65 -I Firmware\src`. Use
 [p65_bank0.cfg](../../Firmware/config/p65_bank0.cfg) for bank 0: reserve 64 bytes

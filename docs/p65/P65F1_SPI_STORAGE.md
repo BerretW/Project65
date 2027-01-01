@@ -3,37 +3,16 @@
 Status: resident driver accepted on physical V11 W25Q64 / CS0 at 4 MHz.
 EETEST confirmed EF 40 17 and WEL; FLASHTST passed format, final-sector
 program/erase, read/write/seek, abort, replacement, rename, stat and delete.
-Native ROM migration is separate and still requires its own tests; see
-[NATIVE_SPI_KERNEL.md](NATIVE_SPI_KERNEL.md).
+The V12 ROM implements this format natively ([V12_KERNEL.md](V12_KERNEL.md));
+the ROM backend is verified in emulation only.
 
-## Hardware and boot direction
+## Hardware
 
-The VIA SPI bus is now the primary-storage design for Project65. V11 uses
+The VIA SPI bus is the primary-storage design for Project65. V11 uses
 the attached level-shifter prototype; V12+ should integrate it on the board:
 PB0 MOSI, PB1 SCK, PB2 /CS0, PB7 MISO, /CS1..4 reserved; PORTA (keyboard),
 timer 1 and JP1 joystick unchanged. W25Q64 uses 3.3 V. Dedicated SPI ownership.
-
-The next kernel revision must replace the PicoVGA SD storage transport as its
-default, not merely add a mount. Required migration:
-
-1. First validate W25Q64 sector erase/page program and P65F1 file operations
-   with the V11 acceptance suite. Do not rely on it for the only copy of data.
-2. Implement a small ROM-resident P65F1 reader using the same fixed on-media
-   format and bounded SPI transport. Read and checksum the directory in
-   chunks; no EXRAM or PicoVGA is necessary to identify/mount the volume.
-3. Route native file open/read/close and the default unqualified boot path to
-   the FLASH volume. Load SHELL.P65 and AUTOEXEC.BAT directly from /CS0 when
-   EXRAM is available; keep recovery monitor and serial upload independent of
-   external storage. Bootable content must be provisioned before changing ROM.
-4. Implement native write/rename/delete/format with the same COW format while
-   preserving the public VFS ABI and adapting legacy SD-specific commands.
-   Keep SD as optional external storage rather than a boot dependency.
-5. Test reset with PicoVGA absent, blank/corrupt flash, interrupted metadata
-   update, no EXRAM, multiple hardware clocks and serial recovery.
-
-The current resident driver does **not** make FLASH the reset-time default;
-it must first be loaded by serial or another existing medium. This document
-is the migration contract, not a claim that the ROM was already changed.
+The resident provider below is not needed with the V12 ROM.
 
 ## P65 programs
 

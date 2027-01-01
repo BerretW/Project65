@@ -10,9 +10,9 @@
 - [Sériové nahrávání](P65_SERIAL_UPLOAD.md) – Studio, XMODEM a hardwarové požadavky.
 - [Ruční akceptace na hardwaru](EXRAM_ACCEPTANCE.md) – postup, očekávaný výstup a známá omezení (na fyzické desce zatím neprovedeno).
 
-Pro sestavení ROM zapni [profil EXRAM](../../Firmware/README.md#exram-and-p65).
+ROM a úložiště popisuje [AppartusOS V12](V12_KERNEL.md).
 Zdrojové kódy příkladů jsou v [examples/p65](../../examples/p65/).
 
-- [Experimental external BASIC.P65 firmware](BASIC_P65_MIGRATION.md)
+- [BASIC.P65 – historie migrace](BASIC_P65_MIGRATION.md)
 
 - [P65 Commander](COMMANDER.md) – dvoupanelový správce souborů.

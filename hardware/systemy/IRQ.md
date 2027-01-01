@@ -135,7 +135,7 @@ start_tick: .res 1
 
 Jeden veřejný tick je nominálně 10 ms; `WAIT 20` tedy znamená přibližně
 200 ms. Čas není kalibrovanými hodinami. Viz
-[podrobnosti a omezení ticku](../../Firmware/README.md#appartusos-18-irq-timing)
+[podrobnosti a omezení ticku](../../Firmware/README.md#appartusos-irq-timing)
 a [`TICKS()` a `WAIT`](../../Firmware/docs/basic.md).
 
 IRQ LED na desce indikuje aktivní signál IRQ; není samostatně programově

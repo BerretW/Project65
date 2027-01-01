@@ -1,5 +1,9 @@
 # EXRAM kernel API
 
+> The API is current. `XTEST`, ROM profiles and the linked Studio tests belong
+> to releases before [AppartusOS V12](V12_KERNEL.md); current tests are listed
+> there.
+
 The supported cards expose either 8 or 32 banks of 16 KiB through
 `$8000–$BFFF`. A write to `$C080 + bank` selects a bank regardless of the data
 byte. Reads are open bus and do not select a bank. Reset selects bank 0 without
@@ -111,7 +115,7 @@ for COUNT (0.13 ms at 4 MHz); FREE and CLAIM take constant time.
 
 ### Tests
 
-[test_exram_bank.py](../../Firmware/tests/test_exram_bank.py) calls the four
+`test_exram_bank.py` calls the four
 entries from RAM and checks results, preserved registers and the table:
 
 ```text
@@ -226,7 +230,7 @@ Free ROM went from 4924 to 4724 bytes (compact) and from 2377 to 2177 bytes
 
 ### Tests
 
-[test_exram_copy.py](../../Firmware/tests/test_exram_copy.py) fills the whole
+`test_exram_copy.py` fills the whole
 card with random bytes, repeats every copy in a model and compares all physical
 banks byte for byte after each call. It also prints the table above.
 
@@ -303,12 +307,12 @@ and loader interface are in the
 releases `$10-$FF` banks a program left allocated; only their owner or a
 hardware reset can free them.
 
-[test_resident.py](../../Firmware/tests/test_resident.py) checks the registry,
+`test_resident.py` checks the registry,
 ownership table and bank contents: several modules, calls between banks with
 physical ≠ logical, nesting, deletion and reuse, fragmentation, a full table,
 rejected, interrupted and corrupted images from XMODEM, SD and a custom source,
 RAMDisk coexistence, reset, 0, 8 and 32 banks and the floppy loader.
-[test_p65_lifecycle.py](../../Firmware/tests/test_p65_lifecycle.py) checks
+`test_p65_lifecycle.py` checks
 `XMAP`, the `XRUN` ownership checks and the hardware-test examples.
 
 ```text

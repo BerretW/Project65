@@ -1,5 +1,8 @@
 # AppartusOS kernel refactor report
 
+> **Historical** (before [V12](../../docs/p65/V12_KERNEL.md)); the tests and
+> benchmarks named here were removed.
+
 State of branch `refactor/appartusos-kernel` after phase 2. The baseline is `master` at
 `c38cc13`. Everything was measured in the emulator; **nothing has been tested on a real
 Project65 yet**.

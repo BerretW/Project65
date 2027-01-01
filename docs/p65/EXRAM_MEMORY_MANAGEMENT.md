@@ -1,5 +1,8 @@
 # EXRAM memory management
 
+> The ownership model is current. References to ROM profiles, `XTEST` and ROM
+> BASIC predate [AppartusOS V12](V12_KERNEL.md).
+
 **Status: implemented are the ownership table with ALLOC, FREE, CLAIM and COUNT
 (Phase 3A, [bank ownership](EXRAM_KERNEL_API.md#bank-ownership)),
 `OS_BANK_COPY` (Phase 3B, [block copy](EXRAM_KERNEL_API.md#block-copy)), the

@@ -1,11 +1,14 @@
 # AppartusBASIC extensions (BASIC_EXT), ABI 1
 
+> **Removed in V12.** The loader rejects `BASIC_EXT` modules; `AUTO` and
+> `RENUM` are part of `BASIC.P65`. See [AppartusOS V12](V12_KERNEL.md).
+
 EXRAM builds can add BASIC statements from resident P65 modules of type
 `BASIC_EXT` (4). The ROM holds only the lookup and a few interpreter services;
 the commands themselves live in module EXRAM. The official package is
-[`BASICEXT.P65`](../../examples/p65/basicext.asm) with `AUTO`, `RENUM`, `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`.
+`BASICEXT.P65` with `AUTO`, `RENUM`, `VCLS`, `VCOLOR`, `VLOCATE`, `VPUT` and `VPRINT`.
 Constants are in [`kernel_api.inc`](../../Firmware/src/kernel_api.inc), the ROM
-host in [`appartus_basic_ext.inc`](../../Firmware/src/os/appartus_basic_ext.inc).
+host in `appartus_basic_ext.inc`.
 
 Without a matching extension (or without EXRAM) such a statement is simply
 `?SYNTAX ERROR`. The standard ROM has no extension support.
@@ -143,10 +146,10 @@ existing console and SD bootstrap routines. VPRINT requires the updated ROM
 
 ## Writing your own extension
 
-Start from [`basicext.asm`](../../examples/p65/basicext.asm) and
+Start from `basicext.asm` and
 [`build_examples.py`](../../examples/p65/build_examples.py). Link bank 0 with
 [`p65_bank0.cfg`](../../Firmware/config/p65_bank0.cfg), keep the ABI byte and
 keyword list at `$8040`, and pass the handler address as the entry address.
-[`test_basic_ext.py`](../../Firmware/tests/test_basic_ext.py) has a small
+`test_basic_ext.py` has a small
 second package with expressions, errors and a line hook. Modules are native
 code; load only code you trust.
