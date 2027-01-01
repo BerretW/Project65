@@ -5,4 +5,4 @@
 ; _flash_probe: C clear on supported JEDEC device; _flash_reset drops handles.
 ; This backend has no call to the P65 module system in ROM mode.
 P65_FLASH_ROM = 1
-.include "appartus_flash_core.inc"
+.include "os/appartus_flash_core.inc"
