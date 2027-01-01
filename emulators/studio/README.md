@@ -11,6 +11,12 @@ and expansion slots before the ROM path, for example:
 .\p65studio-cli.exe --board v11-2-1 --pico-slot 15 --interactive ROM.bin
 ```
 
+Add `--ee0 FILE` (V11) to attach an SPI NOR image on VIA PORTB `/CS0`, as used
+by [AppartusOS V12](../../docs/p65/V12_KERNEL.md); a missing file is created
+erased and writes are stored in it. `nor attach CS PATH` / `nor detach CS`
+manage `/CS0`-`/CS4` in an interactive session. In Qt, use **Board → Attach EE0
+flash image...**.
+
 `--board` accepts `v10` (default), `v11` (11-1-1 compatibility), or
 `v11-2-1` (BigBoard 11-2-1); the v11 options `--pico-slot`
 assigns PicoVGA to CS3–CS15. Other expansion slots are open bus.

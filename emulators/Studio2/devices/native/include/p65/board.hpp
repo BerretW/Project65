@@ -2,6 +2,7 @@
 
 #include "p65/gal.hpp"
 #include "p65/picovga.hpp"
+#include "p65/spi_nor.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
 #include <chrono>
@@ -131,6 +132,8 @@ public:
     std::span<const std::uint8_t> exram() const { return exram_; }
     bool loadExram(std::span<const std::uint8_t> bytes);
     void resetExramBank() { exramBank_ = 0; }
+    // SPI NOR flashes on the V11 VIA PORTB; none attached by default.
+    SpiBus& spi() { return spi_; }
     bool mapIoDevice(MappedIoDevice device);
     bool unmapIoDevice(std::string_view instanceId);
     std::optional<std::string> takeIoDeviceError();
@@ -178,6 +181,7 @@ private:
     BoardAcia acia_;
     BoardVia via1_, via2_;
     BoardPicoVga pico_;
+    SpiBus spi_;
     GalConfiguration gal_;
     std::optional<std::uint16_t> ioBase_;
     std::array<GalSelects, 512> galDecodeTable_{};

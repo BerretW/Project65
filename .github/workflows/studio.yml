@@ -33,19 +33,20 @@ jobs:
         run: python tools/test_p65_format.py
       - name: ROM budget report tests
         run: python tools/test_rom_report.py
-      - name: Check out cc65
-        if: runner.os == 'Windows'
-        uses: actions/checkout@v4
+
+  # The single AppartusOS kernel for Project65 V12 and its P65 applications.
+  firmware:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: cc65/cc65
           ref: 568b49d4794efd9e65b376452a2ea2883dde4363
           path: output/cc65
           persist-credentials: false
-      - name: Locate MSBuild
-        if: runner.os == 'Windows'
-        uses: microsoft/setup-msbuild@v2
+      - uses: microsoft/setup-msbuild@v2
       - name: Build cc65 tools and none.lib
-        if: runner.os == 'Windows'
         working-directory: output/cc65
         run: |
           msbuild src\cc65.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
@@ -55,159 +56,37 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$PWD\bin" >> $env:GITHUB_PATH
           "CC65_HOME=$PWD" >> $env:GITHUB_ENV
-      - name: Build optimized CLI for firmware and full 512 KiB transfers
-        if: runner.os == 'Windows'
-        run: cmake --build output/studio-ci --config Release --target p65studio-cli p65picovga-tests --parallel 4
       - name: Build minimal firmware
-        if: runner.os == 'Windows'
         run: cmd /d /c build_minimal.bat
-      - name: Build standard firmware
-        if: runner.os == 'Windows'
-        run: cmd /d /c build_appartus.bat A
-      - name: ROM budget (A)
-        if: runner.os == 'Windows'
-        run: python tools/rom_report.py output/firmware/appartus_os.map --image output/firmware/APPARTUS_OS.bin --profile A
-      - name: P65 examples
-        if: runner.os == 'Windows'
+      - name: Build AppartusOS V12
+        run: cmd /d /c build_appartus.bat
+      - name: Build P65 applications
         run: python examples/p65/build_examples.py
-      - name: Upload P65 examples
-        if: runner.os == 'Windows'
+      - name: Install py65
+        run: pip install py65==1.2.0
+      - name: Native storage tests
+        run: python Firmware/tests/test_native_storage.py
+      - name: Build Studio CLI
+        run: |
+          cmake -S emulators/studio -B output/studio-cli -DP65_BUILD_GUI=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build output/studio-cli --config Release --target p65studio-cli --parallel 4
+      - name: Boot, recovery and shell test in Studio
+        run: python Firmware/tests/test_v12_rom.py --cli output/studio-cli/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --apps output/examples/p65
+      - name: Kernel API test
+        run: python Firmware/tests/test_v12_kernel.py --rom output/firmware/APPARTUS_OS.bin
+      - name: IRQ tick at 4 MHz
+        run: python Firmware/tests/test_irq_tick.py --cli output/studio-cli/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
+      - name: Upload ROM and P65 applications
         uses: actions/upload-artifact@v4
         with:
-          name: p65-examples
-          path: output/examples/p65
+          name: appartus-v12
+          path: |
+            output/firmware/APPARTUS_OS.bin
+            output/firmware/APPARTUS_OS.build.txt
+            output/firmware/appartus_os.map
+            output/examples/p65
           if-no-files-found: error
-      - name: BASIC language and 256 sprite regressions
-        if: runner.os == 'Windows'
-        run: python Firmware/tests/test_sprites256.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --listing output/firmware/appartus/standard/appartus_basic.lst
-      - name: PicoVGA atlas BASIC regression
-        if: runner.os == 'Windows'
-        run: output/studio-ci/Release/p65picovga-tests.exe output/firmware/APPARTUS_OS.bin Firmware/tests/fixtures/tile-atlas-test.bas
-      - name: Standard firmware regressions
-        if: runner.os == 'Windows'
-        run: |
-          python Firmware/tests/test_os_extensions.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --map output/firmware/appartus_os.map --tick-listing output/firmware/appartus/standard/appartus_tick.lst
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_ramdisk.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_kernel.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_sprite_game.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_vfs.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --no-exram
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_sd_fence.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --no-exram
-      - name: Check IRQ tick at 4 MHz (standard)
-        if: runner.os == 'Windows'
-        run: python Firmware/tests/test_irq_tick.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS.bin --mhz 4
-      - name: Check named build profile configurations
-        if: runner.os == 'Windows'
-        run: python tools/test_appartus_build_profiles.py
-      - name: Build and measure EXRAM + VFS (C)
-        if: runner.os == 'Windows'
-        run: |
-          cmd /d /c build_appartus.bat C
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/rom_report.py output/firmware/appartus_os_exram.map --image output/firmware/APPARTUS_OS_EXRAM.bin --profile C
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_vfs.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin --examples output/examples/p65
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python Firmware/tests/test_sd_fence.py --cli output/studio-ci/Release/p65studio-cli.exe --rom output/firmware/APPARTUS_OS_EXRAM.bin
-      # Named EXRAM profiles have independent ROM, map and listing paths.
-      - name: EXRAM regressions (default, full and RDPACK profiles)
-        if: runner.os == 'Windows'
-        run: |
-          function Invoke-Test { python @args; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-          $cli = 'output/studio-ci/Release/p65studio-cli.exe'
-          foreach ($name in 'default', 'full', 'rdpack') {
-            Write-Output "::group::Build and test the $name EXRAM profile"
-            $profile = switch ($name) { 'default' { 'B' } 'full' { 'C' } 'rdpack' { 'R' } }
-            $romName = switch ($name) { 'default' { 'APPARTUS_OS_EXRAM_COMPACT' } 'full' { 'APPARTUS_OS_EXRAM' } 'rdpack' { 'APPARTUS_OS_EXRAM_RDPACK' } }
-            $listing = switch ($name) { 'default' { 'exram-compact' } 'full' { 'exram' } 'rdpack' { 'exram-rdpack' } }
-            $rom = "output/firmware/$romName.bin"
-            $map = "output/firmware/$($romName.ToLowerInvariant()).map"
-            $lst = "output/firmware/appartus/$listing"
-            cmd /d /c build_appartus.bat $profile
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Invoke-Test tools/rom_report.py $map --image $rom --profile $profile
-            Invoke-Test Firmware/tests/test_ramdisk.py --cli $cli --rom $rom
-            Invoke-Test Firmware/tests/test_sd_fence.py --cli $cli --rom $rom
-            Invoke-Test Firmware/tests/test_ramdisk_banked.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
-            # RDPACK.P65 packs on the rdpack build; the others have to refuse it.
-            Invoke-Test Firmware/tests/test_rdpack.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
-            if ($name -eq 'rdpack') { Write-Output "::endgroup::"; continue }
-            Invoke-Test Firmware/tests/test_vfs.py --cli $cli --rom $rom --examples output/examples/p65
-            Invoke-Test Firmware/tests/test_kernel.py --cli $cli --rom $rom
-            Invoke-Test Firmware/tests/test_exram_bank.py --cli $cli --rom $rom --map $map
-            Invoke-Test Firmware/tests/test_exram_copy.py --cli $cli --rom $rom --map $map
-            # HWTEST.P65 needs VFS.
-            $hwtest = @(); if ($name -eq 'full') { $hwtest = @('--hwtest') }
-            Invoke-Test Firmware/tests/test_p65_lifecycle.py --cli $cli --rom $rom --map $map --examples output/examples/p65 @hwtest
-            Invoke-Test Firmware/tests/test_p65.py --full --examples output/examples/p65 --cli $cli --rom $rom
-            Invoke-Test Firmware/tests/test_resident.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
-            Invoke-Test Firmware/tests/test_modules.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
-            Invoke-Test Firmware/tests/test_basic_ext.py --cli $cli --rom $rom --map $map --listing $lst/appartus_p65.lst
-            Invoke-Test Firmware/tests/test_sprite_game.py --cli $cli --rom $rom
-            Invoke-Test Firmware/tests/test_irq_tick.py --cli $cli --rom $rom --mhz 4
-            if ($name -eq 'full') {
-              Invoke-Test Firmware/tests/test_os_extensions.py --cli $cli --rom $rom --map $map --tick-listing $lst/appartus_tick.lst
-              Invoke-Test Firmware/tests/test_sprites256.py --cli $cli --rom $rom --map $map --listing $lst/appartus_basic.lst
-            }
-            Write-Output "::endgroup::"
-          }
-      - name: Experimental external BASIC kernel
-        if: runner.os == 'Windows'
-        run: |
-          function Invoke-Test { python @args; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-          $cli = 'output/studio-ci/Release/p65studio-cli.exe'
-          # Profile C/D compatibility: rebuild after the RDPACK-only regression.
-          cmd /d /c build_appartus.bat C
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Invoke-Test Firmware/tests/test_basic_p65.py --cli $cli --rom output/firmware/APPARTUS_OS_EXRAM.bin --examples output/examples/p65
-          cmd /d /c build_appartus.bat E
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $rom = 'output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_BASIC.bin'
-          $map = 'output/firmware/appartus_os_exram_external_basic.map'
-          $lst = 'output/firmware/appartus/external-basic'
-          Invoke-Test tools/rom_report.py $map --image $rom --profile external-basic
-          Invoke-Test Firmware/tests/test_basic_p65.py --cli $cli --rom $rom --examples output/examples/p65 --external
-          Invoke-Test Firmware/tests/test_irq_devices.py --cli $cli --rom $rom
-          Invoke-Test Firmware/tests/test_irq_tick.py --cli $cli --rom $rom --mhz 4
-          Invoke-Test Firmware/tests/test_basic_vfs.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_write.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_ramwrite.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_copy.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_ramnames.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_dir.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_provider.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_shell_history.py --cli $cli --rom $rom
-          Invoke-Test Firmware/tests/test_fat12.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_fatwrite.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_floppy_formats.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_fdcinfo.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_fdc_universal.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_xload.py --cli $cli --rom $rom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_rdpack.py --cli $cli --rom $rom --map $map --listing $lst/appartus_ramdisk.lst --examples output/examples/p65
-          # Separate, opt-in shell profile. The previous ROM remains the
-          # compatibility reference for existing apps/drivers.
-          $legacy = $rom
-          cmd /d /c build_appartus.bat F
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $shellRom = 'output/firmware/APPARTUS_OS_EXRAM_EXTERNAL_SHELL.bin'
-          Invoke-Test tools/rom_report.py output/firmware/appartus_os_exram_external_shell.map --image $shellRom --profile external-shell
-          Invoke-Test Firmware/tests/test_external_shell.py --cli $cli --rom $shellRom --legacy-rom $legacy --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_serial_file.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_delete.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_stat.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_rename.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_seek.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_vfs_directories.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_terminal.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_commander.py --cli $cli --rom $shellRom --examples output/examples/p65
-          Invoke-Test Firmware/tests/test_irq_devices.py --cli $cli --rom $shellRom
-      - name: Verify all final AppartusOS build artifacts
-        if: runner.os == 'Windows'
-        run: python tools/test_appartus_build_profiles.py --verify-built
 
   studio2-picovga:
     runs-on: ubuntu-latest

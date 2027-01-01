@@ -249,6 +249,12 @@ std::string command(p65::Machine& machine, const std::string& line, bool& quit) 
             throw std::invalid_argument("Expected a root FAT path such as /GAME.P65.");
         machine.addVolatileSdFile(target, bytes);
         out << ",\"bytes_written\":" << bytes.size();
+    } else if (name == "nor") {
+        const auto action = token(in);
+        const auto cs = static_cast<unsigned>(number(token(in), 10, p65::SpiBus::devices - 1));
+        if (action == "attach") machine.spi().attach(cs, remainingPath(in));
+        else if (action == "detach") { endArguments(in); machine.spi().detach(cs); }
+        else throw std::invalid_argument("Expected nor attach CS PATH|detach CS");
     } else if (name == "fdc") {
         const auto action = token(in);
         if (action == "on" || action == "off") {

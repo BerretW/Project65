@@ -2065,7 +2065,7 @@ list_h: .byte >left_list,>right_list
 root_l: .byte <sd_root,<ram_root,<floppy_root
 root_h: .byte >sd_root,>ram_root,>floppy_root
 panel_cols: .byte 0,40
-sd_root: .asciiz "SD:/"
+sd_root: .asciiz "EE0:/"
 ram_root: .asciiz "RAM:/"
 floppy_root: .asciiz "FD0:/"
 title_msg: .asciiz "P65 COMMANDER 0.2  |  File manager"

@@ -76,7 +76,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom-include", type=Path)
     parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--profile", default="ENV", type=str.upper, choices=["A","B","C","D","E","F","R","ENV"])
     parser.add_argument("--mhz", default="4", choices=["2","4","8"])
     parser.add_argument("--inspect", type=Path)
     args = parser.parse_args()
@@ -86,7 +85,7 @@ def main():
     if not args.rom_include or not args.manifest:
         parser.error("provide --rom-include and --manifest, or --inspect")
     identity = git_identity()
-    label = f"ROM {args.profile} {args.mhz}MHz GIT {identity.label}"
+    label = f"ROM V12 {args.mhz}MHz GIT {identity.label}"
     args.rom_include.write_text(f'    .asciiz "{label}"\n', encoding="ascii")
     args.manifest.write_text(f"GIT_COMMIT={identity.commit}\nGIT_DIRTY={'YES' if identity.dirty else 'NO'}\n", encoding="ascii")
 

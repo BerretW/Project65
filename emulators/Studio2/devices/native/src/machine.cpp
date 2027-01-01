@@ -50,6 +50,7 @@ void Machine::configureBoard(BoardRevision revision, std::optional<std::uint8_t>
                 "A mapped I/O device is incompatible with the selected board.");
     }
 
+    replacement.spi() = std::move(board_.spi());
     board_ = std::move(replacement);
     nmi_ = irq_ = false;
     watchHit_.reset();

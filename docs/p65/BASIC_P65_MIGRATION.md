@@ -1,5 +1,8 @@
 # BASIC as a P65 module — experimental firmware
 
+> **Historical.** In [AppartusOS V12](V12_KERNEL.md) `BASIC.P65` is the only
+> BASIC.
+
 The interpreter can now run as a foreground P65 application, with no private
 ROM link addresses. The standard and legacy EXRAM builds are unchanged.
 The experimental EXRAM kernel does not contain BASIC and enables both native

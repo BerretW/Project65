@@ -15,9 +15,7 @@
 .importzp io_buf
 
 .export _rd_mount, _rd_load, _rd_peek, mem_top
-.if P65_ENABLE_VFS
 .export _rd_verify
-.endif
 
 BANK_OWNER_RAMDISK = $04
 MMU = $C080
@@ -62,7 +60,6 @@ _rd_mount:
     JSR _rd_check
     BCC @done
 @format:
-.if P65_EXTERNAL_BASIC
     ; Recognized older layout is not a blank disk. Never erase it implicitly.
     LDA RD_HDR
     CMP #'A'
@@ -100,7 +97,6 @@ _rd_mount:
     CLC
     RTS
 @init:
-.endif
     JSR _rd_init
     SEC
 @done:
@@ -109,7 +105,6 @@ _rd_mount:
 ; rd_units = units needed for rd_size bytes. C=1 when that does not fit a byte
 ; count of pages.
 _rd_units:
-.if P65_EXTERNAL_BASIC
     LDA rd_size_lo
     ORA rd_size_hi
     BNE :+
@@ -117,7 +112,6 @@ _rd_units:
     LDX #0
     BRA @store
 :
-.endif
     LDA rd_size_lo
     LDX rd_size_hi
     BIT rd_mode
@@ -149,13 +143,11 @@ _rd_add_units:
 _rd_bank_extent:
     LDA rd_size_lo
     ORA rd_size_hi
-.if P65_EXTERNAL_BASIC
     BNE :+
     LDY #RDE_FLAGS
     LDA (rd_ptr),Y
     AND #RDF_EMPTY
 :
-.endif
     BEQ @bad
     JSR _rd_units
     BCS @done
@@ -476,14 +468,8 @@ _rd_bank_free:
     JSR _print_byte
     JMP _acia_put_newline
 
-.if P65_ENABLE_VFS
 ; Validate the entry at rd_ptr before it is opened. Preserves rd_src and rd_size.
 _rd_verify:
-.if !P65_EXTERNAL_BASIC
-    CLC
-    BIT rd_mode
-    BPL @done
-.endif
     LDA rd_src
     PHA
     LDA rd_src+1
@@ -506,9 +492,7 @@ _rd_verify:
     STA rd_src
 @done:
     RTS
-.endif
 
-.if P65_ENABLE_PACK
 ; OS_RD_MAINT, the ROM part of RDPACK.P65 (see kernel_api.inc). The map and the
 ; bank release stay here; the program moves the pages and the storage addresses.
 ; A = RD_MAINT_*. C=1: refused, nothing changed, A = RD_MAINT_ERR_*.
@@ -531,11 +515,9 @@ _rd_maint:
     PLY
     LDA #RD_MAINT_ERR_CORRUPT
     BCS @done
-.if P65_ENABLE_VFS
     JSR _fio_files_open     ; keeps Y
     LDA #RD_MAINT_ERR_BUSY
     BCS @done
-.endif
     CPY #RD_MAINT_COMMIT
     BCC @count
     JSR _rd_reclaim         ; only lowers the free page; returns C=0
@@ -552,9 +534,6 @@ _rd_maint:
     LDA #RD_MAINT_ERR_NONE
 @done:
     RTS
-.endif
 
-.if P65_EXTERNAL_BASIC
 .segment "RODATA"
 rd_incompatible: .asciiz "?INVALID RAMDISK - BACKUP THEN FORMAT"
-.endif

@@ -2,6 +2,10 @@
 
 Tento dokument popisuje syntaxi a chování BASICu implementovaného v [appartus_basic.asm](../src/os/appartus_basic.asm).
 
+> V [AppartusOS V12](../../docs/p65/V12_KERNEL.md) je BASIC aplikace
+> `BASIC.P65` (není v ROM). SD karta není podporovaná: příkazy `SD…` hlásí
+> chybu.
+
 ## 1. Co je to za BASIC?
 
 P65 BASIC je minimalistický line-oriented BASIC pro Project65 SBC.
@@ -178,9 +182,7 @@ AUTO
 AUTO 100,10
 ```
 
-`AUTO` není v ROM. Poskytuje ho rozšíření `BASICEXT.P65` (EXRAM firmware a
-karta, `XLOAD`); bez něj je to `?SYNTAX ERROR`. Viz
-[BASIC extensions](../../docs/p65/BASIC_EXTENSION_ABI.md).
+`AUTO` je součástí `BASIC.P65`.
 
 ### 3.7 RENUM
 
@@ -195,7 +197,7 @@ RENUM [nový_začátek[,krok[,původní_začátek]]]
 Pokud se přečíslování nevejde do programové paměti nebo parametry vytvoří
 neplatná čísla řádků, program se nezmění.
 
-`RENUM` je stejně jako `AUTO` součástí `BASICEXT.P65`.
+`RENUM` je stejně jako `AUTO` součástí `BASIC.P65`.
 
 ### 3.8 STOP / CONT
 
@@ -578,7 +580,7 @@ Chyba vždy zastaví program. BASIC vypíše jednu z těchto hlášek:
 - `?RAMDisk full`, `?INVALID RAMDISK`, `?CLOSE FILES FIRST` — chyby RAMDisku
 - `?SD ERROR` — chyba karty; s dodatkem `?NO DEVICE`, když chybí
 
-`AUTO` a `RENUM` (`BASICEXT.P65`) hlásí přetečení čísel řádků jako
+`AUTO` a `RENUM` hlásí přetečení čísel řádků jako
 `?RANGE ERROR`.
 
 - `?CAN'T CONTINUE` — není pozastavený program pro příkaz `CONT`

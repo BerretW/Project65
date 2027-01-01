@@ -107,6 +107,7 @@ public:
     void injectSdFault(bool cardReset, std::uint8_t opcode);
     void addVolatileSdFile(std::string_view path, std::span<const std::uint8_t> bytes);
     Fdc82077& fdc() { return board_.fdc(); }
+    SpiBus& spi() { return board_.spi(); }
     void clearVideoLog();
     std::vector<VideoWrite> videoLog(std::size_t limit) const;
     std::vector<SpriteCommand> spriteLog(std::size_t limit) const;

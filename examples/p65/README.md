@@ -1,6 +1,8 @@
 # P65 real-hardware acceptance test
 
-`HWTEST.P65` exercises the P65/kernel boundary on a physical EXRAM build:
+`HWTEST.P65` exercises the P65/kernel boundary on a physical Project65 V12
+(see [V12_KERNEL.md](../../docs/p65/V12_KERNEL.md); examples are loaded with
+`XLOAD SERIAL` or stored on `EE0:` with `RECV`):
 
 - R6551 keyboard-to-terminal round trip (enter `K`)
 - advancing 100 Hz IRQ tick
@@ -8,7 +10,7 @@
   257 and 1 bytes, including EOF checks
 - bank-0 EXRAM API access and full write/read verification of every bank that
   is free when the test starts
-- optional SD readback and optional PicoVGA character output
+- optional EE0 file readback and optional PicoVGA character output
 
 The program uses a one-bank image and preserves the two bytes it temporarily
 tests at `$BFFE-$BFFF` of bank 0. It verifies API rejection of an invalid bank
@@ -16,9 +18,7 @@ and address. It allocates all free banks (owner `$02`), overwrites only those
 banks and releases them again, also after a failure; banks owned by modules,
 the RAMDisk or applications are not touched. It also replaces the RAMDisk file
 `HWTEST`. Back up any data that matters and rename/remove an existing `HWTEST`
-file before starting. This is not a substitute for the ROM `XTEST`, which tests
-the entire card. `XTEST` is refused while anything is loaded; use `XDEL ALL`
-first.
+file before starting.
 
 [`exramtest.asm`](exramtest.asm) builds `EXRTEST.P65`, the acceptance test for
 the bank allocator and copy API. [`counter.asm`](counter.asm) builds
@@ -29,13 +29,12 @@ complete physical-board procedure, with expected output, is in
 
 All examples are [version 2 images](../../docs/p65/P65_FILE_FORMAT.md). Plain
 applications need kernel ABI 2; images with a type other than APP or with an
-extension table (the [system modules](#system-modules), `BASICEXT.P65`,
+extension table (the [system modules](#system-modules),
 `FDCTEST.P65` and `FDCLOAD.P65`) need ABI 3. `BANKDEMO.P65` and `VGADEMO.P65`
 call their second logical bank with `OS_MOD_CALL`.
 
-[`basicext.asm`](basicext.asm) builds `BASICEXT.P65`, the official
-[BASIC extension](../../docs/p65/BASIC_EXTENSION_ABI.md) with `AUTO` and
-`RENUM`: `XLOAD` it, then use the commands in `BASIC`.
+BASIC is the application `BASIC.P65` (with `AUTO` and `RENUM` built in): store it
+on `EE0:` and start it with `BASIC` in the shell.
 
 ## System modules
 
@@ -61,18 +60,8 @@ Load providers before the modules that require them: `XLOAD SERIAL`
 
 ## RDPACK.P65: compact the RAMDisk
 
-[`rdpack.asm`](rdpack.asm) builds `RDPACK.P65`, the replacement of the `PACK`
-command on EXRAM ROMs built with `P65_ENABLE_PACK`. Profile D no longer has it
-(no ROM space next to VFS); build such a ROM from the repository root:
-
-```bat
-set P65_ENABLE_EXRAM=1
-set P65_ENABLE_VFS=0
-set P65_ENABLE_PACK=1
-build_appartus.bat
-```
-
-It moves the
+[`rdpack.asm`](rdpack.asm) builds `RDPACK.P65`, which replaces the former `PACK`
+command and uses the ROM service `OS_RD_MAINT`. It moves the
 files of the EXRAM RAMDisk together, keeps their names, types, sizes and load
 addresses, and releases the banks that are no longer needed. It never touches
 banks of loaded modules.
@@ -82,8 +71,8 @@ XLOAD SERIAL            (send RDPACK.P65)
 XRUN RDPACK
 ```
 
-or, with an SD card in a PicoVGA, `XLOAD /TOOLS/RDPACK.P65`, then
-`XRUN RDPACK`. It stays loaded (one bank) until `XDEL RDPACK`.
+or, when stored on EE0, `XRUN EE0:/RDPACK.P65`. It stays loaded (one bank)
+until `XDEL RDPACK`.
 
 | Answer | Meaning |
 |---|---|
@@ -107,35 +96,21 @@ could be damaged. See the [hardware test](../../docs/p65/EXRAM_ACCEPTANCE.md#13-
 of [`OS_VFS`](../../docs/p65/VFS_ABI.md). The build also writes `VFSFIX.BIN`, a
 fixed 1500-byte fixture. The test knows its size and CRC-16/XMODEM
 (`SIZE 05DC CRC 79C6`), so a truncated, extended or damaged copy cannot pass.
-It needs an EXRAM ROM with VFS (profile C or D) and an SD card in a PicoVGA with
-the [ordering fence](../../hardware/picovga/PGA2350-SD.md#ordering-fence-required-by-project65)
-firmware.
+It needs `VFSFIX.BIN` on EE0.
 
-1. Copy `VFSTEST.P65` and `VFSFIX.BIN` to the SD card root and reset the board.
-2. `XLOAD SD:/VFSTEST.P65`, then `XRUN`.
-3. The test reads the card file, stores it as `RAM:/VFSFIX` (replacing a file of
-   that name) and reads each copy 100 times, printing a dot every 10 passes.
-   Expect `RAM .......... SIZE 05DC CRC 79C6`, the same line for `SD` and
-   `VFSTEST PASS`. At 4 MHz this takes about a minute. Any mismatch prints
-   `BAD PASS nn` and `VFSTEST FAIL`.
-4. Repeat `XRUN` (descriptors and the card were released), then `SDDIR`.
-5. `XLOAD FD0:/X.P65` and `XLOAD SD:/MISSING.P65` must report an error and the
-   shell must stay usable.
-6. Copy a shortened `VFSFIX.BIN` to the card: the run must end with
-   `VFSTEST FAIL`. Restore the file afterwards.
-7. Remove the card, reset and `XRUN` after loading with `XLOAD SERIAL`: the test
-   prints `?VFS 03` or `?VFS 09` and `VFSTEST FAIL`.
-8. Without PicoVGA, the same run prints `?VFS 02`. With firmware without the
-   fence it prints `?VFS 09`, and `SDDIR` reports `?SD ERROR`.
+1. In the shell: `RECV EE0:/VFSFIX.BIN 000005DC` and send `VFSFIX.BIN`.
+2. `XLOAD SERIAL` (send `VFSTEST.P65`), then `XRUN`.
+3. The test stores the fixture as `RAM:/VFSFIX` (replacing a file of that name)
+   and reads it and the EE0 copy 100 times, printing a dot every 10 passes.
+   Expect `RAM .......... SIZE 05DC CRC 79C6`, the same line for `EE0` and
+   `VFSTEST PASS`. Any mismatch prints `BAD PASS nn` and `VFSTEST FAIL`.
+4. Repeat `XRUN` (descriptors were released), then `DIR EE0:`.
 
 ## Prepare the board
 
 Match `P65_CPU_MHZ` to the physical clock jumper (2, 4 or 8 MHz), connect a
-19200-baud 8N1 serial terminal, then build standard and EXRAM firmware as
-required. `REAL_HW_ACCEPTANCE.bas` runs with standard firmware. `HWTEST.P65`
-requires an EXRAM ROM with VFS enabled (`P65_ENABLE_EXRAM=1`,
-`P65_ENABLE_VFS=1`); the default EXRAM profile disables VFS and cannot run
-file-descriptor readback checks.
+19200-baud 8N1 serial terminal and build the ROM with `build_appartus.bat`.
+`REAL_HW_ACCEPTANCE.bas` runs in `BASIC.P65`.
 
 From the repository root, run `build_p65_examples.bat`; it writes the `.P65`
 files, `FDC.hex` and `RDPACK.hex` to `output/examples/p65`. CI publishes the same
@@ -143,8 +118,8 @@ directory as the `p65-examples` artifact.
 
 ## EETEST.P65: VIA SPI memory identification and bring-up
 
-This standalone one-bank application needs the EXRAM kernel ABI 2 or newer.
-It does not need a new ROM, PicoVGA or a resident driver. PORTB is dedicated
+This standalone one-bank application needs kernel ABI 2 or newer. It does not
+need PicoVGA or a resident driver. PORTB is dedicated
 to SPI. The V11 joystick on JP1 is independent; do not connect other users
 to the VIA PORTB signals while testing.
 
@@ -173,7 +148,7 @@ Wire with the power off. JP8 numbers refer only to BigBoard 11-2-1.
 Build with `build_p65_examples.bat`. The output is
 `output/examples/p65/EETEST.P65`, also in the CI `p65-examples` artifact.
 Load via `XLOAD SERIAL` (send the file with XMODEM-CRC), then `XRUN EETEST`.
-Alternatively use `XLOAD /EETEST.P65` with SD.
+Alternatively `XRUN EE0:/EETEST.P65` once stored on EE0.
 
 The test wakes the memory and reads the JEDEC ID ($9F) twice. Winbond
 EF 40 13..18 identifies compatible W25Q40..W25Q128 geometry. If the JEDEC
@@ -237,18 +212,17 @@ section 2.12 and [25LC1024](https://ww1.microchip.com/downloads/en/DeviceDoc/25L
 section 3.11; [W25Q64FV](https://media.digikey.com/pdf/Data%20Sheets/Winbond%20PDFs/W25Q64FV.pdf)
 JEDEC Read ID.
 
-## FLASHFS.P65: internal SPI NOR storage
+## FLASHFS.P65: SPI NOR prototype driver
 
-`FLASHFS.P65` mounts the W25Q64 on VIA /CS0 as `FLASH:`. Load the
+The V12 ROM has native EE0–EE4 storage; this driver predates it and is kept for
+bring-up only. `FLASHFS.P65` mounts the W25Q64 on VIA /CS0 as `FLASH:`. Load the
 driver, then `FLASHTST.P65` and run `XRUN FLASHTST`. Choose F + Y
 only to format a disposable volume; T performs a test on an existing
 formatted volume, failing if either reserved test filename already exists.
 `FLASHFMT.P65` can format the volume separately after confirmation.
 
 See [P65F1 internal storage](../../docs/p65/P65F1_SPI_STORAGE.md) for the
-hardware acceptance procedure, exact media layout, constraints, and migration
-to native SPI boot in the next ROM revision. This prototype does not replace
-the current ROM's SD boot path yet.
+hardware acceptance procedure, exact media layout and constraints.
 
 ## Floppy loader (82077AA)
 
@@ -282,7 +256,7 @@ bytes ending in `DONE`.
 ## BASIC checks
 
 Upload [`REAL_HW_ACCEPTANCE.bas`](../basic/REAL_HW_ACCEPTANCE.bas) to the
-AppartusOS BASIC prompt and run it. It checks integer arithmetic, `WAIT` against
+`BASIC.P65` prompt and run it. It checks integer arithmetic, `WAIT` against
 the IRQ tick counter, serial `INPUT` and `RND`. Type `1`, then `12345` when
 prompted.
 
@@ -300,24 +274,22 @@ Compare `LIST` with the supplied source, enter the prompted values, and repeat
 the save/load cycle to test replacement. This replaces any existing `HWTBASIC`
 file. Run [`exram512_test.bas`](../basic/exram512_test.bas) only when ready for
 a destructive whole-card test; it detects 8 or 32 banks and overwrites every
-byte of every detected bank. The ROM shell's `XTEST` is preferred because it
-also checks the active bank.
+byte of every detected bank. `EXRTEST.P65` is the non-destructive alternative.
 
 ## P65 checks
 
-Use the EXRAM AppartusOS build. Upload by `XLOAD SERIAL` with XMODEM-CRC or
-`XLOAD /HWTEST.P65` with an SD-capable PicoVGA, then run `XRUN`. The application
-returns to the shell with `RTS`.
+Upload `HWTEST.P65` by `XLOAD SERIAL` with XMODEM-CRC, then run `XRUN`. The
+application returns to the shell with `RTS`.
 
 `ALL REQUIRED P65 TESTS PASSED` is the final serial result. A printed
 `PASS: PicoVGA output` still requires visually checking the VGA display.
-Missing PicoVGA/SD are reported as optional skips.
+A missing PicoVGA or fixture is reported as an optional skip.
 
-## Optional SD fixture
+## Optional EE0 fixture
 
-For the SD readback test, create `/HWTEST.TXT` in the SD card root. Its exact
-11 bytes must be ASCII `P65-SD-OK` followed by CR LF, with no BOM or final
-extra newline. If there is no SD-capable PicoVGA, the program reports a skip.
+For the file readback test, store `HWTEST.TXT` on EE0
+(`RECV EE0:/HWTEST.TXT 0000000B`). Its exact 11 bytes must be ASCII `P65-SD-OK`
+followed by CR LF, with no BOM or extra newline.
 
 ## Optional-device manual checks
 
@@ -328,11 +300,8 @@ POKE $C0F6,7:POKE $C0F7,128:POKE $C0F0,80
 ```
 
 It sets white text, clears the screen and prints `P`.
-For SD driver checks, use `SDDIR` and `SDLOAD /HWTEST.TXT`; without the
-SD-capable PicoVGA both should report `?SD ERROR ?NO DEVICE`.
 
-For the P65 SD fixture, use `XLOAD /HWTEST.P65` only after adding the
-`/HWTEST.TXT` fixture. `FULL512.P65` exercises a maximum-sized transfer and
+`FULL512.P65` exercises a maximum-sized transfer and
 image CRC on an empty 32-bank card: start `XLOAD SERIAL`, send the file using
 XMODEM-CRC, check for `EXRAM OK`, then run `XRUN` and verify `HELLO FROM P65`.
 An 8-bank/128 KiB card must reject this oversized image with
@@ -340,19 +309,18 @@ An 8-bank/128 KiB card must reject this oversized image with
 
 Use [`irq_tick_test`](../irq_tick_test/README.md) with a stopwatch for the
 nominal 100 Hz wall-clock check; `HWTEST.P65` only checks that ticks advance.
-Repeat timing and serial tests at each supported clock/firmware pairing. Run
-`XTEST` before the application test (after `XDEL ALL` if anything is loaded) and
-confirm its reported bank count.
+Repeat timing and serial tests at each supported clock. Confirm the bank count
+reported by `XINFO`.
 
-Record the board revision, detected bank count, CPU clock, firmware profile,
-test output and any visual artifacts with the hardware results. Emulator success
-does not verify electrical timing, bus integrity or physical SD behavior.
+Record the board revision, detected bank count, CPU clock, `VER` output, test
+output and any visual artifacts with the hardware results. Emulator success
+does not verify electrical timing or bus integrity.
 
-## Dynamic VFS provider smoke test (external BASIC kernel only)
+## Dynamic VFS provider smoke test
 
-Load `MOCKFS.P65` followed by `VFSPTEST.P65` over serial or SD and run
+Load `MOCKFS.P65` followed by `VFSPTEST.P65` over serial or from EE0 and run
 `XRUN VFSPTEST` three times. Each run should report `TEST0: WRITE/READ, DRIVER
-PIN OK`, `TEST1: INDEPENDENT MOUNT OK`, then `VFSPTEST PASS`. No change to SD or
+PIN OK`, `TEST1: INDEPENDENT MOUNT OK`, then `VFSPTEST PASS`. No change to EE0 or
 RAMDisk contents; uses fixed RAM scratch `$1800–$191F` and two small EXRAM files
 inside the driver. `XDEL MOCKFS` releases the two names; reloading it restores
 initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provider-contract-and-lifetime-implemented-basic-free-exram).
@@ -361,8 +329,7 @@ initial contents. See [VFS provider ABI](../../docs/p65/VFS_ABI.md#4-p65-provide
 ### FAT12.P65 / FATTEST.P65
 
 Read/write root-only FAT12/VFAT 12.3 provider for standard PC FAT12 floppies
-(360/720/1200/1440 KiB). Requires the external-BASIC kernel with VFS workspace
-support and the universal FDC.P65 already loaded. It automatically detects
+(360/720/1200/1440 KiB). Requires the universal FDC.P65 already loaded. It automatically detects
 the standard PC geometries, including 360 KiB double-step media (read-only).
 Fixed-profile FDC360/FDC720/FDC1200/FDC1440/FDC360HD remain available.
 Use FDCINFO for diagnostics; FORMAT FD0: 360K (or 720K/1200K/1440K) after
@@ -373,4 +340,4 @@ and run XRUN FATTEST. Expected FD0 SIZE 05DC CRC 79C6 and FATTEST PASS.
 FATTEST itself is read-only. Test COPY or BASIC SAVE on a backed-up spare floppy. See [VFS ABI](../../docs/p65/VFS_ABI.md#41-fat12p65-floppy-filesystem)
 for scope, workspace ABI and failure behaviour.
 
-- **SHELL.P65** — optional [external shell profile](../../docs/p65/EXTERNAL_SHELL.md); copy to SD:/SYSTEM/SHELL.P65 or SD:/SHELL.P65.
+- **SHELL.P65** — the [system shell](../../docs/p65/EXTERNAL_SHELL.md); store it as `EE0:/SHELL.P65`.

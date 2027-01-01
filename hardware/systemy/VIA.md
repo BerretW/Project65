@@ -62,7 +62,7 @@ režim bez výstupu na PB7. **Neměň T1, jeho povolení v IER ani bity ACR
 Nech zapnutá procesorová IRQ. Ostatní zdroje IRQ AppartusOS neobsluhuje:
 bez vlastní vhodné obsluhy je nepovoluj, jinak může systém zůstat v IRQ.
 Minimal ROM systémový tick neposkytuje. Podrobnosti jsou v
-[manuálu IRQ](IRQ.md) a [popisu časování](../../Firmware/README.md#appartusos-18-irq-timing).
+[manuálu IRQ](IRQ.md) a [popisu časování](../../Firmware/README.md#appartusos-irq-timing).
 Volitelné VFS zařízení `VIA` také používá port A, ale nenastavuje jeho DDR.
 
 ## Assembler: PB0 výstup, PB1 vstup

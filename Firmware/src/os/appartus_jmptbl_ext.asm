@@ -13,7 +13,6 @@
 .smart      on
 .autoimport on
 .case       on
-.include "appartus_features.inc"
 
 .segment "JMPTBL"
 
@@ -66,11 +65,11 @@ _JPICO_COLOR:   JMP _picovga_color   ; $FF66 A=foreground + 16*background
 _JPICO_CURSOR:  JMP _picovga_cursor  ; $FF69 X=column, Y=row
 
 _JTICK_READ:    JMP _tick_read       ; $FF6C A=low, X=high (10 ms ticks)
-_JSD_COMMAND:   JMP _sd_command      ; $FF6F A=op, X=length, os_ptr=payload
-_JSD_OPEN:      JMP _sd_open         ; $FF72 A=34/43, X=length, os_ptr=path
-_JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
+; The V11 SD packet API is gone; the slots stay and report "unsupported".
+_JSD_COMMAND:   JMP sd_gone          ; $FF6F
+_JSD_OPEN:      JMP sd_gone          ; $FF72
+_JSD_IO:        JMP sd_gone          ; $FF75
 
-.if P65_ENABLE_EXRAM
     .assert * = $FF78, lderror, "EXRAM ABI moved"
     JMP _ex_select                 ; $FF78
     JMP _ex_get                    ; $FF7B
@@ -90,36 +89,24 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     JMP _iface_find                ; $FFA5
     JMP _iface_call                ; $FFA8
     JMP _mod_unload_id             ; $FFAB
-    JMP _bas_ext_api               ; $FFAE
+    JMP sd_gone                    ; $FFAE BASIC_EXT host ABI (ROM BASIC gone)
     .assert * = $FFB1, lderror, "OS_RD_MAINT moved"
-.if P65_ENABLE_PACK
     JMP _rd_maint                  ; $FFB1
-.else
-    SEC                            ; $FFB1: CHECK reports RD_MAINT_ERR_NONE
-    RTS
-    NOP
-.endif
-.endif
 
-; $FFB4 - OS_VFS, fixed in every build; the standard ROM leaves a gap below it
+; $FFB4 - OS_VFS, fixed address
 .segment "VFSTBL"
     JMP _vfs                       ; $FFB4
-.if P65_ENABLE_VFS
     .byte 1                        ; $FFB7: VFS_ABI_VERSION
-.else
-    .byte 0
-.endif
 
-.if P65_EXTERNAL_BASIC
-; No ROM BASIC callback code occupies ROMTAIL in this build.
+; No ROM BASIC callback code occupies ROMTAIL.
 .segment "ROMTAIL"
     .assert * = $FFB8, lderror, "SD write ABI moved"
-    .byte 1
-    JMP _sd_create
-    JMP _sd_replace
-    JMP _sd_putc
-    JMP _sd_finish
-    JMP _sd_close
+    .byte 0                       ; no SD write capability; use OS_VFS
+    JMP sd_gone
+    JMP sd_gone
+    JMP sd_gone
+    JMP sd_gone
+    JMP sd_gone
     .assert * = $FFC8, lderror, "VFS provider ABI moved"
     .byte "VFSP",1                ; optional provider capability signature
     .assert * = $FFCD, lderror, "IRQ ABI moved"
@@ -131,14 +118,17 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
     .byte "IRQA",1
     JMP _irq_bind_ack             ; $FFE0
     JMP _irq_fault_read           ; $FFE3
-.if P65_EXTERNAL_SHELL
     .assert * = $FFE6, lderror, "External shell ABI moved"
     .byte "SHLL",1
     JMP _shell_execute            ; $FFEB
     JMP _shell_getline            ; $FFEE
     JMP _mod_control              ; $FFF1
-.endif
-.endif
+
+.segment "CODE"
+sd_gone:
+    LDA #10                       ; VFS_ERR_UNSUPPORTED
+    SEC
+    RTS
 
 .export _JOS_SHELL, _JOS_RD_INIT, _JOS_RD_LIST, _JOS_RD_FIND
 .export _JOS_RD_SAVE, _JOS_RD_DEL, _JOS_RD_RUN, _JOS_RD_FREE

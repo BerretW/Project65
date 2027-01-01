@@ -39,23 +39,12 @@ auto_load:
     DEX
     BPL @clear
     LDX #0
-@path:
-    LDA auto_path,X
+@flash:
+    LDA auto_flash,X
     STA path_one,X
     INX
     CMP #0
-    BNE @path
-    JSR @open
-    BCC @opened
-    CMP #VFS_ERR_NOT_FOUND
-    jne @error
-    LDX #0
-@fallback:
-    LDA auto_root,X
-    STA path_one,X
-    INX
-    CMP #0
-    BNE @fallback
+    BNE @flash
     JSR @open
     BCC @opened
     CMP #VFS_ERR_NOT_FOUND
@@ -311,6 +300,8 @@ shell_xload:
     LDX #>run_ok
     JMP shell_print
 @load_error:
+    ; also used by XRUN
+shell_load_error:
     STZ auto_active
     CPY #0
     BEQ @bad_image
@@ -331,10 +322,9 @@ shell_xload:
     JMP shell_print
 
 .segment "RODATA"
-auto_path: .asciiz "SD:/SYSTEM/AUTOEXEC.BAT"
-auto_root: .asciiz "SD:/AUTOEXEC.BAT"
+auto_flash: .asciiz "EE0:/AUTOEXEC.BAT"
 auto_banner: .asciiz "AUTOEXEC.BAT"
 auto_failed: .asciiz "?AUTOEXEC VFS "
-auto_commands: .byte "XLOAD",0,"XRUN",0,"BASIC",0,"CD",0,"PWD",0,"DIR",0,"STAT",0,"VER",0,"XLIST",0,0
+auto_commands: .byte "XLOAD",0,"XRUN",0,"BASIC",0,"CD",0,"PWD",0,"DIR",0,"STAT",0,"VER",0,"XLIST",0,"FREE",0,0
 serial_word: .asciiz "SERIAL"
 .segment "CODE"

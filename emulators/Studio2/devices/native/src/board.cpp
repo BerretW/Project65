@@ -674,7 +674,7 @@ void Board::write(std::uint16_t a, std::uint8_t v) {
             return;
         }
         if (slotSelected(ioDeviceMap_.aciaSlot, a)) { acia_.write(offset, v); return; }
-        if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); return; }
+        if (slotSelected(ioDeviceMap_.viaSlot, a)) { via2_.write(offset, v); spi_.update(via2_, offset); return; }
         if (slotSelected(ioDeviceMap_.irqLatchSlot, a)) return;
         if (picoVgaSelected(a, true)) {
             pico_.write(a, v);

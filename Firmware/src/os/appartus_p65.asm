@@ -11,29 +11,19 @@
 .setcpu "65C02"
 .macpack longbranch
 .include "../kernel_api.inc"
-.ifndef P65_EXTERNAL_BASIC
-P65_EXTERNAL_BASIC = 0
-.endif
-.ifndef P65_EXTERNAL_SHELL
-P65_EXTERNAL_SHELL = 0
-.endif
-.if P65_EXTERNAL_SHELL
 .export shell_boot_load, shell_owner, shell_boot_run
 .import _msg_print
 .importzp MSG_RUNERR
-.endif
-.if P65_EXTERNAL_BASIC
 .import _provider_forget, _provider_reset_files, _vfs, _irq_forget
 .export _p65_vfs, xload_vfs_error, xload_vfs_req
-.endif
 .import _ex_probe, _ex_select, _ex_bank, _ex_count, _ex_nth
-.import _ex_release, _ex_owners, _sd_open, _sd_io, _sd_close
-.import _tick_read, _acia_putc, _acia_poll, _picovga_check, _sd_present
+.import _ex_release, _ex_owners, _flash_probe
+.import _tick_read, _acia_putc, _acia_poll, _picovga_check, irq_fault
 .importzp os_ptr, rd_src, rd_dst
 .import activate, intact, map_module, restore_bank
 .export _mod_load, _mod_call, _mod_bank, _mod_get_current
 .export _mod_run, _mod_delete, _mod_header, _p65_reset
-.export _p65_sd, _p65_serial
+.export _p65_serial
 .export mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
 .export mod_last, mod_active, mod_busy, mod_init, load_slot, signature, block
 .export gate_a, gate_x, gate_y, gate_p, gate_vec, gate_enter, gate_refuse
@@ -87,49 +77,35 @@ retries:    .res 1
 reply:      .res 1
 received_any: .res 1
 tick:       .res 1
-sd_path:    .res 3              ; pointer, length
-.if P65_EXTERNAL_BASIC
 xload_vfs_req: .res VFS_REQ_SIZE
 xload_vfs_error: .res 1
 xload_filled: .res 1
-.endif
 
 mod_active: .res MOD_SLOTS      ; gate entries currently on the stack
-.if P65_EXTERNAL_SHELL
 shell_boot_load: .res 1          ; enforce SHELL identity before activation
 shell_boot_run: .res 1           ; reset path executing the boot shell
 shell_owner: .res 1              ; exclusive fixed-RAM shell workspace owner
-.endif
 mod_busy:   .res 1              ; nonzero while loading or shutting down
 mod_init:   .res 1              ; ID whose init is running, else 0
 
 .segment "RODATA"
 signature:  .byte "P65C",2,64,0
-.if P65_EXTERNAL_SHELL
 boot_shell_name: .asciiz "SHELL"
-.endif
 serial_source:
     .byte P65_SOURCE_PADDED
     .word serial_open, serial_read, serial_close
-sd_source:
-    .byte 0
-    .word sd_open, sd_read, sd_close
-.if P65_EXTERNAL_BASIC
 vfs_source:
     .byte 0
     .word xload_open, xload_read, xload_close
-.endif
 
 .segment "CODE"
 ; Soft and hardware reset: resident modules stay, an unfinished load is
 ; dropped and the foreground scratch banks are freed. A hardware reset has
 ; already cleared the registry and the ownership table.
 _p65_reset:
-.if P65_EXTERNAL_SHELL
     STZ shell_boot_load
     STZ shell_boot_run
     STZ shell_owner
-.endif
     STZ mod_busy
     STZ mod_init
     LDX #MOD_SLOTS-1
@@ -148,9 +124,7 @@ _p65_reset:
     DEX
     BPL @slot
     JSR end_foreground
-.if P65_EXTERNAL_BASIC
     JSR _provider_reset_files
-.endif
     JMP _ex_probe
 
 end_foreground:
@@ -163,10 +137,8 @@ end_scratch:
 
 ; X = slot (0-7). Frees only this module's banks. Preserves X.
 _mod_delete:
-.if P65_EXTERNAL_BASIC
     JSR _provider_forget
     JSR _irq_forget
-.endif
     STZ mod_state,X
     INX
     CPX mod_last
@@ -196,7 +168,11 @@ requirements:
     PHA
     AND #$20
     BEQ @ok
-    JSR _sd_present
+    PHX
+    PHY
+    JSR _flash_probe
+    PLY
+    PLX
     BCS @bad
 @ok:
     PLA
@@ -323,7 +299,6 @@ begin:
 @bad_header:
     JMP fail
 @module:
-.if P65_EXTERNAL_SHELL
     LDA shell_boot_load
     BNE @boot_type
     LDA shell_owner
@@ -356,7 +331,6 @@ begin:
     CPX #6
     BNE @boot_name
 @normal:
-.endif
     LDY #56
     LDA (rd_src),Y              ; any module type
     DEC A
@@ -646,51 +620,7 @@ check:
 @bad:
     JMP fail
 
-; ---------------------------------------------------------------------------
-; SD source
-; ---------------------------------------------------------------------------
-
-; os_ptr = path, X = length
-_p65_sd:
-    LDA os_ptr
-    STA sd_path
-    LDA os_ptr+1
-    STA sd_path+1
-    STX sd_path+2
-    LDA #<sd_source
-    LDX #>sd_source
-    JMP _mod_load
-
-sd_open:
-    LDA sd_path
-    STA os_ptr
-    LDA sd_path+1
-    STA os_ptr+1
-    LDX sd_path+2
-    LDA #34
-    JMP _sd_open
-
-sd_read:
-    LDA #0
-    JSR _sd_io
-    LDA os_ptr
-    STA rd_src
-    LDA os_ptr+1
-    STA rd_src+1
-    TXA
-    RTS
-
-sd_close:
-    BCS @abort
-    JMP _sd_close
-@abort:
-    JSR _sd_close
-    SEC
-    RTS
-
-.if P65_EXTERNAL_BASIC
-; Qualified XLOAD source: any VFS filesystem (including native RAM/SD).
-; The existing serial and unqualified SD sources remain unchanged.
+; Qualified XLOAD source: any VFS filesystem (EEn:, RAM:, providers).
 ; os_ptr = full device-qualified, NUL-terminated fixed-RAM path.
 _p65_vfs:
     LDX #VFS_REQ_SIZE-1
@@ -793,7 +723,6 @@ xload_call:
     STA xload_vfs_error
 :
     RTS
-.endif
 
 ; ---------------------------------------------------------------------------
 ; Serial XMODEM-CRC source
@@ -1198,14 +1127,12 @@ _mod_run:
     LDA mod_ebank,X
     JSR call_entry
     PLX
-.if P65_EXTERNAL_SHELL
     TXA
     INC A
     CMP shell_owner
     BNE :+
     STZ shell_owner
 :
-.endif
     LDA mod_state,X
     CMP #STATE_RUNNING
     BNE @finished
@@ -1222,34 +1149,71 @@ _mod_run:
 @end:
     RTS
 
-.if P65_EXTERNAL_SHELL
 .export _mod_control
 .segment "CODE"
 _mod_control:
-    CPX #MOD_CTL_LOAD_PATH
-    BEQ @load
-    CPX #MOD_CTL_SHELL_ENTER
-    BEQ @enter
-    CPX #MOD_CTL_SHELL_LEAVE
-    BEQ @leave
-    CPX #MOD_CTL_BANK_OWNER
-    BEQ @owner
-    CPX #MOD_CTL_RD_REPLY
-    BEQ @rd_reply
-    CPX #MOD_CTL_BOOT_QUERY
-    BEQ @boot
-    CPX #MOD_CTL_RUN_ID
-    BNE @bad
+    CPX #(@table_end-@table)/2
+    BCS @bad
+    PHA
+    TXA
+    ASL A
+    TAX
+    PLA
+    JMP (@table,X)
+@table:                         ; indexed by MOD_CTL_*
+    .word @load, @run_id, @enter, @leave, @owner, @rd_reply
+    .word @boot, @storage, @irq_clear, @header
+@table_end:
+@bad:
+    LDA #MOD_ERR_ENTRY
+    SEC
+    RTS
+@storage:
+    LDA #1
+    CLC
+    RTS
+@run_id:
+    JSR @slot
+    BCS @bad
+    JMP _mod_run
+@header:
+    JSR @slot
+    BCS @bad
+    JSR _mod_header
+    BCS @bad
+    LDA #<block
+    LDY #>block
+    RTS
+@slot:                          ; A = module ID -> X = slot, C=1 if empty
     TAX
     DEX
     CPX #MOD_SLOTS
+    BCS @slot_done
+    LDA mod_state,X
+    BNE @slot_done              ; C=0 from CPX
+    SEC
+@slot_done:
+    RTS
+@irq_clear:                     ; shell owner: re-enable IRQ after a fault
+    JSR @owner_check
     BCS @bad
-    JMP _mod_run
-@boot:
+    STZ irq_fault
+    CLI
+    CLC
+    RTS
+@owner_check:
     LDA mod_current
-    BEQ @bad
+    BEQ :+
     CMP shell_owner
-    BNE @bad
+    BNE :+
+    CLC
+    RTS
+:
+    SEC
+    RTS
+@boot:
+    JSR @owner_check
+    BCS @bad
     LDA shell_boot_run
     CLC
     RTS
@@ -1276,22 +1240,18 @@ _mod_control:
     RTS
 @enter:
     LDA shell_owner
-    BNE @bad
+    BNE @bad2
     LDA mod_current
-    BEQ @bad
+    BEQ @bad2
     STA shell_owner
     CLC
     RTS
 @leave:
-    LDA mod_current
-    BEQ @bad
-    CMP shell_owner
-    BNE @bad
+    JSR @owner_check
+    BCS @bad2
     STZ shell_owner
-    CLC
     RTS
-@bad:
+@bad2:
     LDA #MOD_ERR_ENTRY
     SEC
     RTS
-.endif

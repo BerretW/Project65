@@ -34,6 +34,8 @@ directory, for example `ctest --test-dir output\studio2\build --output-on-failur
 Studio2 desktop exposes EXRAM under the Machine menu. The CLI accepts
 `--exram` for V11 profiles; the 512 KiB card maps 32 banks at `$8000-$BFFF`
 and is selected by writes to `$C080-$C09F`.
+**Machine → Attach EE0 flash image…** (CLI `--ee0 FILE`) attaches an SPI NOR
+image used by [AppartusOS V12](../../docs/p65/V12_KERNEL.md#studio).
 
 ## Desktop workspace
 

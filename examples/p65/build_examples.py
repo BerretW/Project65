@@ -86,7 +86,6 @@ def build(output):
         vfsram = assemble("vfswrite", True, flags=["-D", "VFS_RAM_TEST=1"])
         mockfs = assemble("mockfs", True)
         vfsptest = assemble("vfsptest", True)
-        basicext = assemble("basicext", True)
         picovga = assemble("picovga", True)
         rdpack = assemble("rdpack", True)
         (output / "RDPACK.hex").write_text("\n".join(bin_to_ihex(
@@ -98,7 +97,6 @@ def build(output):
             ("SHELL", [shell], 0, "app"),
             ("TERMTEST", [termtest], 0, "app"),
             ("P65CMD", [commander], 0, "app"),
-            ("BASICEXT", [basicext], 0, "basic_ext"),
             ("PICOVGA", [picovga], 2, "driver"),
             ("FDC", [fdc], 1, "driver"),
             ("FAT12", [fat12], 0, "driver"),
@@ -133,7 +131,7 @@ def build(output):
                            "extension_address": 0x8049}
             elif name in ("FDCTEST", "FDCLOAD", "MODCLIENT", "SHELL", "TERMTEST", "P65CMD"):
                 options = {"extension_address": 0x8043}
-            emit(name, banks, name, 0, 0x8080 if kind == "basic_ext" else 0x8040,
+            emit(name, banks, name, 0, 0x8040,
                 required_hardware=hardware, module_type=MODULE_TYPES[kind], **options)
 
     (output / "P65BUILD.TXT").write_text("GIT " + identity.label + "\n" + "\n".join(records) + "\n", encoding="ascii")

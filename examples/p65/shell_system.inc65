@@ -1,0 +1,306 @@
+; System commands that the V12 ROM monitor leaves to the shell.
+.segment "BSS"
+sys_go:       .res 2
+sys_self:     .res 1
+sys_progress: .res 1
+sys_left:     .res 1
+sys_index:    .res 1
+
+.segment "CODE"
+shell_free:
+    JSR _tok_next
+    jne _shell_bad_args
+    JSR OS_RD_FREE
+    JMP _shell_loop
+
+shell_go:
+    JSR _hex_arg
+    jcs _shell_bad_args
+    STA sys_go
+    STX sys_go+1
+    JSR _tok_next
+    jne _shell_bad_args
+    JSR @call
+    JMP _shell_loop
+@call:
+    JMP (sys_go)
+
+shell_irq:
+    JSR _tok_next
+    BEQ @show
+    CMP #'O'
+    jne _shell_bad_args
+    LDA cmd_token+1
+    CMP #'N'
+    jne _shell_bad_args
+    LDA cmd_token+2
+    jne _shell_bad_args
+    LDX #MOD_CTL_IRQ_CLEAR
+    JSR OS_MOD_CONTROL
+    BCS @show
+@show:
+    LDA #<irq_text
+    LDX #>irq_text
+    JSR ROM_PUTS
+    JSR OS_IRQ_FAULT
+    JSR ROM_PRTBYTE
+    JSR ROM_PUTNL
+    JMP _shell_loop
+
+; Resident BASIC first, otherwise EE0:/BASIC.P65.
+shell_basic:
+    JSR _tok_next
+    jne _shell_bad_args
+    LDA #<basic_name
+    STA xs_name
+    LDA #>basic_name
+    STA xs_name+1
+    JSR xs_resolve
+    BCS @load
+    LDA xs_id
+    BRA run_module
+@load:
+    LDX #0
+@path:                          ; the loader switches banks: pass fixed RAM
+    LDA basic_path,X
+    STA path_one,X
+    INX
+    CMP #0
+    BNE @path
+    LDA #<path_one
+    LDY #>path_one
+    JMP load_and_run
+
+; A/Y = NUL-terminated VFS path. A module loaded only to be run is removed
+; again when it refuses to start.
+load_and_run:
+    LDX #MOD_CTL_LOAD_PATH
+    JSR OS_MOD_CONTROL
+    jcs shell_load_error
+    STA run_id
+    LDX #MOD_CTL_RUN_ID
+    JSR OS_MOD_CONTROL
+    BCC run_done
+    LDX run_id
+    JSR OS_MOD_UNLOAD
+run_failed:
+    STZ auto_active
+    LDA #<run_error
+    LDX #>run_error
+    JMP shell_print
+run_module:
+    LDX #MOD_CTL_RUN_ID
+    JSR OS_MOD_CONTROL
+    BCS run_failed
+run_done:
+    LDA #<run_ok
+    LDX #>run_ok
+    JMP shell_print
+
+; One "id|name" argument -> xs_name; C=1 when missing or followed by more.
+module_name:
+    JSR copy_arg
+    BCS @done
+    STA xs_name
+    STY xs_name+1
+    JSR _tok_next
+    CMP #1                      ; C=1 unless the line ends here
+@done:
+    RTS
+
+shell_xdel:
+    JSR module_name
+    jcs _shell_bad_args
+    LDA xs_name
+    STA OS_ZP_OSPTR
+    LDA xs_name+1
+    STA OS_ZP_OSPTR+1
+    LDY #3
+@all:
+    LDA (OS_ZP_OSPTR),Y
+    CMP all_word,Y
+    BNE @one
+    DEY
+    BPL @all
+    BRA @everything
+@one:
+    JSR xs_resolve
+    jcs xs_not_found
+    LDX xs_id
+    JSR OS_MOD_UNLOAD
+    BCS @refused
+    LDA #<deleted
+    LDX #>deleted
+    JMP shell_print
+@refused:
+    PHA
+    LDA #<xdel_refused
+    LDX #>xdel_refused
+    JSR ROM_PUTS
+    PLA
+    JSR ROM_PRTBYTE
+    JSR ROM_PUTNL
+    JMP _shell_loop
+
+; Dependants refuse until their users are gone: repeat while anything unloads.
+@everything:
+    JSR OS_MOD_CURRENT
+    STA sys_self
+@pass:
+    STZ sys_progress
+    STZ sys_left
+    LDA #MOD_SLOTS
+    STA sys_index
+@slot:
+    LDX sys_index
+    CPX sys_self
+    BEQ @next
+    LDA #0
+    JSR OS_MOD_BANK
+    BCS @next
+    LDX sys_index
+    JSR OS_MOD_UNLOAD
+    BCS @left
+    INC sys_progress
+    BRA @next
+@left:
+    INC sys_left
+@next:
+    DEC sys_index
+    BNE @slot
+    LDA sys_progress
+    BNE @pass
+    LDA sys_left
+    BNE @busy
+    LDA #<deleted
+    LDX #>deleted
+    JMP shell_print
+@busy:
+    LDA #MOD_ERR_INUSE
+    BRA @refused
+
+; XINFO [id|name]: physical banks of each module.
+shell_xinfo:
+    STZ sys_self                ; 0 = every module
+    LDA parse_idx
+    STA sys_index
+    JSR _tok_next
+    BEQ @first
+    LDA sys_index
+    STA parse_idx
+    JSR module_name
+    jcs _shell_bad_args
+    JSR xs_resolve
+    jcs xs_not_found
+    LDA xs_id
+    STA sys_self
+@first:
+    LDA #1
+    STA xs_id
+@module:
+    LDA sys_self
+    BEQ @all
+    CMP xs_id
+    BNE @next
+@all:
+    JSR xs_header
+    BCS @next
+    LDA xs_id
+    ORA #'0'
+    JSR _con_putc_space
+    LDX #0
+@name:
+    LDA copy_buf+$18,X
+    BEQ @banks
+    JSR ROM_PUTC
+    INX
+    CPX #32
+    BNE @name
+@banks:
+    LDA #<banks_text
+    LDX #>banks_text
+    JSR ROM_PUTS
+    STZ sys_index
+@bank:
+    LDA sys_index
+    LDX xs_id
+    JSR OS_MOD_BANK
+    BCS @end
+    PHA
+    JSR _con_space
+    PLA
+    JSR ROM_PRTBYTE
+    INC sys_index
+    BRA @bank
+@end:
+    JSR ROM_PUTNL
+@next:
+    INC xs_id
+    LDA xs_id
+    CMP #MOD_SLOTS+1
+    BCC @module
+    JMP _shell_loop
+
+; XRUN: slot numbers and "last" stay in ROM, paths are loaded, names are found.
+shell_xrun:
+    LDX parse_idx
+    STX sys_index
+    JSR _tok_next
+    BEQ @rom
+    LDA cmd_token+1
+    BNE @argument
+    LDA cmd_token
+    CMP #'1'
+    BCC @argument
+    CMP #'1'+MOD_SLOTS
+    BCC @rom
+@argument:
+    LDA sys_index
+    STA parse_idx
+    TAX
+@scan:
+    LDA cmd_buf,X
+    BEQ @name
+    CMP #':'
+    BEQ @path
+    CMP #'/'
+    BEQ @path
+    CMP #'.'
+    BEQ @path
+    INX
+    BRA @scan
+@rom:
+    JMP shell_rom
+@name:
+    JSR module_name
+    jcs _shell_bad_args
+    JSR xs_resolve
+    jcs xs_not_found
+    LDA xs_id
+    JMP run_module
+@path:
+    JSR path_arg
+    jcs _shell_bad_args
+    STA run_path
+    STY run_path+1
+    JSR _tok_next
+    jne _shell_bad_args
+    LDA run_path
+    LDY run_path+1
+    JMP load_and_run
+
+; A = 0 missing, 1 ambiguous (from xs_resolve).
+xs_not_found:
+    STZ auto_active
+    CMP #0
+    jne xs_ambiguous
+    JMP xs_missing
+
+.segment "RODATA"
+irq_text:     .asciiz "IRQ FAULT "
+basic_name:   .asciiz "BASIC"
+basic_path:   .asciiz "EE0:/BASIC.P65"
+all_word:     .byte "ALL",0
+xdel_refused: .asciiz "?XDEL "
+banks_text:   .asciiz " BANKS:"
+.segment "CODE"

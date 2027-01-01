@@ -1,39 +1,27 @@
 ; appartus_console.asm - kernel console services.
 ;
-; Sits above the device drivers: line editing, output routing and the shared
-; message table. acia.asm, picovga.asm and appartus_sd.asm know nothing about
+; Sits above the device drivers: line editing and the shared
+; message table. acia.asm and picovga.asm know nothing about
 ; it, and XMODEM/Intel HEX transfers bypass it, so binary data is never edited.
 
 .setcpu "65C02"
-.include "appartus_features.inc"
 
 .importzp os_ptr
 .import _acia_getc, _acia_putc, _acia_put_newline
-.if P65_EXTERNAL_BASIC
 .import _acia_poll
-.endif
-.import _picovga_putc, _sd_putc
 
-.export _con_getline, _con_upper, _con_putc, _con_newline, con_out, _con_space
+.export _con_getline, _con_upper, _con_space
 .export _con_putc_space, _con_at
 .export _msg_puts, _msg_print
-.exportzp MSG_ARGS, MSG_SAVED, MSG_FULL, MSG_CORRUPT, MSG_BUSY, MSG_NOTFOUND
-.exportzp MSG_DELETED, MSG_RUNERR, MSG_DONE, MSG_CANCEL, MSG_LONG
-.exportzp MSG_SDERR, MSG_NODEV, MSG_HEXOK, MSG_DUMP
+.exportzp MSG_ARGS, MSG_FULL, MSG_CORRUPT, MSG_BUSY, MSG_NOTFOUND
+.exportzp MSG_RUNERR, MSG_DONE, MSG_CANCEL, MSG_LONG, MSG_HEXOK
 .exportzp MSG_XOK, MSG_XERR, MSG_XNONE, MSG_UNKNOWN, MSG_PROMPT
-.if P65_SHELL_PACK
-.exportzp MSG_PACKED
-.endif
 
 .segment "BSS"
-; Output route of _con_putc: 0=serial, $40=PicoVGA, $80=open SD file.
-con_out: .res 1
 con_max: .res 1                 ; private to _con_getline
-.if P65_EXTERNAL_BASIC
-; This profile has only the shell as a caller of getline (63 characters).
+; Only the shell calls getline (63 characters).
 ; The external BASIC editor and binary transfers have their own input paths.
 con_history: .res 64            ; NUL-terminated, initially empty
-.endif
 
 .segment "CODE"
 
@@ -65,13 +53,9 @@ _con_getline:
 @key:
     JSR _acia_getc
     CMP #$0D
-.if P65_EXTERNAL_BASIC
     BNE :+
     JMP @end
 :
-.else
-    BEQ @end
-.endif
     CMP #$1B
     BEQ @escape
     CMP #$7F
@@ -100,7 +84,6 @@ _con_getline:
     JSR _acia_putc
     BRA @key
 @escape:
-.if P65_EXTERNAL_BASIC
     ; A standalone ESC still cancels; accept ANSI CSI/SS3 Up only.
     JSR con_escape_byte
     BCS @cancel
@@ -148,14 +131,12 @@ _con_getline:
 @resume:
     JMP @key
 @cancel:
-.endif
     LDY #0
     LDX #0
 @end:
     PHA
     LDA #0
     STA (os_ptr),Y
-.if P65_EXTERNAL_BASIC
     CPX #0
     BNE @no_history
     CPY #0
@@ -171,13 +152,11 @@ _con_getline:
     BPL @save_history
     PLY
 @no_history:
-.endif
     JSR _acia_put_newline
     CPX #1
     PLA
     RTS
 
-.if P65_EXTERNAL_BASIC
 ; Bounded inter-byte wait. A standalone ESC must not block waiting forever.
 ; About 20 ms at 4 MHz; preserve the line index and overflow flag.
 con_escape_byte:
@@ -197,7 +176,6 @@ con_escape_byte:
     PLY
     PLX
     RTS
-.endif
 
 ; Convert A to upper case. X and Y preserved.
 _con_upper:
@@ -206,28 +184,6 @@ _con_upper:
     CMP #'z'+1
     BCS @done
     AND #$DF
-@done:
-    RTS
-
-; Write A to the device selected by con_out. X and Y preserved.
-_con_putc:
-    BIT con_out
-    BMI @sd
-    BVS @vga
-    JMP _acia_putc
-@vga:
-    JMP _picovga_putc
-@sd:
-    JMP _sd_putc
-
-; PicoVGA moves to the next line on CR alone.
-_con_newline:
-    LDA #$0D
-    JSR _con_putc
-    BIT con_out
-    BVS @done
-    LDA #$0A
-    BRA _con_putc
 @done:
     RTS
 
@@ -248,23 +204,15 @@ _msg_puts:
 .segment "RODATA"
 messages:
 m_args:     .byte "?Args.",0
-m_saved:    .byte "Saved.",0
 m_full:     .byte "?RAMDisk full",0
 m_corrupt:  .byte "?INVALID RAMDISK",0
 m_busy:     .byte "?CLOSE FILES FIRST",0
 m_notfound: .byte "Not found.",0
-m_deleted:  .byte "Deleted.",0
 m_runerr:   .byte "?Run error.",0
 m_done:     .byte "Done.",0
 m_cancel:   .byte "Cancel.",0
 m_long:     .byte "?LINE TOO LONG",0
-m_sderr:    .byte "?SD ERROR",0
-m_nodev:    .byte "?NO DEVICE",0
 m_hexok:    .byte "iHEX OK.",0
-m_dump:     .byte "?DUMP RANGE",0
-.if P65_SHELL_PACK
-m_packed:   .byte "RAMDisk packed.",0
-.endif
 m_unknown:  .byte "?Cmd: ",0
 m_prompt:   .byte "> ",0
 m_xok:      .byte "EXRAM OK",0
@@ -273,23 +221,15 @@ m_xnone:    .byte " NO P65",0
 messages_end:
 
 MSG_ARGS     = <(m_args-messages)
-MSG_SAVED    = <(m_saved-messages)
 MSG_FULL     = <(m_full-messages)
 MSG_CORRUPT  = <(m_corrupt-messages)
 MSG_BUSY     = <(m_busy-messages)
 MSG_NOTFOUND = <(m_notfound-messages)
-MSG_DELETED  = <(m_deleted-messages)
 MSG_RUNERR   = <(m_runerr-messages)
 MSG_DONE     = <(m_done-messages)
 MSG_CANCEL   = <(m_cancel-messages)
 MSG_LONG     = <(m_long-messages)
-MSG_SDERR    = <(m_sderr-messages)
-MSG_NODEV    = <(m_nodev-messages)
 MSG_HEXOK    = <(m_hexok-messages)
-MSG_DUMP     = <(m_dump-messages)
-.if P65_SHELL_PACK
-MSG_PACKED   = <(m_packed-messages)
-.endif
 MSG_UNKNOWN  = <(m_unknown-messages)
 MSG_PROMPT   = <(m_prompt-messages)
 MSG_XOK      = <(m_xok-messages)

@@ -1,47 +1,40 @@
 """Verify the AppartusOS IRQ tick with a built ROM and Studio CLI."""
 
 import argparse
+import json
 from pathlib import Path
 import re
+import subprocess
 
-from test_sprite_game import Studio
 
+class Studio:
+    def __init__(self, cli, rom):
+        self.process = subprocess.Popen(
+            [str(cli), "--board", "v11", "--pico-slot", "15", "--interactive", str(rom)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
 
-def test_example(cli, rom, example, mhz):
-    studio = Studio(cli, rom)
-    try:
-        studio.command("run 500000")
-        studio.read_serial()
-        records = example.read_text(encoding="ascii").splitlines()
-        size = sum(int(record[1:3], 16) for record in records if record[7:9] == "00")
-        studio.send("LOAD\r")
-        studio.command("run 500000")
-        assert "Send iHEX" in studio.read_serial()
-        for record in records:
-            studio.send(record + "\r\n")
-            studio.command("run 200000")
-            output = studio.read_serial()
-            assert ("iHEX OK." if record[7:9] == "01" else ".") in output, output
-        studio.send(f"SAVE TICK 3100 {size:04X}\r")
-        studio.command("run 500000")
-        assert "Saved." in studio.read_serial()
-        studio.send("RUN TICK\r")
-        output = ""
-        for _ in range(3):
-            studio.command(f"run {mhz * 1000000}")
-            output += studio.read_serial()
-        assert "IRQ TICK TEST: 100 TICKS/SECOND. Q=QUIT" in output, output
-        samples = re.findall(r"SEC=(\d{4}) TICK=\$([0-9A-F]{4})", output)
-        assert len(samples) >= 10, output
-        assert [int(second) for second, _ in samples] == list(range(1, len(samples) + 1)), output
-        ticks = [int(tick, 16) for _, tick in samples]
-        assert all(99 <= (b - a) % 65536 <= 101 for a, b in zip(ticks, ticks[1:])), output
-        studio.send("q\r")
-        studio.command("run 100000")
-        output = studio.read_serial()
-        assert "IRQ TICK TEST DONE" in output and "> " in output, output
-    finally:
-        studio.close()
+    def command(self, command):
+        self.process.stdin.write(command + "\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError("p65studio-cli exited unexpectedly")
+        result = json.loads(line)
+        if not result["ok"]:
+            raise RuntimeError(result["error"])
+        return result
+
+    def read_serial(self):
+        return bytes.fromhex(self.command("serial-read 65536")["hex"]).decode("ascii")
+
+    def close(self):
+        if self.process.poll() is None:
+            self.command("quit")
+        self.process.stdin.close()
+        self.process.stdout.close()
+        if self.process.wait() != 0:
+            raise RuntimeError("p65studio-cli failed")
 
 
 def main():
@@ -49,7 +42,6 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--mhz", type=int, choices=(2, 4, 8), default=4)
-    parser.add_argument("--example", type=Path, help="built IRQ tick test HEX")
     args = parser.parse_args()
 
     studio = Studio(args.cli, args.rom)
@@ -107,9 +99,6 @@ def main():
         print(f"IRQ tick checks passed at {args.mhz} MHz ({count} ticks).")
     finally:
         studio.close()
-    if args.example:
-        test_example(args.cli, args.rom, args.example, args.mhz)
-        print("IRQ tick example checks passed.")
 
 
 if __name__ == "__main__":

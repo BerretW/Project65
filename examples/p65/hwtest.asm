@@ -487,53 +487,71 @@ advance_address:
 
 taken_list: .res 32             ; in this program's own bank
 
+; Optional: EE0:/HWTEST.TXT through the VFS. Request and buffer in fixed RAM.
+vfs_req  = $3100
+vfs_data = $3120
+vfs_path = $3140
+
 test_sd:
     OS_PRINTLN sd_started
-    LDA #<sd_path
-    STA OS_ZP_OSPTR
-    LDA #>sd_path
-    STA OS_ZP_OSPTR+1
-    LDA #34
-    LDX #11
-    JSR OS_SD_OPEN
+    LDX #VFS_REQ_SIZE-1
+@clear:
+    STZ vfs_req,X
+    DEX
+    BPL @clear
+    LDX #sd_path_end-sd_path-1  ; VFS rejects paths in the banked window
+@path:
+    LDA sd_path,X
+    STA vfs_path,X
+    DEX
+    BPL @path
+    LDA #<vfs_path
+    STA vfs_req+VFS_REQ_PATH
+    LDA #>vfs_path
+    STA vfs_req+VFS_REQ_PATH+1
+    LDA #VFS_OPEN_READ
+    STA vfs_req+VFS_REQ_FLAGS
+    LDX #VFS_OP_OPEN
+    JSR @call
     BCC @opened
-    CMP #1
+    CMP #VFS_ERR_NOT_FOUND
     BEQ @unavailable
-    STA actual
+    PHA
     OS_PRINT sd_error
-    LDA actual
+    PLA
     JSR ROM_PRINTHEX
     JSR ROM_PUTNL
     SEC
     RTS
 @opened:
-    LDA #0
-    JSR OS_SD_IO
+    LDA #<vfs_data
+    STA vfs_req+VFS_REQ_BUFFER
+    LDA #>vfs_data
+    STA vfs_req+VFS_REQ_BUFFER+1
+    LDA #16
+    STA vfs_req+VFS_REQ_COUNT
+    LDX #VFS_OP_READ
+    JSR @call
     BCS @read_failed
-    CPX #11
+    LDA vfs_req+VFS_REQ_DONE
+    CMP #11
     BNE @read_failed
-    LDY #0
+    LDY #10
 @compare:
-    LDA (OS_ZP_OSPTR),Y
+    LDA vfs_data,Y
     CMP sd_expected,Y
     BNE @read_failed
-    INY
-    CPY #11
-    BNE @compare
-    LDA #0
-    JSR OS_SD_IO
-    BCS @read_failed
-    CPX #0
-    BNE @read_failed
-    LDA #1
-    JSR OS_SD_IO
+    DEY
+    BPL @compare
+    LDX #VFS_OP_CLOSE
+    JSR @call
     BCS @failed
     OS_PRINTLN sd_passed
     CLC
     RTS
 @read_failed:
-    LDA #1
-    JSR OS_SD_IO
+    LDX #VFS_OP_CLOSE
+    JSR @call
 @failed:
     OS_PRINTLN sd_failed
     SEC
@@ -542,6 +560,10 @@ test_sd:
     OS_PRINTLN sd_unavailable
     CLC
     RTS
+@call:
+    LDA #<vfs_req
+    LDY #>vfs_req
+    JMP OS_VFS
 
 test_picovga:
     LDA #'P'
@@ -614,17 +636,18 @@ exram_failed:       .asciiz "FAIL: EXRAM API or readback"
 exram_mismatch:     .asciiz "FAIL bank/address: "
 expected_label:     .asciiz " expected "
 actual_label:       .asciiz " got "
-sd_started:         .asciiz "TEST: optional SD /HWTEST.TXT"
-sd_passed:          .asciiz "PASS: SD file bytes and EOF"
-sd_failed:          .asciiz "FAIL: SD test file/read/close"
-sd_error:           .asciiz "FAIL: SD open error "
-sd_unavailable:     .asciiz "SKIP: no SD-capable PicoVGA"
+sd_started:         .asciiz "TEST: optional EE0:/HWTEST.TXT"
+sd_passed:          .asciiz "PASS: EE0 file bytes"
+sd_failed:          .asciiz "FAIL: EE0 test file/read/close"
+sd_error:           .asciiz "FAIL: EE0 open error "
+sd_unavailable:     .asciiz "SKIP: no EE0:/HWTEST.TXT"
 pico_passed:        .asciiz "PASS: PicoVGA output (visual check required)"
 pico_failed:        .asciiz "FAIL: PicoVGA write"
 pico_unavailable:   .asciiz "SKIP: optional PicoVGA absent"
 all_passed:         .asciiz "ALL REQUIRED P65 TESTS PASSED"
 test_failed:        .asciiz "P65 TEST FAILED"
 hw_filename:        .asciiz "HWTEST"
-sd_path:            .asciiz "/HWTEST.TXT"
+sd_path:            .asciiz "EE0:/HWTEST.TXT"
+sd_path_end:
 sd_expected:        .byte "P65-SD-OK",13,10
 size_table:         .word 1,255,255,256,257,1

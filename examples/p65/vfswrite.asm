@@ -1,6 +1,6 @@
 ; VFSWRITE.P65 / VFSRAM.P65: non-overwriting VFS WRITE smoke test.
-; Creates SD:/VFSWR.BIN (must not already exist), writes a deterministic
-; 600-byte payload and reads it back through OS_VFS. Leaves the file on SD.
+; Creates EE0:/VFSWR.BIN (must not already exist), writes a deterministic
+; 600-byte payload and reads it back through OS_VFS. Leaves the file on EE0.
 .setcpu "65C02"
 .macpack longbranch
 .include "kernel_api.inc"
@@ -196,7 +196,7 @@ path_end:
 pass: .asciiz "VFSRAM PASS: 600 BYTES VERIFIED"
 fail_msg: .asciiz "VFSRAM FAIL: "
 .else
-path: .asciiz "SD:/VFSWR.BIN"
+path: .asciiz "EE0:/VFSWR.BIN"
 path_end:
 pass: .asciiz "VFSWRITE PASS: 600 BYTES VERIFIED"
 fail_msg: .asciiz "VFSWRITE FAIL: "

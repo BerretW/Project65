@@ -523,6 +523,17 @@ public slots:
         publish();
     }
 
+    // Empty path detaches the SPI NOR on /CS0.
+    void attachEe0(const QString& path) {
+        try {
+            if (path.isEmpty()) machine_.spi().detach(0);
+            else machine_.spi().attach(0, std::filesystem::path(path.toStdU16String()));
+            emit status(path.isEmpty() ? "EE0 flash detached" : "EE0 flash image attached");
+        } catch (const std::exception& e) {
+            emit error(QString::fromUtf8(e.what()));
+        }
+    }
+
     void configureExram(bool enabled) {
         if (!machine_.enableExram(enabled)) {
             emit error("EXRAM requires a V11 board and free chip selects CS8/CS9.");
@@ -1940,6 +1951,20 @@ public:
         auto* detachExram = boardMenu->addAction("Detach EXRAM");
         auto* inspectExram = boardMenu->addAction("Inspect EXRAM bank...");
         auto* bankBreakpoint = boardMenu->addAction("Set EXRAM bank breakpoint...");
+        auto* attachFlash = boardMenu->addAction("Attach EE0 flash image...");
+        auto* detachFlash = boardMenu->addAction("Detach EE0 flash");
+        connect(attachFlash, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, "EE0 SPI flash image (V11 board)",
+                settings_.value("storage/ee0Image", "ee0.bin").toString(),
+                "Flash image (*.bin);;All files (*)", nullptr, QFileDialog::DontConfirmOverwrite);
+            if (path.isEmpty()) return;
+            settings_.setValue("storage/ee0Image", path);
+            emit ee0Requested(path);
+        });
+        connect(detachFlash, &QAction::triggered, this, [this] {
+            settings_.remove("storage/ee0Image");
+            emit ee0Requested({});
+        });
         connect(enableExram, &QAction::triggered, this, [this] { emit exramRequested(true); });
         connect(detachExram, &QAction::triggered, this, [this] { emit exramRequested(false); });
         connect(inspectExram, &QAction::triggered, this, [this] {
@@ -2359,6 +2384,7 @@ public:
             worker, &EmulatorWorker::configureIoDeviceMap);
         connect(this, &MainWindow::pgaSdRequested, worker, &EmulatorWorker::enableVolatilePgaSd);
         connect(this, &MainWindow::exramRequested, worker, &EmulatorWorker::configureExram);
+        connect(this, &MainWindow::ee0Requested, worker, &EmulatorWorker::attachEe0);
         connect(this, &MainWindow::importP65Requested, worker, &EmulatorWorker::importP65);
         connect(this, &MainWindow::inspectExramRequested, worker, &EmulatorWorker::inspectExram);
         connect(this, &MainWindow::bankBreakpointRequested, worker, &EmulatorWorker::setBankBreakpoint);
@@ -2729,6 +2755,8 @@ public:
         statusBar()->showMessage(validLayout ? "Load a ROM to begin"
                                             : "Saved window layout is invalid; check window positions.");
         thread_.start();
+        const auto ee0 = settings_.value("storage/ee0Image").toString();
+        if (!ee0.isEmpty()) emit ee0Requested(ee0);
         video_.show();
         if (settings_.value("terminal/visible", true).toBool()) terminal_->show();
     }
@@ -2742,6 +2770,7 @@ signals:
     void ioDeviceMapRequested(int aciaSlot, int viaSlot, int irqLatchSlot, int picoSlot);
     void pgaSdRequested();
     void exramRequested(bool enabled);
+    void ee0Requested(const QString& path);
     void importP65Requested(const QByteArray& data, bool jump);
     void inspectExramRequested(int bank);
     void bankBreakpointRequested(int bank, quint16 address, bool enabled);

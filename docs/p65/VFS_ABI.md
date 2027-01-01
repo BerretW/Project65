@@ -1,5 +1,9 @@
 # AppartusOS VFS 2.0 — ABI and rollout
 
+> Build profiles and the SD backend mentioned here predate
+> [AppartusOS V12](V12_KERNEL.md), which provides `RAM:`, `EE0:`–`EE4:` and
+> P65 providers.
+
 Tracked by [issue #14](https://github.com/BerretW/Project65/issues/14).
 Phase 5E-B1 implements native read access (section 3.1). Everything else
 here is still a design contract, not a claim about the current ROM. Existing

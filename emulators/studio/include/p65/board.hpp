@@ -3,6 +3,7 @@
 #include "p65/fdc.hpp"
 #include "p65/gal.hpp"
 #include "p65/picovga.hpp"
+#include "p65/spi_nor.hpp"
 #include "p65/w65c02.hpp"
 #include <array>
 #include <chrono>
@@ -118,6 +119,8 @@ public:
     void resetExramBank() { exramBank_ = 0; }
     // Optional floppy controller at $C0E0 (V11 boards); disconnected by default.
     Fdc82077& fdc() { return fdc_; }
+    // SPI NOR flashes on the V11 VIA PORTB; none attached by default.
+    SpiBus& spi() { return spi_; }
     const IoDeviceMap& ioDeviceMap() const { return ioDeviceMap_; }
     std::optional<std::uint8_t> picoVgaSlot() const { return ioDeviceMap_.picoVgaSlot; }
     std::optional<std::uint16_t> ioBase() const;
@@ -164,6 +167,7 @@ private:
     BoardVia via1_, via2_;
     BoardPicoVga pico_;
     Fdc82077 fdc_;
+    SpiBus spi_;
     GalConfiguration gal_;
     std::optional<std::uint16_t> ioBase_;
     std::array<GalSelects, 512> galDecodeTable_{};
