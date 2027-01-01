@@ -6,7 +6,7 @@
 .macpack longbranch
 .include "kernel_api.inc"
 .importzp os_ptr
-.import _vfs_legacy, _flash_dispatch, _flash_reset
+.import _vfs_legacy, _flash_dispatch, _flash_reset, sd_mounted, sd_owner
 .export _flash_vfs, _flash_vfs_reset
 FLASH_FD = $FE
 
@@ -20,6 +20,8 @@ fv_result: .res 1
 .segment "CODE"
 _flash_vfs_reset:
     stz fv_active
+    stz sd_mounted
+    stz sd_owner
     jmp _flash_reset
 
 _flash_vfs:
