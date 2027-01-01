@@ -81,6 +81,10 @@ control:
     sta addr+1
     jsr nor_erase
     jcs error
+.if P65_FLASH_ROM
+    lda #1
+    sta native_format
+.else
     lda #<directory
     sta PTR
     lda #>directory
@@ -95,6 +99,7 @@ control:
     inc PTR+1
     dex
     jne @clear
+.endif
     stz generation
     stz generation+1
     lda #1
@@ -106,7 +111,12 @@ control:
 raw_tail_test:
     jsr mount_fs
     jcs error
+.if P65_FLASH_ROM
+    lda used+255
+    and #$80
+.else
     lda used+2047
+.endif
     jne busy
     jsr tail_address
     jsr nor_erase
@@ -215,6 +225,9 @@ request_ptr:
     rts
 ; Select directory entry X (0..31).
 entry_ptr:
+.if P65_FLASH_ROM
+    jmp native_entry_ptr
+.else
     txa
     asl
     asl
@@ -233,6 +246,7 @@ entry_ptr:
     adc #>directory
     sta PTR+1
     rts
+.endif
 
 ; Path PTR is fixed RAM beginning with /. Store zero-padded 16-char name.
 parse_name:
