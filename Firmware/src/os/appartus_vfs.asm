@@ -987,9 +987,17 @@ _vfs_path:
     RTS
 @end:
     STY vfs_len
+ .if P65_NATIVE_FLASH
+    LDX #9                     ; explicit FLASH:/ (SD:/ is legacy alias)
+    JSR prefix
+    BCS @storage
+.endif
     LDX #0
     JSR prefix                  ; "SD:/"
     BCC @ram
+.if P65_NATIVE_FLASH
+@storage:
+.endif
     DEY                         ; keep the slash
     JSR strip
     LDA #VOL_SD
@@ -1088,4 +1096,7 @@ strip:
 
 .segment "RODATA"
 prefixes: .byte "SD:/RAM:/"
+.if P65_NATIVE_FLASH
+    .byte "FLASH:/"
+.endif
 .endif
