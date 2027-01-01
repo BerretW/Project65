@@ -248,7 +248,7 @@ if "%P65_NATIVE_FLASH%"=="1" (
     set "PROFILE=%PROFILE%-spi-dev"
     set "NAME=%NAME%_SPI_DEV"
     set "MAPBASE=%MAPBASE%_spi_dev"
-    set "STORAGE_OBJECTS=appartus_flash.o appartus_flash_legacy.o"
+    set "STORAGE_OBJECTS=appartus_flash.o appartus_flash_legacy.o appartus_flash_vfs.o"
 )
 REM Never overwrite the standard 4 MHz image with a different tick clock.
 if not "%P65_CPU_MHZ%"=="4" (
@@ -356,13 +356,16 @@ if errorlevel 1 ( echo CHYBA: ca65 appartus_flash.asm & goto :build_failed )
 ca65 --cpu 65c02 -I . os\appartus_flash_legacy.asm -o "%WORK%\appartus_flash_legacy.o" -l "%WORK%\appartus_flash_legacy.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_flash_legacy.asm & goto :build_failed )
 
+ca65 --cpu 65c02 -I . os\appartus_flash_vfs.asm -o "%WORK%\appartus_flash_vfs.o" -l "%WORK%\appartus_flash_vfs.lst"
+if errorlevel 1 ( echo CHYBA: ca65 appartus_flash_vfs.asm & goto :build_failed )
+
 ca65 --cpu 65c02 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -I os -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_sd.asm -o "%WORK%\appartus_sd.o" -l "%WORK%\appartus_sd.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_sd.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_NATIVE_FLASH=%P65_NATIVE_FLASH% -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -I os -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_vfs.asm -o "%WORK%\appartus_vfs.o" -l "%WORK%\appartus_vfs.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_vfs.asm & goto :build_failed )
 
-ca65 --cpu 65c02 -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_jmptbl_ext.asm -o "%WORK%\appartus_jmptbl_ext.o" -l "%WORK%\appartus_jmptbl_ext.lst"
+ca65 --cpu 65c02 -D P65_NATIVE_FLASH=%P65_NATIVE_FLASH% -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% -D P65_ENABLE_PACK=%P65_ENABLE_PACK% -D P65_ENABLE_VFS=%P65_ENABLE_VFS% os\appartus_jmptbl_ext.asm -o "%WORK%\appartus_jmptbl_ext.o" -l "%WORK%\appartus_jmptbl_ext.lst"
 if errorlevel 1 ( echo CHYBA: ca65 appartus_jmptbl_ext.asm & goto :build_failed )
 
 ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=%P65_ENABLE_EXRAM% os\appartus_basic.asm -o "%WORK%\appartus_basic.o" -l "%WORK%\appartus_basic.lst"
