@@ -299,6 +299,7 @@ MOD_CTL_RUN_ID     = 1
 MOD_CTL_SHELL_ENTER = 2
 MOD_CTL_SHELL_LEAVE = 3
 MOD_CTL_BANK_OWNER  = 4 ; A=physical bank, returns A=owner or C=1 invalid
+MOD_CTL_STORAGE_QUERY = 7 ; A=1 native SPI Flash, older ROM rejects
 MOD_CTL_BOOT_QUERY  = 6 ; shell owner only: A=1 during reset boot, else 0
 MOD_CTL_RD_REPLY    = 5 ; A=opaque error token returned in X by OS_RD_*, prints message
 SHELL_ABI_VERSION = 1
