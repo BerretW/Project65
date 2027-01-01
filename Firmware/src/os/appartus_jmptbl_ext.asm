@@ -104,7 +104,7 @@ _JSD_IO:        JMP _sd_io           ; $FF75 A=0 read or 1 close
 ; $FFB4 - OS_VFS, fixed in every build; the standard ROM leaves a gap below it
 .segment "VFSTBL"
     JMP _vfs                       ; $FFB4
-.if P65_ENABLE_VFS
+.if P65_ENABLE_VFS .or P65_NATIVE_FLASH
     .byte 1                        ; $FFB7: VFS_ABI_VERSION
 .else
     .byte 0
