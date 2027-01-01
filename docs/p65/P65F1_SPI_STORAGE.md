@@ -1,8 +1,10 @@
 # P65F1 internal SPI NOR storage — V11 acceptance / V12 kernel target
 
-Status: prototype resident driver for the physical V11 W25Q64 on VIA /CS0.
-EETEST previously confirmed EF 40 17 and WEL on 4 MHz hardware. Program/erase
-and the filesystem suite still require real hardware acceptance.
+Status: resident driver accepted on physical V11 W25Q64 / CS0 at 4 MHz.
+EETEST confirmed EF 40 17 and WEL; FLASHTST passed format, final-sector
+program/erase, read/write/seek, abort, replacement, rename, stat and delete.
+Native ROM migration is separate and still requires its own tests; see
+[NATIVE_SPI_KERNEL.md](NATIVE_SPI_KERNEL.md).
 
 ## Hardware and boot direction
 
