@@ -57,45 +57,23 @@
 .importzp   MSG_ARGS, MSG_FULL, MSG_CORRUPT, MSG_BUSY, MSG_NOTFOUND, MSG_RUNERR
 
 .import _mem_move, _mem_zero
-.if P65_ENABLE_VFS
 .import _fio_rd_open
-.endif
 
 .export _rd_init, _rd_check, _rd_find, _rd_open
 .export _rd_list, _rd_save, _rd_del, _rd_run, _rd_free
-.if P65_SHELL_PACK
-.export _rd_pack
-.endif
-.if P65_ENABLE_EXRAM && P65_ENABLE_PACK
 .export _rd_maint
-.endif
 
 .segment "BSS"
-.if P65_ENABLE_EXRAM
 KERNEL_SCRATCH
 rd_units:   .res 2            ; _rd_units result (appartus_rdbank.inc)
 bank_tmp:   .res 1
-.endif
-KERNEL_SCRATCH
 rd_end:       .res 2            ; exclusive end of the last validated range
 .segment "BSS"
 save_src:     .res 2            ; _rd_save arguments; same order as rd_src,
 save_base:    .res 2            ; rd_dst and rd_size in the OS zero page
 save_size:    .res 2
 save_inplace: .res 1            ; nonzero: the free pointer must not move
-.if P65_EXTERNAL_BASIC
 rd_name_dot: .res 1
-.endif
-.if P65_SHELL_PACK
-pack_cursor:  .res 2
-pack_dest:    .res 2
-pack_best:    .res 2
-pack_size:    .res 2
-pack_index:   .res 1
-pack_done:    .res 1
-pack_total:   .res 1
-pack_pass:    .res 1
-.endif
 
 ; ---------------------------------------------------------------------------
 ; RAMDisk constants
@@ -103,11 +81,7 @@ pack_pass:    .res 1
 
 RD_MAX_FILES = 16
 RD_DIR_ENT   = 16                   ; bytes per dir entry
-.if P65_EXTERNAL_BASIC
 RD_NAME_LEN  = 16
-.else
-RD_NAME_LEN  = 8
-.endif
 RD_HDR_SIZE  = 16
 
 RD_END_ADDR  = $7FFF
@@ -118,25 +92,14 @@ RD_END_EXCL  = RD_END_ADDR + 1
 RD_RUN_MIN   = $1800
 RD_RUN_END   = RAMDISK_START
 
-; Header and directory. EXRAM builds keep them at the top of RAM so that the
-; data area is free for programs when a card holds the files.
-.if P65_ENABLE_EXRAM
+; Header and directory are at the top of RAM so that the data area is free for
+; programs when a card holds the files.
 RD_HDR       = $7EF0
 RD_DIR       = $7F00
 RD_DATA      = RAMDISK_START        ; $6000 – internal file data area
-.if P65_EXTERNAL_BASIC
 RD_SUFFIX    = RD_HDR - 128         ; 8 columns of 16 suffix bytes
 RD_DATA_END  = RD_SUFFIX
-.else
-RD_DATA_END  = RD_HDR
-.endif
 .assert RD_DIR + RD_MAX_FILES*RD_DIR_ENT = RD_END_EXCL, error, "Directory must end at $8000"
-.else
-RD_HDR       = RAMDISK_START        ; $6000
-RD_DIR       = RAMDISK_START + $10  ; $6010 – directory start (16 × 16 = 256 B)
-RD_DATA      = RAMDISK_START + $110 ; $6110 – file data area start
-RD_DATA_END  = RD_END_EXCL
-.endif
 
 ; Header field absolute addresses
 RD_NUM       = RD_HDR + 4           ; num_files byte
@@ -170,7 +133,6 @@ _rd_check_area:
     LDA 1,X
     SBC #>RD_DATA
     BCC _rd_range_bad
-.if P65_ENABLE_EXRAM
     JSR _rd_check_range
     BCS @done
     LDA rd_end              ; C=1 when rd_end is above the data area
@@ -179,7 +141,6 @@ _rd_check_area:
     SBC #>(RD_DATA_END+1)
 @done:
     RTS
-.endif
 _rd_check_range:
     LDA rd_size_lo
     ORA rd_size_hi
@@ -224,17 +185,10 @@ _rd_ptr_from_idx:
     ASL
     ASL
     CLC
-.if P65_ENABLE_EXRAM
     ; The EXRAM layout has a page-aligned directory ($7F00).
     .assert <RD_DIR = 0, error, "EXRAM directory alignment"
     STA rd_ptr
     LDA #>RD_DIR
-.else
-    ADC #<RD_DIR
-    STA rd_ptr
-    LDA #>RD_DIR
-    ADC #0
-.endif
     STA rd_ptr+1
 _rd_ptr_done:
     RTS
@@ -254,13 +208,11 @@ _rd_extent:
     DEY
     LDA (rd_ptr),Y
     STA rd_size_lo
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL :+
     JMP _rd_bank_extent
 :
     LDX #rd_src
-.if P65_EXTERNAL_BASIC
     LDA rd_size_lo
     ORA rd_size_hi
     BNE :+
@@ -276,33 +228,25 @@ _rd_extent:
     SEC
     RTS
 :
-.endif
     JMP _rd_check_area
-.else
-    LDX #rd_src
-    BRA _rd_check_area
-.endif
 
 ; ---------------------------------------------------------------------------
 ; _rd_init - Format the RAMDisk (write header, zero directory)
 ; Modifies: A, X, Y, rd_dst, rd_size
 ; ---------------------------------------------------------------------------
 _rd_init:
-.if P65_EXTERNAL_BASIC
     STZ ramw_active
     LDX #127
 @clear_suffix:
     STZ RD_SUFFIX,X
     DEX
     BPL @clear_suffix
-.endif
     LDX #RD_HDR_SIZE-1
 @header:
     LDA rd_blank_header,X
     STA RD_HDR,X
     DEX
     BPL @header
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL @directory
     LDA #'X'
@@ -313,7 +257,6 @@ _rd_init:
     JSR _ex_release
     STZ rd_banks
 @directory:
-.endif
     LDA #<RD_DIR
     STA rd_dst
     LDA #>RD_DIR
@@ -327,19 +270,9 @@ _rd_init:
 ; _rd_check - Verify RAMDisk signature, and in EXRAM mode the bank map
 ; Output: C=0 valid, C=1 invalid
 ; Modifies: A, X, Y
-; _rd_check_banked does this in EXRAM mode only on legacy profiles.
 ; ---------------------------------------------------------------------------
-.if P65_ENABLE_EXRAM
 _rd_check_banked:
-.if !P65_EXTERNAL_BASIC
-    BIT rd_mode
-    BMI _rd_check
-    CLC
-    RTS
-.endif
-.endif
 _rd_check:
-.if P65_ENABLE_EXRAM
     LDA #'S'
     BIT rd_mode
     BPL :+
@@ -348,22 +281,17 @@ _rd_check:
     CMP RD_HDR+3
     BNE @bad
     LDX #2
-.else
-    LDX #3
-.endif
 @byte:
     LDA RD_HDR,X
     CMP rd_blank_header,X
     BNE @bad
     DEX
     BPL @byte
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL @valid
     JSR _rd_bank_check
     BCS @bad
 @valid:
-.endif
     CLC
     RTS
 @bad:
@@ -377,7 +305,6 @@ _rd_check:
 ; Output: C=0 found (rd_idx = dir index), C=1 not found
 ; Modifies: A, X, Y, rd_ptr, rd_idx
 ; ---------------------------------------------------------------------------
-.if P65_EXTERNAL_BASIC
 .export _rd_name_valid
 ; Flat filename: 1..12 base characters, optionally dot + 1..3.
 ; Printable ASCII FAT-safe characters; no spaces; case-insensitive.
@@ -472,9 +399,7 @@ _rd_suffix_index:
     ORA rd_idx
     TAX
     RTS
-.endif
 
- .if P65_EXTERNAL_SHELL
 .export _rd_rename
 ; os_ptr=source, rd_dst=destination, both validated native RAM names.
 ; Preserve all entry fields except the name; no data relocation.
@@ -533,15 +458,12 @@ _rd_rename:
 @error:
     SEC
     RTS
-.endif
 
 _rd_find:
-.if P65_EXTERNAL_BASIC
     JSR _rd_name_valid
     BCS @invalid
     JSR _rd_check
     BCS @invalid
-.endif
     JSR _rd_first
 @scan:
     ; Skip invalid entries
@@ -554,16 +476,12 @@ _rd_find:
 @cmp:
     LDA (os_ptr),Y          ; user name char
     BEQ @user_end           ; user name ended early
-.if P65_EXTERNAL_BASIC
     JSR _con_upper
     PHA
     JSR _rd_name_get
     STA rd_name_dot
     PLA
     CMP rd_name_dot
-.else
-    CMP (rd_ptr),Y          ; compare with dir entry name
-.endif
     BNE @next               ; mismatch
     INY
     CPY #RD_NAME_LEN
@@ -573,11 +491,7 @@ _rd_find:
     RTS
 @user_end:
     ; user name shorter than 8: entry matches if entry[Y] is 0 too
-.if P65_EXTERNAL_BASIC
     JSR _rd_name_get
-.else
-    LDA (rd_ptr),Y
-.endif
     BNE @next               ; entry has more chars = different name
     CLC
     RTS
@@ -585,9 +499,7 @@ _rd_find:
     JSR _rd_next_entry
     BCC @scan
     LDX #MSG_NOTFOUND
-.if P65_EXTERNAL_BASIC
 @invalid:
-.endif
     RTS
 
 ; ---------------------------------------------------------------------------
@@ -611,10 +523,8 @@ _rd_open:
 ; Modifies: A, X, Y, rd_ptr, rd_idx
 ; ---------------------------------------------------------------------------
 _rd_list:
-.if P65_EXTERNAL_BASIC
     JSR _rd_check
     jcs _msg_print
-.endif
     LDA #<str_dir_hdr
     LDX #>str_dir_hdr
     JSR _acia_puts
@@ -632,11 +542,7 @@ _rd_list:
     JSR _con_putc_space
     LDY #0
 @name:
-.if P65_EXTERNAL_BASIC
     JSR _rd_name_get
-.else
-    LDA (rd_ptr),Y
-.endif
     BNE @name_char
     LDA #' '
 @name_char:
@@ -697,23 +603,16 @@ _rd_list:
 ;   3. the free space behind the last file
 ; ---------------------------------------------------------------------------
 _rd_save:
-.if P65_EXTERNAL_BASIC
     LDA ramw_active
     BEQ :+
     LDX #MSG_BUSY
     SEC
     RTS
 :
-.endif
     JSR _rd_check
     BCS @fail
-.if P65_EXTERNAL_BASIC
     JSR _rd_name_valid
     BCS @bad_args
-.else
-    LDA (os_ptr)
-    BEQ @bad_args
-.endif
     LDX #rd_src
     JSR _rd_check_range
     BCS @bad_args
@@ -723,13 +622,11 @@ _rd_save:
     STA save_src,X
     DEX
     BPL @keep
-.if P65_ENABLE_EXRAM
     JSR _rd_units
     LDA rd_units
     STA save_units
     LDA rd_units+1
     STA save_units+1
-.endif
     STZ save_inplace
     LDA RD_FREE_LO
     STA save_base
@@ -738,28 +635,19 @@ _rd_save:
 
     JSR _rd_find
     BCS @new
-.if P65_ENABLE_VFS
     JSR _fio_rd_open
     LDX #MSG_BUSY
     BCS @fail
-.endif
     JSR _rd_extent
     LDX #MSG_CORRUPT
     BCS @fail
     JSR _rd_is_last
     BEQ @old_block
-.if P65_ENABLE_EXRAM
     JSR _rd_units           ; of the old file
     LDA rd_units
     CMP save_units
     LDA rd_units+1
     SBC save_units+1
-.else
-    LDA rd_size_lo
-    CMP save_size
-    LDA rd_size_hi
-    SBC save_size+1
-.endif
     BCC @place              ; too small: allocate behind the last file
     INC save_inplace
 @old_block:
@@ -795,7 +683,6 @@ _rd_save:
     STA rd_src,X
     DEX
     BPL @restore
-.if P65_ENABLE_EXRAM
     LDA save_units
     STA rd_units
     LDA save_units+1
@@ -803,40 +690,23 @@ _rd_save:
     JSR _rd_place           ; last check; takes any new banks
     BCS @full
     JSR _rd_store           ; rd_size and rd_end survive
-.else
-    LDX #rd_dst
-    JSR _rd_check_area
-    BCS @full
-
-    JSR _mem_move           ; rd_size and rd_end survive
-.endif
     LDY #0
 @name:
     LDA (os_ptr),Y
     BEQ @pad
-.if P65_EXTERNAL_BASIC
     JSR _con_upper
     JSR _rd_name_put
-.else
-    STA (rd_ptr),Y
-.endif
     INY
     CPY #RD_NAME_LEN
     BNE @name
     BRA @fields
 @pad:
-.if P65_EXTERNAL_BASIC
     JSR _rd_name_put
-.else
-    STA (rd_ptr),Y
-.endif
     INY
     CPY #RD_NAME_LEN
     BNE @pad
 @fields:                    ; Y = RDE_LOAD_LO; the rest follows in order
-.if P65_EXTERNAL_BASIC
     LDY #RDE_LOAD_LO
-.endif
     LDA os_arg0
     STA (rd_ptr),Y
     INY
@@ -871,12 +741,10 @@ _rd_save:
     LDA rd_end+1
     STA RD_FREE_HI
 @saved:
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL :+
     JSR _rd_trim            ; the last file may have shrunk
 :
-.endif
     CLC
     RTS
 
@@ -898,25 +766,19 @@ _rd_is_last:
 ; Modifies: A, X, Y, rd_ptr, rd_src, rd_size
 ; ---------------------------------------------------------------------------
 _rd_del:
-.if P65_EXTERNAL_BASIC
     LDA ramw_active
     BEQ :+
     LDX #MSG_BUSY
     SEC
     RTS
 :
-.endif
-.if P65_ENABLE_EXRAM
     JSR _rd_check_banked    ; releasing banks needs an intact map
     BCS @done
-.endif
     JSR _rd_valid_entry
     BCS @done
-.if P65_ENABLE_VFS
     JSR _fio_rd_open
     LDX #MSG_BUSY
     BCS @done
-.endif
     JSR _rd_extent
     BCS @remove             ; a damaged entry can still be removed
     JSR _rd_is_last
@@ -930,12 +792,10 @@ _rd_del:
     LDA #0
     STA (rd_ptr),Y
     DEC RD_NUM
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL :+
     JSR _rd_reclaim
 :
-.endif
     CLC
 @done:
     RTS
@@ -968,10 +828,8 @@ _rd_valid_entry:
 ; Modifies: A, X, Y, rd_ptr, rd_src, rd_dst, rd_size, os_ptr
 ; ---------------------------------------------------------------------------
 _rd_run:
-.if P65_ENABLE_EXRAM
     JSR _rd_check_banked
     BCS @done
-.endif
     JSR _rd_valid_entry
     BCS @done
     AND #RDF_RUN
@@ -992,7 +850,6 @@ _rd_run:
     LDX #rd_dst
     JSR _rd_check_range
     BCS @refuse
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL @internal
     LDA rd_end              ; end must not reach into the header
@@ -1001,18 +858,13 @@ _rd_run:
     SBC #>(RD_DATA_END+1)
     BRA @limit
 @internal:
-.endif
     LDA rd_end              ; end - 1 must be below RD_RUN_END
     CMP #1
     LDA rd_end+1
     SBC #>RD_RUN_END
 @limit:
     BCS @refuse
-.if P65_ENABLE_EXRAM
     JSR _rd_load
-.else
-    JSR _mem_move
-.endif
     JSR @call
     CLC
 @done:
@@ -1034,12 +886,10 @@ _rd_free:
     LDA #<str_free
     LDX #>str_free
     JSR _acia_puts
-.if P65_ENABLE_EXRAM
     BIT rd_mode
     BPL :+
     JMP _rd_bank_free
 :
-.endif
     SEC
     LDA #<RD_DATA_END
     SBC RD_FREE_LO
@@ -1053,204 +903,29 @@ _rd_free:
 @invalid:
     JMP _msg_print
 
-; Validate all extents before moving files in ascending storage order.
-; C=1 means the header or directory is inconsistent; no data was moved.
-.if P65_SHELL_PACK
-_rd_pack:
-    JSR _rd_check
-    jcs @error
-    LDA RD_FREE_HI
-    CMP #>RD_DATA
-    jcc @error
-    BNE @check_upper
-    LDA RD_FREE_LO
-    CMP #<RD_DATA
-    jcc @error
-@check_upper:
-    LDA RD_FREE_HI
-    CMP #>RD_END_EXCL
-    BCC @start
-    jne @error
-    LDA RD_FREE_LO
-    jne @error
-@start:
-    STZ pack_pass
-@pass:
-    LDA #<RD_DATA
-    STA pack_cursor
-    STA pack_dest
-    LDA #>RD_DATA
-    STA pack_cursor+1
-    STA pack_dest+1
-    STZ pack_done
-@find:
-    LDA #$FF
-    STA pack_index
-    STZ pack_total
-    JSR _rd_first
-@scan:
-    LDY #RDE_FLAGS
-    LDA (rd_ptr),Y
-    AND #RDF_VALID
-    BEQ @next
-    INC pack_total
-    LDY #RDE_STOR_LO
-    LDA (rd_ptr),Y
-    STA rd_src
-    INY
-    LDA (rd_ptr),Y
-    STA rd_src+1
-    CMP pack_cursor+1
-    BCC @next
-    BNE @candidate
-    LDA rd_src
-    CMP pack_cursor
-    BCC @next
-@candidate:
-    LDA pack_index
-    CMP #$FF
-    BEQ @best
-    LDA rd_src+1
-    CMP pack_best+1
-    BCC @best
-    BNE @next
-    LDA rd_src
-    CMP pack_best
-    BCS @next
-@best:
-    LDA rd_src
-    STA pack_best
-    LDA rd_src+1
-    STA pack_best+1
-    LDA rd_idx
-    STA pack_index
-@next:
-    JSR _rd_next_entry
-    BCC @scan
-    LDA pack_total
-    CMP RD_NUM
-    jne @error
-    LDA pack_index
-    CMP #$FF
-    jeq @pass_done
-    STA rd_idx
-    JSR _rd_ptr_from_idx
-    LDY #RDE_SIZE_LO
-    LDA (rd_ptr),Y
-    STA pack_size
-    INY
-    LDA (rd_ptr),Y
-    STA pack_size+1
-    ORA pack_size
-    jeq @error
-    CLC
-    LDA pack_best
-    ADC pack_size
-    STA pack_cursor
-    LDA pack_best+1
-    ADC pack_size+1
-    STA pack_cursor+1
-    BCS @error
-    CMP RD_FREE_HI
-    BCC @extent_ok
-    BNE @error
-    LDA pack_cursor
-    CMP RD_FREE_LO
-    BCC @extent_ok
-    BNE @error
-@extent_ok:
-    LDA pack_pass
-    BEQ @advance
-    LDA pack_best
-    STA rd_src
-    LDA pack_best+1
-    STA rd_src+1
-    LDA pack_dest
-    STA rd_dst
-    LDA pack_dest+1
-    STA rd_dst+1
-    LDY #RDE_STOR_LO
-    LDA pack_dest
-    STA (rd_ptr),Y
-    INY
-    LDA pack_dest+1
-    STA (rd_ptr),Y
-    LDA pack_size
-    STA rd_size_lo
-    LDA pack_size+1
-    STA rd_size_hi
-    JSR _mem_move
-@advance:
-    CLC
-    LDA pack_dest
-    ADC pack_size
-    STA pack_dest
-    LDA pack_dest+1
-    ADC pack_size+1
-    STA pack_dest+1
-    INC pack_done
-    JMP @find
-@pass_done:
-    LDA pack_done
-    CMP pack_total
-    BNE @error
-    LDA pack_pass
-    BNE @finish
-    INC pack_pass
-    JMP @pass
-@finish:
-    LDA pack_dest
-    STA RD_FREE_LO
-    LDA pack_dest+1
-    STA RD_FREE_HI
-    CLC
-    RTS
-@error:
-    LDX #MSG_CORRUPT
-    SEC
-    RTS
-.endif
-
 ; ---------------------------------------------------------------------------
 ; Strings
 ; ---------------------------------------------------------------------------
 
 .segment "RODATA"
 
-.if P65_EXTERNAL_BASIC
 str_dir_hdr:  .byte "# NAME             SIZE LOAD  TYPE",13,10,0
 rd_bad_chars: .byte $22,"*+,/:;<=>?[",$5C,"]|"
 rd_bad_chars_end:
-.else
-str_dir_hdr:  .byte "# NAME     SIZE LOAD  TYPE",13,10,0
-.endif
 str_run_flag: .byte " [RUN]",0
 str_data_flag:.byte " [DAT]",0
 str_empty:    .byte "(empty)",0
 str_free:     .byte "Free: $",0
 ; Header of an empty disk; the first four bytes are also the signature.
 rd_blank_header:
-.if P65_ENABLE_EXRAM
-.if P65_EXTERNAL_BASIC
     .byte "AP3S",0
-.else
-    .byte "AP2S",0           ; the layout with the header at RD_HDR
-.endif
-.else
-    .byte "APOS",0
-.endif
     .word RD_DATA
     .res 9,0
 
-.if P65_ENABLE_EXRAM
 .include "appartus_rdbank.inc"
-.endif
 
-.if P65_EXTERNAL_BASIC
 .include "appartus_rdwrite.inc"
-.endif
 
-.if P65_EXTERNAL_BASIC
 .export _rd_dir_next
 .segment "CODE"
 ; A=directory cursor, rd_dst=cleared VFS record. X=next cursor or FF EOF.
@@ -1315,4 +990,3 @@ _rd_dir_next:
     LDA #12
     SEC
     RTS
-.endif

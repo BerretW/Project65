@@ -1,7 +1,6 @@
-; Native application binding for the shared BASIC interpreter.
+; Native application binding for the BASIC interpreter.
 ; No imports from the ROM linker. All kernel access uses kernel_api.inc.
 ; The application owns this workspace only during its foreground invocation.
-.assert P65_ENABLE_EXRAM = 0, error, "ROM BASIC extension dispatcher is not bank-safe"
 
 os_arg0 = OS_ZP_ARG0
 os_arg1 = OS_ZP_ARG1

@@ -6,7 +6,7 @@
 .macpack longbranch
 .include "kernel_api.inc"
 .importzp os_ptr
-.import _vfs_legacy, _flash_dispatch, _flash_reset, fs_rq, sd_mounted
+.import _vfs_legacy, _flash_dispatch, _flash_reset, fs_rq
 .export _flash_vfs, _flash_vfs_reset, fv_enabled
 FLASH_FD = $FE
 
@@ -230,7 +230,6 @@ bits: .byte 1,2,4,8,16
 ; configuration. A missing or broken file keeps the safe default.
 _flash_vfs_reset:
     stz fv_active
-    stz sd_mounted
     jsr _flash_reset
     lda #1
     sta fv_enabled

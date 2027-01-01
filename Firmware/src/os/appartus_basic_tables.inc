@@ -12,28 +12,21 @@
 ; cmd_statements; both end at the first zero offset.
 commands:
 cmd_direct:
-.if P65_BASIC_APP
     command kw_auto, _bas_cmd_auto
     command kw_renum, _bas_cmd_renum
-.endif
     command kw_new, _bas_cmd_new
     command kw_list, _bas_cmd_list
     command kw_load, _bas_cmd_load
-    .if !P65_BASIC_APP
-    command kw_save, _bas_cmd_save
-    .endif
     command kw_sdload, _bas_cmd_sdload
     command kw_sdsave, _bas_cmd_sdsave
     command kw_clear, _bas_cmd_clear
     command kw_cont, _bas_cont
     command kw_bye, _bas_bye
 cmd_statements:
-.if P65_BASIC_APP
     command kw_save, _bas_cmd_save
     command kw_open, _bas_file_open
     command kw_close, _bas_file_close
     command kw_seek, _bas_file_seek
-.endif
     command kw_print, _bas_print
     command kw_if, _bas_if
     command kw_goto, _bas_goto
@@ -59,9 +52,7 @@ cmd_statements:
     command kw_clear, _bas_clr
     .byte 0
 cmd_functions:
-.if P65_BASIC_APP
     command kw_get, _bas_fn_file_get
-.endif
     command kw_peek, _bas_fn_peek
     command kw_rnd, _bas_fn_rnd
     command kw_int, _bas_paren          ; every value is an integer already
@@ -74,13 +65,11 @@ cmd_functions:
 ; Keywords share endings where possible. Offset 0 is reserved as the end marker
 ; of a command table section.
 keywords:   .byte 0
-.if P65_BASIC_APP
 kw_auto:    .byte "AUTO",0
 kw_renum:   .byte "RENUM",0
 kw_open:    .byte "OPEN",0
 kw_close:   .byte "CLOSE",0
 kw_seek:    .byte "SEEK",0
-.endif
 kw_bye:     .byte "BYE",0
 kw_new:     .byte "NEW",0
 kw_list:    .byte "LIST",0
@@ -155,11 +144,7 @@ str_div0:       .byte "?DIV/0",0
 str_full:       .byte "?PROG FULL",0
 .assert *-bas_msgs <= 256, error, "Message offsets must fit in X"
 
-.if P65_BASIC_APP
 str_banner:     .byte "P65 BASIC v1.5 (P65)",0
-.else
-str_banner:     .byte "P65 BASIC v1.5",0
-.endif
 str_sd_overwrite: .byte "File exists. Replace? (Y/N): ",0
 
 .segment "CODE"

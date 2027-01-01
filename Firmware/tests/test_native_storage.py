@@ -15,7 +15,7 @@ import unittest
 from py65.devices.mpu65c02 import MPU
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-OBJECTS = ("appartus_flash", "appartus_flash_legacy", "appartus_flash_vfs")
+OBJECTS = ("appartus_flash", "appartus_flash_vfs")
 
 ORB, DDRB, ACR = 0xC010, 0xC012, 0xC01B
 REQ, BUF, PATH, PATH2, ENTRY = 0x6000, 0x6100, 0x6800, 0x6880, 0x6900
@@ -252,8 +252,11 @@ class Machine:
     def fd(self):
         return self.bus.ram[REQ]
 
-    def format(self):
-        return self.call("_flash_format")
+    def format(self, unit=0):
+        request = self.symbols["fs_rq"]
+        self.bus.ram[request:request + 16] = bytes(16)
+        self.bus.ram[request + 14] = unit
+        return self.call("_flash_dispatch", x=13)
 
     def open(self, path, flags=R):
         return self.request(OPEN, flags=flags, path=path)
@@ -413,9 +416,7 @@ class NativeStorageTest(unittest.TestCase):
         self.assertEqual(machine.bus.ram[machine.symbols["fv_enabled"]], 5)
         self.assertEqual(machine.open("EE1:/A"), E_VOLUME)
         self.assertEqual(machine.open("EE2:/A"), E_CORRUPT)
-        machine.bus.ram[machine.symbols["storage_unit"]] = 2
-        self.assertEqual(machine.format(), (0, 0))
-        machine.bus.ram[machine.symbols["storage_unit"]] = 0
+        self.assertEqual(machine.format(unit=2), (0, 0))
         self.assertEqual(machine.write_file("EE2:/A", b"second chip"), 0)
         self.assertEqual(machine.read_file("ee2:/a"), b"second chip")
         self.assertEqual(machine.listing("EE2:/"), {"A": 11})
@@ -456,28 +457,6 @@ class NativeStorageTest(unittest.TestCase):
             if data == new:
                 break
         self.assertEqual(outcomes, {False, True})
-
-    def test_legacy_loader_abi(self):
-        machine = self.formatted()
-        data = pattern(700)
-        length = machine.string(PATH, "/SHELL.P65") - 1
-        machine.bus.ram[0x42:0x44] = PATH.to_bytes(2, "little")
-        self.assertEqual(machine.call("_sd_create", x=length)[0], 0)
-        machine.bus.ram[BUF:BUF + 700] = data
-        for i in range(0, 700, 100):
-            machine.bus.ram[0x42:0x44] = (BUF + i).to_bytes(2, "little")
-            self.assertEqual(machine.call("_sd_write_block", x=100, y=0)[0], 0)
-        self.assertEqual(machine.call("_sd_finish")[0], 0)
-        machine.bus.ram[0x42:0x44] = PATH.to_bytes(2, "little")
-        self.assertEqual(machine.call("_sd_open", a=34, x=length)[0], 0)
-        result = bytearray()
-        while True:
-            carry, value = machine.call("_sd_getc")
-            if carry:
-                break
-            result.append(value)
-        self.assertEqual(bytes(result), data)
-        self.assertEqual(machine.call("_sd_close")[0], 0)
 
 
 if __name__ == "__main__":

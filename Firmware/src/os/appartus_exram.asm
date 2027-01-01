@@ -1,5 +1,4 @@
 .setcpu "65C02"
-.include "appartus_features.inc"
 
 .export _ex_select, _ex_bank, _ex_probe, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
@@ -407,71 +406,3 @@ _ex_probe:
     LDA _ex_count
     CMP #1                      ; C=1 when detected
     RTS
-
-.if P65_ROM_DIAG
-.export _ex_test
-; Destructive passes distinguish data bits, window address bits and bank bits.
-_ex_test:
-    JSR _ex_probe
-    BCS :+
-    SEC
-    RTS
-:
-    LDX #2
-@phase:
-    STZ verify
-@start:
-    STZ _ex_bank
-@pass:
-    LDY #0
-    STZ rd_dst
-    LDA #$80
-    STA rd_dst+1
-    LDA _ex_bank
-    PHX
-    JSR _ex_select
-    PLX
-@byte:
-    TYA
-    CPX #2
-    BEQ @pattern
-    LDA rd_dst+1
-    CPX #1
-    BEQ @pattern
-    LDA _ex_bank
-@pattern:
-    BIT verify
-    BMI @verify
-    STA (rd_dst),Y
-    BRA @next
-@verify:
-    CMP (rd_dst),Y
-    BNE @failed
-@next:
-    INY
-    BNE @byte
-    INC rd_dst+1
-    LDA rd_dst+1
-    CMP #$C0
-    BNE @byte
-    INC _ex_bank
-    LDA _ex_bank
-    CMP _ex_count
-    BCC @pass
-    LDA verify
-    EOR #$80
-    STA verify
-    BMI @start
-    DEX
-    BPL @phase
-    CLC
-    BRA @done
-@failed:
-    SEC
-@done:
-    PHP
-    LDA #0
-    JSR _ex_select
-    PLP
-    RTS
-.endif

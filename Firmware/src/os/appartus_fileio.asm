@@ -32,48 +32,28 @@
 .autoimport on
 .case       on
 
-.include "appartus_features.inc"
-
-.if P65_ENABLE_VFS
 .include    "../io.inc65"
 
 .importzp   os_ptr, rd_ptr, rd_idx, rd_tmp
 .importzp   fd_tmp, fio_ptr, io_buf
 
 .import     _rd_find
-.if P65_EXTERNAL_BASIC
 .importzp MSG_ARGS, MSG_CORRUPT
-.endif
 .import     _acia_getc, _acia_putc
-.if P65_ENABLE_EXRAM
 .import     _rd_peek, _rd_verify
-.endif
 
 .export     _fio_init
 .export     _fopen
 .export     _fclose
 .export     _fgetc
 .export     _fputc
-.if P65_ENABLE_PACK
 .export     _fio_files_open
-.endif
 .export     _fio_rd_open
 .export     _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close
-.if .not P65_NATIVE_FLASH
-.export     _fd_live
-.endif
 ; Native flash has no SD descriptors, EEn:/ handles live in the flash VFS.
-.if .not P65_NATIVE_FLASH
-.import     _sd_close, _sd_getc, sd_mounted, sd_owner
-.endif
-.if P65_EXTERNAL_BASIC
-.if .not P65_NATIVE_FLASH
-.import _sd_finish, _sd_dir_close
-.endif
 .import _rdw_finish, _rdw_abort, ramw_active
 .import _provider_legacy_close, _provider_legacy_getc, _provider_reset_files
 .export _fd_abort
-.endif
 
 ; ---------------------------------------------------------------------------
 ; Constants
@@ -99,13 +79,11 @@ FD_BASE_HI    = 9           ; storage base address hi
 FDT_FREE      = 0
 FDT_DEV       = 1
 FDT_FILE      = 2
-.if P65_EXTERNAL_BASIC
 FDT_SD_WRITE  = 4           ; exclusive VFS SD write descriptor
 FDT_RAM_WRITE = 6
 FDT_RAM_DIR   = 7
 FDT_SD_DIR    = 8
 FDT_PROVIDER  = 5           ; FD_DEV = registry index, FD_POS_LO = backend handle
- .endif
 FDT_SD        = 3           ; the SD session, owned through OS_VFS
 
 ; FD flag bits
@@ -172,17 +150,8 @@ dev_putc_tbl:
 ; Modifies: A, X
 ; ---------------------------------------------------------------------------
 _fio_init:
-.if P65_EXTERNAL_BASIC
     JSR _provider_reset_files
     JSR _rdw_abort
-.endif
-.if .not P65_NATIVE_FLASH
-    LDA sd_owner            ; soft RESET or FORMAT: close a VFS SD session
-    BEQ :+
-    JSR _sd_close
-:
-.endif
-.if P65_EXTERNAL_BASIC
     ; Retain external descriptors whose ABORT refused, so no handle is lost.
     LDX #FD_MAX-1
 @clear_entry:
@@ -199,14 +168,6 @@ _fio_init:
 @retain:
     DEX
     BPL @clear_entry
-.else
-    LDA #0
-    LDX #FD_TABLE_SZ - 1
-@clr:
-    STA fd_table,X
-    DEX
-    BPL @clr
-.endif
     ; FD 0/1/2 = CON (DEV_CON = 0 is already there)
     LDA #FDT_DEV
     STA fd_table + 0 * FD_ENTRY_SZ + FD_TYPE
@@ -219,13 +180,10 @@ _fio_init:
     STA fd_table + 2 * FD_ENTRY_SZ + FD_FLAGS
     RTS
 
-.if P65_ENABLE_PACK
 ; C=1 if a RAMDisk file descriptor is open. Keeps Y.
 _fio_files_open:
-.if P65_EXTERNAL_BASIC
     LDA ramw_active
     BNE @open
-.endif
     LDX #3
 @scan:
     JSR _fd_setptr
@@ -240,7 +198,6 @@ _fio_files_open:
 @open:
     SEC
     RTS
-.endif
 
 ; C=1 if RAMDisk entry rd_idx is open. Descriptors cache the storage address and
 ; length, so such a file must be neither replaced nor deleted.
@@ -361,7 +318,6 @@ _fd_alloc:
 _fd_file:
     JSR _rd_find        ; C=0 found: rd_idx = slot, rd_ptr → dir entry
     LDA #5
-.if P65_EXTERNAL_BASIC
     BCC @found
     CPX #MSG_ARGS
     BNE :+
@@ -375,14 +331,9 @@ _fd_file:
     SEC
     RTS
 @found:
-.else
-    BCS @done
-.endif
-.if P65_ENABLE_EXRAM
     JSR _rd_verify      ; refuse damaged banked metadata
     LDA #12
     BCS @done
-.endif
     ; Fill FD entry as ramdisk file (read-only)
     LDX fd_tmp
     JSR _fd_setptr
@@ -449,7 +400,6 @@ fd_bad:
 ; Release the descriptor of type A in X, closing the SD session it owns.
 ; C=1: the card could not be released and the descriptor is kept.
 _fd_close:
-.if P65_EXTERNAL_BASIC
     CMP #FDT_RAM_WRITE
     BNE :+
     PHX
@@ -465,39 +415,7 @@ _fd_close:
     BNE :+
     JMP _provider_legacy_close
 :
-.if P65_NATIVE_FLASH
     BRA fd_close_free
-.else
-    CMP #FDT_SD_DIR
-    BNE :+
-    JSR _fd_live
-    BNE @lost_write
-    JSR _sd_dir_close
-    BRA @sd_result
-:
-    CMP #FDT_SD_WRITE
-    BNE fd_close_read
-    JSR _fd_live
-    BNE @lost_write
-    JSR _sd_finish
-@sd_result:
-    BCS @write_error
-    BRA fd_close_free
-@lost_write:
-    LDA #FDT_FREE
-    STA (fio_ptr)
-    SEC
-    RTS
-@write_error:
-    ; Preserve a still-mounted descriptor so ABORT can release it.
-    LDA sd_mounted
-    BNE @keep
-    LDA #FDT_FREE
-    STA (fio_ptr)
-@keep:
-    SEC
-    RTS
-.endif
 _fd_abort:
     CMP #FDT_RAM_WRITE
     BNE :+
@@ -507,45 +425,11 @@ _fd_abort:
     JSR _fd_setptr
     BRA fd_close_free
 :
-.if .not P65_NATIVE_FLASH
-    CMP #FDT_SD_WRITE
-    BNE fd_close_read
-    LDA #FDT_SD
-fd_close_read:
-    CMP #FDT_SD_DIR
-    BNE :+
-    LDA #FDT_SD
-:
-.endif
-.endif
-.if .not P65_NATIVE_FLASH
-    CMP #FDT_SD
-    BNE fd_close_free
-    CPX sd_owner
-    BNE fd_close_free
-    JSR _sd_close       ; keeps fio_ptr
-    LDA sd_mounted
-    BEQ fd_close_free
-    SEC
-    RTS
-.endif
 fd_close_free:
     LDA #FDT_FREE
     STA (fio_ptr)
     CLC
     RTS
-
-.if .not P65_NATIVE_FLASH
-; Z=1 if descriptor X still owns the mounted SD session.
-_fd_live:
-    LDA sd_mounted
-    BEQ @lost
-    CPX sd_owner
-    RTS
-@lost:
-    INC A               ; Z=0
-    RTS
-.endif
 
 ; ---------------------------------------------------------------------------
 ; _fgetc — Read one byte from fd
@@ -556,23 +440,14 @@ _fd_live:
 _fgetc:
     JSR fd_type
     BCS @err
-.if P65_EXTERNAL_BASIC
     CMP #FDT_PROVIDER
     BNE :+
     JMP _provider_legacy_getc
 :
-.endif
     CMP #FDT_DEV
     BEQ @device
     CMP #FDT_FILE
     BEQ @file
-.if .not P65_NATIVE_FLASH
-    CMP #FDT_SD
-    BNE @err
-    JSR _fd_live
-    BNE @err
-    JMP _sd_getc
-.endif
 @err:
     SEC
     RTS
@@ -593,7 +468,6 @@ _fgetc:
     LDY #FD_SIZE_HI
     SBC (fio_ptr),Y
     BCS @eof
-.if P65_ENABLE_EXRAM
     LDY #FD_BASE_LO         ; address, or first page in EXRAM
     LDA (fio_ptr),Y
     STA io_buf
@@ -607,27 +481,6 @@ _fgetc:
     LDA (fio_ptr),Y
     TAY
     JSR _rd_peek
-.else
-    ; Compute effective address = base_addr + pos (16-bit)
-    LDY #FD_BASE_LO
-    LDA (fio_ptr),Y
-    STA io_buf
-    INY
-    LDA (fio_ptr),Y
-    STA io_buf+1
-    LDY #FD_POS_LO
-    LDA (fio_ptr),Y
-    CLC
-    ADC io_buf
-    STA io_buf
-    INY
-    LDA (fio_ptr),Y
-    ADC io_buf+1
-    STA io_buf+1
-    ; Read byte at computed address
-    LDY #0
-    LDA (io_buf),Y
-.endif
     PHA
     ; Increment 16-bit position
     LDY #FD_POS_LO
@@ -769,31 +622,3 @@ _str_match:
 @done_nm:
     SEC
     RTS
-.else
-.export _fio_init, _fopen, _fclose, _fgetc, _fputc
-.if P65_ENABLE_PACK
-.export _fio_files_open
-.endif
-
-.segment "CODE"
-
-_fio_init:
-    RTS
-
-.if P65_ENABLE_PACK
-_fio_files_open:
-    CLC
-    RTS
-.endif
-
-_fopen:
-    LDA #$FF
-    SEC
-    RTS
-
-_fclose:
-_fgetc:
-_fputc:
-    SEC
-    RTS
-.endif

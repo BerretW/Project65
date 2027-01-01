@@ -52,61 +52,8 @@ shell_xsave:
     JSR shell_write_mode
     jcs _shell_bad_args
 xs_select:
-    LDA xs_name
-    STA OS_ZP_OSPTR
-    LDA xs_name+1
-    STA OS_ZP_OSPTR+1
-    LDY #0
-    LDA (OS_ZP_OSPTR),Y
-    CMP #'1'
-    BCC @by_name
-    CMP #'1'+MOD_SLOTS
-    BCS @by_name
-    TAX
-    INY
-    LDA (OS_ZP_OSPTR),Y
-    BNE @by_name
-    TXA
-    SEC
-    SBC #'0'
-    STA xs_id
-    BRA @selected
-@by_name:
-    STZ xs_found
-    LDA #1
-    STA xs_id
-@scan:
-    JSR xs_header
-    BCS @next
-    LDA xs_name
-    STA OS_ZP_OSPTR
-    LDA xs_name+1
-    STA OS_ZP_OSPTR+1
-    LDY #0
-@compare:
-    LDA (OS_ZP_OSPTR),Y
-    CMP copy_buf+$18,Y
-    BNE @next
-    CMP #0
-    BEQ @match
-    INY
-    CPY #32
-    BNE @compare
-    BRA @next
-@match:
-    LDA xs_found
-    jne xs_ambiguous
-    LDA xs_id
-    STA xs_found
-@next:
-    INC xs_id
-    LDA xs_id
-    CMP #MOD_SLOTS+1
-    BCC @scan
-    LDA xs_found
-    jeq xs_missing
-    STA xs_id
-@selected:
+    JSR xs_resolve
+    jcs xs_not_found
     JSR xs_header
     jcs xs_missing
     LDA xs_version_mode
@@ -220,6 +167,75 @@ xs_changed:
     LDA #<xs_changed_msg
     LDX #>xs_changed_msg
     JMP shell_print
+
+; xs_name = "slot" or module name -> xs_id. C=1: A=0 missing, 1 ambiguous.
+; A slot number is not checked for being loaded.
+xs_resolve:
+    LDA xs_name
+    STA OS_ZP_OSPTR
+    LDA xs_name+1
+    STA OS_ZP_OSPTR+1
+    LDY #0
+    LDA (OS_ZP_OSPTR),Y
+    CMP #'1'
+    BCC @by_name
+    CMP #'1'+MOD_SLOTS
+    BCS @by_name
+    TAX
+    INY
+    LDA (OS_ZP_OSPTR),Y
+    BNE @by_name
+    TXA
+    SEC
+    SBC #'0'
+    STA xs_id
+    CLC
+    RTS
+@by_name:
+    STZ xs_found
+    LDA #1
+    STA xs_id
+@scan:
+    JSR xs_header
+    BCS @next
+    LDA xs_name
+    STA OS_ZP_OSPTR
+    LDA xs_name+1
+    STA OS_ZP_OSPTR+1
+    LDY #0
+@compare:
+    LDA (OS_ZP_OSPTR),Y
+    CMP copy_buf+$18,Y
+    BNE @next
+    CMP #0
+    BEQ @match
+    INY
+    CPY #32
+    BNE @compare
+    BRA @next
+@match:
+    LDA xs_found
+    BNE @ambiguous
+    LDA xs_id
+    STA xs_found
+@next:
+    INC xs_id
+    LDA xs_id
+    CMP #MOD_SLOTS+1
+    BCC @scan
+    LDA xs_found
+    BEQ @missing
+    STA xs_id
+    CLC
+    RTS
+@ambiguous:
+    LDA #1
+    SEC
+    RTS
+@missing:
+    LDA #0
+    SEC
+    RTS
 
 ; Read header of xs_id, preserving currently mapped (executing) shell bank.
 xs_header:

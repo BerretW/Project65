@@ -364,7 +364,6 @@ provider_open:
     LDA vfs_op
     CMP #VFS_OP_DELETE
     BEQ @path_only
-    .if P65_EXTERNAL_SHELL
     CMP #VFS_OP_STAT
     BEQ @path_only
     CMP #VFS_OP_RENAME
@@ -373,7 +372,6 @@ provider_open:
     BEQ @path_only
     CMP #VFS_OP_RMDIR
     BEQ @path_only
-    .endif
     JSR _fd_alloc
     jcs ebusy
     ; Reserve before entering the provider. The slot is not exposed until OPEN
@@ -405,7 +403,6 @@ provider_open:
     STA pv_op
     CMP #VFS_OP_DELETE
     BEQ @direct
-    .if P65_EXTERNAL_SHELL
     CMP #VFS_OP_STAT
     BEQ @stat
     CMP #VFS_OP_RENAME
@@ -414,7 +411,6 @@ provider_open:
     BEQ @direct
     CMP #VFS_OP_RMDIR
     BEQ @direct
-    .endif
     JSR pv_invoke
     PHP
     PHA
@@ -434,7 +430,6 @@ provider_open:
     STA (fio_ptr)
     PLA
     JMP fail
- .if P65_EXTERNAL_SHELL
 @stat:
     JSR pv_invoke
     jcs fail
@@ -447,11 +442,9 @@ provider_open:
 @bad_stat:
     LDA #VFS_ERR_IO
     JMP fail
-.endif
 @direct:
     JMP pv_invoke
 
- .if P65_EXTERNAL_SHELL
 provider_rename:
     ; Source and destination must name the same registered volume. Compare
     ; the complete prefix before handing a stripped path to the provider.
@@ -490,7 +483,6 @@ provider_rename:
     JMP pv_invoke
 @einval:
     JMP einval
-.endif
 
 ; Initialise private request without leaking caller-reserved fields.
 pv_clear_request:
@@ -555,7 +547,6 @@ provider_transfer:
     LDY #PV_FD_FLAGS
     AND (fio_ptr),Y
     jeq @badf
- .if P65_EXTERNAL_SHELL
     LDA pv_op
     CMP #VFS_OP_SEEK
     BNE @span
@@ -568,7 +559,6 @@ provider_transfer:
     CPY #VFS_REQ_OFFSET
     BCS @offset
     JMP pv_invoke
- .endif
 @span:
     ; fixed RAM buffer and full span, including the zero-count case
     LDA pv_req+VFS_REQ_BUFFER+1

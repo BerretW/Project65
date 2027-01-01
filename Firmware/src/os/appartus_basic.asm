@@ -3,7 +3,7 @@
 ; Integer BASIC for Project65. Entry: _basic_main (JSR); BYE returns from it.
 ;
 ; BASIC contains the language only. Files belong to appartus_ramdisk.asm, the
-; SD card to appartus_sd.asm, the screen to picovga.asm, and line input and
+; SD card to appartus_vfs.asm, the screen to picovga.asm, and line input and
 ; output routing to appartus_console.asm. PEEK and POKE are the only statements
 ; that reach hardware registers directly. Parts of this module:
 ;   appartus_basic_expr.inc    expressions, strings, numbers
@@ -40,66 +40,22 @@
 .case       on
 .macpack    longbranch
 
-.include "appartus_features.inc"
-.if P65_EXTERNAL_BASIC
-; The old callback ABI directly enters the ROM interpreter. Until a bank-safe
-; host bridge is installed, reject BASIC_EXT modules rather than accept a
-; dangling registration. ABI slots remain callable and return failure.
-.export _bas_ext_check, _bas_ext_api
-.segment "CODE"
-_bas_ext_check:
-    LDA #1                      ; P65_ERR_IMAGE
-_bas_ext_api:
-    SEC
-    RTS
-.else
-.ifndef P65_BASIC_APP
-P65_BASIC_APP = 0
-.endif
-.if P65_ENABLE_EXRAM .or P65_BASIC_APP
 .include "../kernel_api.inc"
-.endif
-
-.if P65_BASIC_APP
 .include "appartus_basic_p65_host.inc"
-.else
-.include "appartus_basic_host.inc"
-.endif
 
-.export     _basic_main, _basic_sd_repl
-.if !P65_BASIC_APP
-.export _basic_sd_run, _basic_sd_load, _basic_sd_save
-.endif
-.if P65_ENABLE_EXRAM
-.export     _bas_ext_check, _bas_ext_api
-.endif
+.export     _basic_main
 
-.if P65_BASIC_APP
 ; Fixed foreground workspace, with separate staging for validated LOAD.
 ; Requires a real EXRAM card; the kernel's RAMDisk metadata is above $7EEF.
 BAS_START       = $2800
 BAS_MAXEND      = $4000
 BAS_ARRAY_START = $4100
 BAS_ARRAY_END   = $4F00
-.else
-BAS_START   = $2000     ; program RAM base
-BAS_MAXEND  = $4F00     ; program RAM limit
-BAS_ARRAY_START = $5000
-BAS_ARRAY_END = $5E00
-.endif
 BAS_MAX_NEST = 8        ; depth of each of FOR, WHILE and GOSUB
 BAS_LINE_MAX = 80
-BAS_NAME_MAX = 96       ; longest SD path
+BAS_NAME_MAX = 96       ; longest VFS path
 .assert <BAS_START = 0 .and <BAS_MAXEND = 0, error, "Program area must be page aligned"
-
-; With EXRAM the whole area moves up into the internal RAMDisk: _bas_init
-; derives the limits from mem_top, the end of the array area.
-.if P65_ENABLE_EXRAM
-.define BAS_LIMIT_HI bas_maxend
-.assert BAS_ARRAY_START = BAS_MAXEND + $100, error, "Arrays follow the program area"
-.else
 .define BAS_LIMIT_HI #>BAS_MAXEND
-.endif
 
 .zeropage
 bas_ip:   .res 2        ; bas_ip and bas_lp are saved together as a position
@@ -142,9 +98,6 @@ bas_name_msg:   .res 1
 bas_cont_valid: .res 1
 bas_last_line:  .res 2
 bas_file_end:   .res 2
-.if P65_ENABLE_EXRAM
-bas_maxend:     .res 1  ; high byte of the program RAM limit
-.endif
 
 ; Saved positions (bas_ip, bas_lp), addressed by byte offset.
 POS_GOSUB = 0
@@ -188,160 +141,14 @@ _basic_sd_repl:
     JMP _bas_ready
 
 _bas_init:
-.if P65_BASIC_APP
     STZ bas_data_fds
     STZ bas_data_fds+1
     STZ bas_data_fds+2
-.endif
-.if P65_ENABLE_EXRAM
-    LDA mem_top
-    SEC
-    SBC #>(BAS_ARRAY_END-BAS_MAXEND)
-    STA bas_maxend
-    STZ bas_ext_id              ; a reset may have left a handler
-.endif
     LDA #$E1                    ; the random generator must not start at 0
     STA bas_rng
     LDA #$AC
     STA bas_rng+1
     JMP _bas_new
-
-.if !P65_BASIC_APP
-; os_ptr/X = path. Returns after BYE with C=0, or C=1 and an SD error code.
-_basic_sd_run:
-    JSR _bas_load_sd
-    BCS @done
-    TSX
-    STX bas_sp
-    JSR _bas_run
-    JMP _bas_line
-@done:
-    RTS
-
-; os_ptr/X = path. Replaces the program in memory. C=1 and an SD error code on
-; failure.
-_basic_sd_load:
-    JSR _bas_load_sd
-    BCS @done
-    LDX #(str_sd_loaded-bas_msgs)
-    JSR _bas_msg
-    CLC
-@done:
-    RTS
-
-_bas_load_sd:
-    LDA #34
-    JSR _sd_open
-    BCS @done
-    JSR _bas_init
-@line:
-    STZ bas_str_len
-@char:
-    JSR _sd_getc
-    BCS @end
-    CMP #13
-    BEQ @store
-    CMP #10
-    BEQ @store
-    CMP #' '
-    BCC @bad
-    CMP #127
-    BCS @bad
-    JSR _con_upper
-    LDX bas_str_len
-    CPX #BAS_LINE_MAX
-    BCS @bad
-    STA bas_ibuf,X
-    INC bas_str_len
-    BRA @char
-@store:
-    JSR @put_line
-    BCC @line
-@bad:
-    JMP _sd_cleanup             ; C=1, A = operation failed
-@end:
-    CMP #0
-    SEC
-    BNE @done                   ; the driver has already cleaned up
-    JSR @put_line
-    BCS @bad
-    JMP _sd_close
-@put_line:
-    LDX bas_str_len
-    CLC
-    BEQ @done                   ; ignore empty lines
-    STZ bas_ibuf,X
-    LDA bas_ibuf
-    JSR _bas_is_digit
-    BCS @done
-    JMP _bas_store_line
-@done:
-    RTS
-
-; os_ptr/X = path. Writes the program as text; asks before replacing a file.
-; C=1 and an SD error code on failure.
-_basic_sd_save:
-.if P65_BASIC_APP
-    ; Native SD write is exposed only by the experimental kernel.
-    LDA OS_SD_WRITE_ABI
-    CMP #SD_WRITE_ABI_VERSION
-    BNE @unsupported
-    LDA OS_SD_CREATE
-    CMP #$4C
-    BNE @unsupported
-.endif
-    LDA bas_ep+1                ; BASIC may not have been started yet
-    CMP #>BAS_START
-    BCC @no_program
-    JSR _sd_create
-    BCC @write
-    CMP #8                      ; file exists
-    SEC
-    BNE @done
-    LDA #<str_sd_overwrite
-    LDX #>str_sd_overwrite
-    JSR _acia_puts
-    LDA #1
-    JSR _bas_getline
-    LDA bas_ibuf
-    CMP #'Y'
-    BNE @cancel
-    JSR _sd_replace
-    BCS @done
-@write:
-    LDA #$80
-    STA con_out
-    JSR _bas_list
-    STZ con_out
-    JSR _sd_finish
-    BCS @done
-    LDX #(str_sd_saved-bas_msgs)
-    BRA @message
-@cancel:
-.if P65_BASIC_APP
-    JSR OS_SD_CANCEL
-.else
-    JSR _sd_close
-.endif
-    BCS @done
-    LDX #(str_sd_cancelled-bas_msgs)
-@message:
-    JSR _bas_msg
-    CLC
-@done:
-    RTS
-@no_program:
-    LDA #2
-    SEC
-    RTS
-.if P65_BASIC_APP
-@unsupported:
-    LDA #VFS_ERR_UNSUPPORTED
-    SEC
-    RTS
-.endif
-
-.endif ; legacy ROM SD routines
 
 ; ============================================================
 ; REPL and program loop
@@ -371,36 +178,22 @@ _bas_ready:
     LDX bas_sp
     TXS
     STZ con_out
-.if P65_ENABLE_EXRAM
-    JSR _bas_ext_prompt
-    BCC @read                   ; a line hook printed its prompt
-.elseif P65_BASIC_APP
     JSR _bas_native_prompt
     BCC @read
-.endif
     LDX #(str_prompt-bas_msgs)
     JSR _bas_puts
     LDA #BAS_LINE_MAX
 @read:
     JSR _bas_getline
     BCS _bas_long_line          ; never store or run a truncated line
-.if P65_ENABLE_EXRAM
-    JSR _bas_ext_line
-.elseif P65_BASIC_APP
     JSR _bas_native_line
-.endif
     LDA bas_ibuf
     BEQ _bas_ready
     JSR _bas_is_digit
     BCS @direct
     JSR _bas_store_line
-.if P65_ENABLE_EXRAM
-    BCS _bas_ready
-    INC bas_line_ok
-.elseif P65_BASIC_APP
     BCS _bas_ready
     INC native_line_ok
-.endif
     BRA _bas_ready
 
 @direct:                        ; Y = length: append a sentinel
@@ -483,30 +276,17 @@ _bas_clear_vars:
     STZ bas_gsp
     STZ bas_wsp
     STZ bas_cont_valid
-.if P65_ENABLE_EXRAM
-    STZ bas_hook
-.elseif P65_BASIC_APP
     STZ native_hook
     STZ native_line_ok
-.endif
     STZ bas_pos+POS_DATA+1      ; no current DATA item
     STZ bas_pos+POS_DATA+2      ; search from BAS_START
     LDA #>BAS_START
     STA bas_pos+POS_DATA+3
     STZ bas_str_start
-.if P65_ENABLE_EXRAM
-    LDA mem_top
-.else
     LDA #>BAS_ARRAY_END
-.endif
     STA bas_str_start+1
     STZ bas_array_end
-.if P65_ENABLE_EXRAM
-    LDA bas_maxend
-    INC A
-.else
     LDA #>BAS_ARRAY_START
-.endif
     STA bas_array_end+1
 .assert <BAS_ARRAY_START = 0 .and <BAS_ARRAY_END = 0, error, "Array area must be page aligned"
     LDA #<bas_vars
@@ -895,18 +675,8 @@ _bas_exec:
     CMP #'='
     BEQ @assignment
     JSR _bas_find_command
-.if P65_ENABLE_EXRAM
-    BCS @extension
-.else
     BCS @assignment
-.endif
     JMP (commands+1,X)
-.if P65_ENABLE_EXRAM
-@extension:
-    JSR _bas_ext_statement
-    BCS @assignment
-    RTS
-.endif
 @assignment:
     JMP _bas_let
 @empty:
@@ -963,23 +733,17 @@ _bas_cmd_list:
     JMP _bas_ready
 
 _bas_bye:
-.if P65_BASIC_APP
     JSR bas_close_all
-.endif
     LDX bas_sp
     TXS
     CLC
     RTS
 
 _bas_cmd_save:
-.if P65_BASIC_APP
     JSR _bas_native_file_name
     BCC @ram
     JMP native_vfs_save
 @ram:
-.else
-    JSR _bas_file_name
-.endif
     STZ rd_src
     STZ os_arg0
     LDA #>BAS_START
@@ -997,24 +761,18 @@ _bas_cmd_save:
     BCS @reply
     LDX #MSG_SAVED
 @reply:
-.if P65_BASIC_APP
     BCS :+
     JSR _msg_print
     CLC
     RTS
 :
-.endif
     JMP _bas_kernel_reply
 
 _bas_cmd_load:
-.if P65_BASIC_APP
     JSR _bas_native_file_name
     BCC @ram
     JMP native_vfs_load
 @ram:
-.else
-    JSR _bas_file_name
-.endif
     JSR _rd_open
     BCS @failed
     JSR _bas_check_program
@@ -1023,11 +781,7 @@ _bas_cmd_load:
     STZ rd_dst
     LDA #>BAS_START
     STA rd_dst+1
-.if P65_ENABLE_EXRAM
-    JSR _rd_load
-.else
     JSR _mem_move
-.endif
     SEC                         ; bas_ep = BAS_START + size - 2
     LDA rd_size_lo
     SBC #2
@@ -1048,26 +802,9 @@ _bas_cmd_load:
 _bas_check_program:
     LDA #0
     CMP rd_size_lo
-.if P65_ENABLE_EXRAM
-    LDA bas_maxend
-    SBC rd_size_hi
-    BCC @bad
-    SBC #>BAS_START             ; C=1
-.else
     LDA #>(BAS_MAXEND-BAS_START)
     SBC rd_size_hi
-.endif
     BCC @bad
-.if P65_ENABLE_EXRAM
-    STZ bas_tmp2                ; bas_tmp2 = offset in the file
-    STZ bas_tmp2+1
-    LDA rd_size_lo              ; C=1: bas_file_end = end + 1
-    ADC #0
-    STA bas_file_end
-    LDA rd_size_hi
-    ADC #0
-    STA bas_file_end+1
-.else
     LDA rd_src                  ; C=1: bas_file_end = end + 1
     STA bas_tmp2
     ADC rd_size_lo
@@ -1076,7 +813,6 @@ _bas_check_program:
     STA bas_tmp2+1
     ADC rd_size_hi
     STA bas_file_end+1
-.endif
     STZ bas_last_line
     STZ bas_last_line+1
 @line:
@@ -1117,21 +853,7 @@ _bas_check_program:
 @byte:
     JSR @at_end
     BEQ @past_end
-.if P65_ENABLE_EXRAM
-    LDA rd_src
-    STA io_buf
-    LDA rd_src+1
-    STA io_buf+1
-    PHX
-    PHY
-    LDX bas_tmp2
-    LDY bas_tmp2+1
-    JSR _rd_peek
-    PLY
-    PLX
-.else
     LDA (bas_tmp2)
-.endif
     STX bas_tmp2
     STY bas_tmp2+1
     CMP #0
@@ -1150,33 +872,7 @@ _bas_check_program:
 @compared:
     RTS
 
-.if P65_BASIC_APP
 .include "appartus_basic_vfs.inc"
-.else
-_bas_cmd_sdload:
-    JSR _bas_path
-    JSR _basic_sd_load
-    BRA _bas_sd_result
-_bas_cmd_sdsave:
-    JSR _bas_path
-    JSR _basic_sd_save
-_bas_sd_result:
-    BCC @done
-    JSR _sd_error
-@done:
-    JMP _bas_ready
-
-; Take the last argument of a direct command, with or without quotes, as an SD
-; path or a RAMDisk file name. Returns os_ptr = bas_name and X = length.
-_bas_path:
-    LDY #(str_sd_path-bas_msgs)
-    LDA #BAS_NAME_MAX
-    JSR _bas_parse_name
-    LDA bas_name
-    CMP #'/'
-    BNE _bas_name_error
-    RTS
-.endif
 
 _bas_file_name:
     LDY #(str_file_name-bas_msgs)
@@ -1966,7 +1662,6 @@ _bas_poke:
     STA bas_tmp+1
     PLA
     STA bas_tmp
-.if P65_BASIC_APP
     ; A bank switch would remove the executing interpreter; reject writes
     ; into the current application image and the hardware bank latch.
     LDA bas_tmp+1
@@ -1981,18 +1676,11 @@ _bas_poke:
     CMP #$A0
     jcc _bas_range
 @allow:
-.endif
     LDA bas_acc
     STA (bas_tmp)               ; PROVEDEME ZAPIS (the tests look for this)
     CLC
     RTS
 
 .include "appartus_basic_expr.inc"
-.include "appartus_basic_ext.inc"
 .include "appartus_basic_tables.inc"
-
-.if P65_BASIC_APP
 .include "appartus_basic_native_tools.inc"
-.endif
-
-.endif ; P65_EXTERNAL_BASIC

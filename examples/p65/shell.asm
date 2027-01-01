@@ -304,66 +304,6 @@ shell_format:
     jeq shell_rom
     JMP _cmd_format_fd
 
-; Qualified paths are loaded and run by returned ID, never by mod_last:
-; a failed load cannot accidentally execute a previous application.
-shell_xrun:
-    LDX parse_idx
-@scan:
-    LDA cmd_buf,X
-    BEQ @resident
-    CMP #':'
-    BEQ @path
-    CMP #'/'
-    BEQ @path
-    CMP #'.'
-    BEQ @path
-    INX
-    BRA @scan
-@resident:
-    JMP shell_rom
-@path:
-    JSR path_arg
-    jcs _shell_bad_args
-    STA run_path
-    STY run_path+1
-    JSR _tok_next
-    jne _shell_bad_args
-    LDA run_path
-    LDY run_path+1
-    LDX #MOD_CTL_LOAD_PATH
-    JSR OS_MOD_CONTROL
-    BCS @load_error
-    STA run_id
-    LDX #MOD_CTL_RUN_ID
-    JSR OS_MOD_CONTROL
-    BCC @ok
-    LDX run_id
-    JSR OS_MOD_UNLOAD
-@error:
-    STZ auto_active
-    LDA #<run_error
-    LDX #>run_error
-    JMP shell_print
-@load_error:
-    STZ auto_active
-    CPY #0
-    BEQ @error
-    PHX
-    PHY
-    LDA #<str_xload_vfs
-    LDX #>str_xload_vfs
-    JSR ROM_PUTS
-    PLA
-    JSR ROM_PRTBYTE
-    PLA
-    JSR copy_open_fd
-    JSR ROM_PUTNL
-    JMP _shell_loop
-@ok:
-    LDA #<run_ok
-    LDX #>run_ok
-    JMP shell_print
-
 shell_help:
     LDA #<help
     LDX #>help
@@ -444,6 +384,12 @@ commands:
     cmd "FORMAT", shell_format
     cmd "FDCINFO", _cmd_fdcinfo
     cmd "XRUN", shell_xrun
+    cmd "XDEL", shell_xdel
+    cmd "XINFO", shell_xinfo
+    cmd "BASIC", shell_basic
+    cmd "FREE", shell_free
+    cmd "GO", shell_go
+    cmd "IRQ", shell_irq
     cmd "XSAVE", shell_xsave
     cmd "XVER", shell_xver
     cmd "RECV", shell_recv
@@ -466,15 +412,14 @@ run_error: .asciiz "?EXRAM/P65 ERROR"
 str_xload_vfs: .asciiz "?VFS "
 str_xload_fd: .asciiz " OPEN FD "
 help:
-    .byte "HELP VER DIR [path] SDDIR FREE COPY <src> <dst> [/Y]",13,10
-    .byte "DUMP FORMAT LOAD SAVE DEL <path> STAT <path> RUN GO BASIC RESET EXIT",13,10
+    .byte "HELP VER DIR [path] FREE COPY <src> <dst> [/Y]",13,10
+    .byte "DUMP FORMAT LOAD SAVE DEL <path> STAT <path> RUN GO <hex> BASIC RESET EXIT",13,10
     .byte "RENAME <old> <new> (REN) CD PWD MKDIR RMDIR AUTORUN",13,10
     .byte "XLOAD file|SERIAL XLIST XRUN [id|name|path] XDEL id|name|ALL",13,10
     .byte "XSAVE <id|name> <path> [/Y]",13,10
     .byte "RECV <path> <8hex size> [/Y] | SEND <path>",13,10
-    .byte "XINFO [id|name] XVER id|name XTEST XMAP IRQ [ON]",13,10
-    .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
-    .byte "EXIT to ROM monitor for XBANK and destructive XTEST.",13,10,0
+    .byte "XINFO [id|name] XVER id|name XMAP IRQ [ON]",13,10
+    .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10,0
 
 .include "os/appartus_copy.inc"
 .include "shell_dirs.inc65"
@@ -482,6 +427,7 @@ help:
 .include "shell_xsave.inc65"
 .include "shell_diag.inc65"
 .include "shell_legacy.inc65"
+.include "shell_system.inc65"
 .include "shell_serial_file.inc65"
 .segment "CODE"
 .include "os/appartus_shell_fdc.inc"

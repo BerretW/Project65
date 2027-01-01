@@ -12,28 +12,18 @@
 
 .setcpu "65C02"
 .include "../kernel_api.inc"
-.ifndef P65_EXTERNAL_BASIC
-P65_EXTERNAL_BASIC = 0
-.endif
-.ifndef P65_EXTERNAL_SHELL
-P65_EXTERNAL_SHELL = 0
-.endif
-.if P65_EXTERNAL_SHELL
 .import mod_current
-.endif
-.if P65_EXTERNAL_BASIC
 .import _provider_pinned
 .export _provider_find
-.endif
 .import _ex_bank, _ex_nth, _mod_delete, _acia_putc, _acia_puts
 .import _acia_put_newline, _print_byte, _con_space, _con_at
 .import mod_state, mod_type, mod_banks, mod_ebank, mod_elo, mod_ehi, mod_crc
 .import mod_last, mod_active, mod_busy, mod_init, load_slot, signature
 .import gate_a, gate_x, gate_y, gate_p, gate_vec, gate_enter, gate_refuse
-.import call_entry, inline_args, end_foreground, _bas_ext_check
+.import call_entry, inline_args, end_foreground
 .importzp os_ptr
 .export map_module, intact, restore_bank, activate
-.export _mod_unload, _mod_unload_id, _mod_unload_all, _mod_info
+.export _mod_unload, _mod_unload_id
 .export _iface_find, _iface_call
 
 STATE_LOADING = 1
@@ -49,8 +39,6 @@ req_protect:  .res 1            ; slot that must not be required, $FF = loading
 req_i:        .res 1
 list_stride:  .res 1
 list_prev:    .res 1
-all_bit:      .res 1            ; XDEL ALL: slot bit and refused slots
-all_refused:  .res 1
 target_low:   .res 1
 target_mid:   .res 1
 target_high:  .res 1
@@ -270,7 +258,6 @@ read_export:
     CLC
     RTS
 
-.if P65_EXTERNAL_BASIC
 ; Resolve a specific module's own filesystem export. A=interface, X=module ID.
 ; Unlike global iface_find, permits that module during its own init. Restores
 ; current mapping on all exits. C=0: X=module ID, A=bank, gate_vec=entry.
@@ -317,7 +304,6 @@ _provider_find:
 @bad_id:
     SEC
     JMP restore_bank
-.endif
 
 ; Check the requirements of req_slot. req_protect=$FF: each must have a
 ; provider. Otherwise none may be provided by slot req_protect. C=1 refused.
@@ -503,11 +489,8 @@ activate:
     JSR intact
     BCS @image
     LDA mod_type,X
-    CMP #P65_TYPE_BASIC_EXT
-    BNE @run_init
-    JSR _bas_ext_check          ; keyword list and conflicts
-    BCS @fail
-@run_init:
+    CMP #P65_TYPE_BASIC_EXT     ; needed the removed ROM BASIC
+    BEQ @image
     LDA $803A
     ORA $803B
     BEQ @ready
@@ -562,13 +545,11 @@ _mod_unload:
     LDA #MOD_ERR_INUSE
     LDY mod_active,X
     BNE unload_refused
-.if P65_EXTERNAL_BASIC
     JSR _provider_pinned
     BCC :+
     LDA #MOD_ERR_INUSE
     BRA unload_refused
 :
-.endif
     STX req_protect
     LDY #MOD_SLOTS-1
 @dependent:
@@ -610,68 +591,6 @@ _mod_unload:
     CLC
     JMP restore_bank
 
-; Unload consumers before providers. Modules that refuse (and the providers
-; they need) stay; C=1 then. Each shutdown is asked at most once.
-_mod_unload_all:
-    STZ all_refused
-@pass:
-    LDY #0
-    LDA #$80
-    STA all_bit
-    LDX #MOD_SLOTS-1
-@slot:
-    LDA all_bit
-    AND all_refused
-    BNE @next
-    PHY
-    JSR _mod_unload
-    PLY
-    BCC @removed
-    CMP #MOD_ERR_SHUTDOWN
-    BNE @next
-    LDA all_bit
-    TSB all_refused
-    BRA @next
-@removed:
-    INY
-@next:
-    LSR all_bit
-    DEX
-    BPL @slot
-    TYA
-    BNE @pass
-.if P65_EXTERNAL_SHELL
-    ; A resident foreground shell is not part of XDEL ALL.
-    LDA mod_current
-    BNE :+
-.endif
-    JSR end_foreground
-.if P65_EXTERNAL_SHELL
-:
-.endif
-    LDX #MOD_SLOTS-1
-    LDA #0
-@left:
-.if P65_EXTERNAL_SHELL
-    TAY
-    TXA
-    INC A
-    CMP mod_current
-    BEQ @current
-    TYA
-.endif
-    ORA mod_state,X
-.if P65_EXTERNAL_SHELL
-    BRA @skip_current
-@current:
-    TYA
-@skip_current:
-.endif
-    DEX
-    BPL @left
-    CMP #1
-    RTS
-
 ; OS_IFACE_FIND: A = ID, Y = minimum version -> C=0, X = module ID,
 ; A = version; C=1, A = MOD_ERR_IFACE.
 _iface_find:
@@ -702,55 +621,3 @@ _iface_call:
     PHX
     LDA #MOD_ERR_IFACE
     JMP gate_refuse
-
-; X = slot: print the interfaces of one module for XINFO.
-_mod_info:
-    STX req_slot
-    STZ req_i
-@export:
-    JSR next_export
-    BCS @requirements
-    LDA #<str_exp
-    LDX #>str_exp
-    JSR print_pair
-    JSR _acia_put_newline
-    INC req_i
-    BRA @export
-@requirements:
-    STZ req_i
-@requirement:
-    JSR next_requirement
-    BCS @end
-    LDA #<str_req
-    LDX #>str_req
-    JSR print_pair
-    JSR _con_at
-    JSR find_entry
-    LDA #'?'
-    BCS :+
-    TXA
-    ADC #'1'
-:
-    JSR _acia_putc
-    JSR _acia_put_newline
-    INC req_i
-    BRA @requirement
-@end:
-    JMP restore_bank
-
-; A/X = label, os_ptr+Y = ID and version. Preserves Y.
-print_pair:
-    PHY
-    JSR _acia_puts
-    PLY
-    LDA (os_ptr),Y
-    JSR _print_byte
-    JSR _con_space
-    INY
-    LDA (os_ptr),Y
-    DEY
-    JMP _print_byte
-
-.segment "RODATA"
-str_exp:    .byte "EXP ",0
-str_req:    .byte "REQ ",0

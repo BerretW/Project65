@@ -1,5 +1,5 @@
 ; VFSTEST.P65 - hardware acceptance of OS_VFS native reading.
-; Writes the fixture to RAM:/VFSFIX, then reads it and SD:/VFSFIX.BIN (copy
+; Writes the fixture to RAM:/VFSFIX, then reads it and EE0:/VFSFIX.BIN (copy
 ; VFSFIX.BIN from the example output to the card) PASSES times each. Every
 ; pass must return exactly FIX_SIZE bytes with CRC-16/XMODEM FIX_CRC and then
 ; end of file; FIX_SIZE and FIX_CRC come from build_examples.py.
@@ -386,9 +386,9 @@ long_name:  .asciiz "RAM:/VFSTEST123"
 ram_file:   .asciiz "VFSFIX"
 ram_name_end:
 ram_path:   .asciiz "RAM:/VFSFIX"
-sd_path:    .asciiz "SD:/VFSFIX.BIN"
+sd_path:    .asciiz "EE0:/VFSFIX.BIN"
 ram_name:   .asciiz "RAM "
-sd_name:    .asciiz "SD "
+sd_name:    .asciiz "EE0"
 dot:        .asciiz "."
 space:      .asciiz " "
 size_label: .asciiz " SIZE "
