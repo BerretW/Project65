@@ -14,6 +14,20 @@ path_clean: .res VFS_PATH_MAX+1,0
 .segment "CODE"
 cwd_init:
     STZ cwd_active
+    LDX #MOD_CTL_STORAGE_QUERY
+    JSR OS_MOD_CONTROL
+    BCS @legacy
+    CMP #1
+    BNE @legacy
+    INC cwd_active
+    LDX #7
+@flash:
+    LDA flash_cwd,X
+    STA cwd,X
+    DEX
+    BPL @flash
+    RTS
+@legacy:
     LDX #5
 @copy:
     LDA default_cwd,X
@@ -294,5 +308,6 @@ dir_request:
 
 .segment "RODATA"
 default_cwd: .asciiz "RAM:/"
+flash_cwd: .asciiz "FLASH:/"
 dir_ok: .asciiz "Done."
 .segment "CODE"
