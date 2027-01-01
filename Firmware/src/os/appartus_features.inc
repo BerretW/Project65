@@ -40,3 +40,8 @@ P65_EXTERNAL_SHELL = 0
 .segment "BSS"
 .endif
 .endmacro
+
+; Development-only native storage selection; ultimately mandatory in all profiles.
+.ifndef P65_NATIVE_FLASH
+P65_NATIVE_FLASH = 0
+.endif
