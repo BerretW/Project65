@@ -5,6 +5,8 @@ on:
       - 'examples/p65/flash*.asm'
       - 'examples/p65/flashfs_media.inc65'
       - 'examples/p65/spi_nor.inc65'
+      - 'Firmware/src/os/appartus_flash*'
+      - 'Firmware/src/os/appartus_spi_nor.inc'
       - 'Firmware/src/kernel_api.inc'
       - 'Firmware/config/p65_bank0.cfg'
       - '.github/workflows/spi-storage.yml'
@@ -13,6 +15,8 @@ on:
       - 'examples/p65/flash*.asm'
       - 'examples/p65/flashfs_media.inc65'
       - 'examples/p65/spi_nor.inc65'
+      - 'Firmware/src/os/appartus_flash*'
+      - 'Firmware/src/os/appartus_spi_nor.inc'
       - 'Firmware/src/kernel_api.inc'
       - 'Firmware/config/p65_bank0.cfg'
       - '.github/workflows/spi-storage.yml'
@@ -30,4 +34,21 @@ jobs:
             ca65 -I Firmware/src examples/p65/$name.asm -o output/spi-check/$name.o
             ld65 -C Firmware/config/p65_bank0.cfg output/spi-check/$name.o -o output/spi-check/$name.bin
             wc -c output/spi-check/$name.bin
+          done
+      - name: Assemble native ROM backend and VFS
+        run: |
+          set -eu
+          for name in appartus_flash appartus_flash_legacy appartus_flash_vfs; do
+            ca65 --cpu 65c02 -I Firmware/src -I Firmware/src/os Firmware/src/os/$name.asm -o output/spi-check/$name.o
+            od65 --dump-segments output/spi-check/$name.o
+          done
+          # Syntax/branch-range checks in both the no-EXRAM and F code paths.
+          for profile in 0 1; do
+            for name in appartus_shell appartus_vfs appartus_jmptbl_ext; do
+              ca65 --cpu 65c02 -I Firmware/src -I Firmware/src/os \
+                -D P65_NATIVE_FLASH=1 -D P65_EXTERNAL_SHELL=$profile \
+                -D P65_EXTERNAL_BASIC=$profile -D P65_ENABLE_EXRAM=$profile \
+                -D P65_ENABLE_VFS=1 -D P65_ENABLE_PACK=1 \
+                Firmware/src/os/$name.asm -o output/spi-check/$name-$profile.o
+            done
           done
