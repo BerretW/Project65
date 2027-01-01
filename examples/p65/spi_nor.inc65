@@ -1,2 +1,0 @@
-; Compatibility include; canonical VIA transport is shared with ROM.
-.include "os/appartus_spi_nor.inc"

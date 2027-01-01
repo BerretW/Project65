@@ -351,7 +351,7 @@ shell_xload:
 .segment "RODATA"
 auto_path: .asciiz "SD:/SYSTEM/AUTOEXEC.BAT"
 auto_root: .asciiz "SD:/AUTOEXEC.BAT"
-auto_flash: .asciiz "FLASH:/AUTOEXEC.BAT"
+auto_flash: .asciiz "EE0:/AUTOEXEC.BAT"
 auto_banner: .asciiz "AUTOEXEC.BAT"
 auto_failed: .asciiz "?AUTOEXEC VFS "
 auto_commands: .byte "XLOAD",0,"XRUN",0,"BASIC",0,"CD",0,"PWD",0,"DIR",0,"STAT",0,"VER",0,"XLIST",0,0

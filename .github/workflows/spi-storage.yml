@@ -3,21 +3,19 @@ on:
   push:
     paths:
       - 'examples/p65/flash*.asm'
-      - 'examples/p65/flashfs_media.inc65'
-      - 'examples/p65/spi_nor.inc65'
       - 'Firmware/src/os/appartus_flash*'
       - 'Firmware/src/os/appartus_spi_nor.inc'
       - 'Firmware/src/kernel_api.inc'
+      - 'Firmware/tests/*native_storage*'
       - 'Firmware/config/p65_bank0.cfg'
       - '.github/workflows/spi-storage.yml'
   pull_request:
     paths:
       - 'examples/p65/flash*.asm'
-      - 'examples/p65/flashfs_media.inc65'
-      - 'examples/p65/spi_nor.inc65'
       - 'Firmware/src/os/appartus_flash*'
       - 'Firmware/src/os/appartus_spi_nor.inc'
       - 'Firmware/src/kernel_api.inc'
+      - 'Firmware/tests/*native_storage*'
       - 'Firmware/config/p65_bank0.cfg'
       - '.github/workflows/spi-storage.yml'
 jobs:
@@ -26,6 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y cc65
+      - name: Emulated 65C02 storage tests
+        run: |
+          python3 -m venv output/venv
+          output/venv/bin/pip install py65==1.2.0
+          output/venv/bin/python Firmware/tests/test_native_storage.py
       - name: Assemble and link SPI storage modules
         run: |
           set -eu

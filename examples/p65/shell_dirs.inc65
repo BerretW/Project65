@@ -20,7 +20,7 @@ cwd_init:
     CMP #1
     BNE @legacy
     INC cwd_active
-    LDX #7
+    LDX #5
 @flash:
     LDA flash_cwd,X
     STA cwd,X
@@ -308,6 +308,6 @@ dir_request:
 
 .segment "RODATA"
 default_cwd: .asciiz "RAM:/"
-flash_cwd: .asciiz "FLASH:/"
+flash_cwd: .asciiz "EE0:/"
 dir_ok: .asciiz "Done."
 .segment "CODE"

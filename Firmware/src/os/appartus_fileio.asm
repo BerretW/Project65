@@ -58,10 +58,18 @@
 .export     _fio_files_open
 .endif
 .export     _fio_rd_open
-.export     _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live
+.export     _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close
+.if .not P65_NATIVE_FLASH
+.export     _fd_live
+.endif
+; Native flash has no SD descriptors, EEn:/ handles live in the flash VFS.
+.if .not P65_NATIVE_FLASH
 .import     _sd_close, _sd_getc, sd_mounted, sd_owner
+.endif
 .if P65_EXTERNAL_BASIC
+.if .not P65_NATIVE_FLASH
 .import _sd_finish, _sd_dir_close
+.endif
 .import _rdw_finish, _rdw_abort, ramw_active
 .import _provider_legacy_close, _provider_legacy_getc, _provider_reset_files
 .export _fd_abort
@@ -168,10 +176,12 @@ _fio_init:
     JSR _provider_reset_files
     JSR _rdw_abort
 .endif
+.if .not P65_NATIVE_FLASH
     LDA sd_owner            ; soft RESET or FORMAT: close a VFS SD session
     BEQ :+
     JSR _sd_close
 :
+.endif
 .if P65_EXTERNAL_BASIC
     ; Retain external descriptors whose ABORT refused, so no handle is lost.
     LDX #FD_MAX-1
@@ -455,6 +465,9 @@ _fd_close:
     BNE :+
     JMP _provider_legacy_close
 :
+.if P65_NATIVE_FLASH
+    BRA fd_close_free
+.else
     CMP #FDT_SD_DIR
     BNE :+
     JSR _fd_live
@@ -484,6 +497,7 @@ _fd_close:
 @keep:
     SEC
     RTS
+.endif
 _fd_abort:
     CMP #FDT_RAM_WRITE
     BNE :+
@@ -493,6 +507,7 @@ _fd_abort:
     JSR _fd_setptr
     BRA fd_close_free
 :
+.if .not P65_NATIVE_FLASH
     CMP #FDT_SD_WRITE
     BNE fd_close_read
     LDA #FDT_SD
@@ -502,6 +517,8 @@ fd_close_read:
     LDA #FDT_SD
 :
 .endif
+.endif
+.if .not P65_NATIVE_FLASH
     CMP #FDT_SD
     BNE fd_close_free
     CPX sd_owner
@@ -511,12 +528,14 @@ fd_close_read:
     BEQ fd_close_free
     SEC
     RTS
+.endif
 fd_close_free:
     LDA #FDT_FREE
     STA (fio_ptr)
     CLC
     RTS
 
+.if .not P65_NATIVE_FLASH
 ; Z=1 if descriptor X still owns the mounted SD session.
 _fd_live:
     LDA sd_mounted
@@ -526,6 +545,7 @@ _fd_live:
 @lost:
     INC A               ; Z=0
     RTS
+.endif
 
 ; ---------------------------------------------------------------------------
 ; _fgetc — Read one byte from fd
@@ -546,11 +566,13 @@ _fgetc:
     BEQ @device
     CMP #FDT_FILE
     BEQ @file
+.if .not P65_NATIVE_FLASH
     CMP #FDT_SD
     BNE @err
     JSR _fd_live
     BNE @err
     JMP _sd_getc
+.endif
 @err:
     SEC
     RTS

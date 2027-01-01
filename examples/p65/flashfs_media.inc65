@@ -1,2 +1,0 @@
-; Compatibility include for older example sources.
-.include "os/appartus_flash_media.inc"

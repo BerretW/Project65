@@ -513,11 +513,10 @@ commands:
     shell_entry "DUMP", _cmd_dump
     .endif
  .if P65_NATIVE_FLASH
-    shell_entry "FLASHDIR", _cmd_sddir
-    shell_entry "FLASHFMT", _cmd_flashfmt
-    shell_entry "FLASHWR", _cmd_flashwr
-.endif
+    shell_entry "EEWR", _cmd_eewr
+.else
     shell_entry "SDDIR", _cmd_sddir
+.endif
 .if !P65_EXTERNAL_BASIC
     shell_entry "SDRUN", _cmd_sdrun
     shell_entry "SDLOAD", _cmd_sdload
@@ -1130,155 +1129,126 @@ _shell_cancelled:
 ; SD commands
 ; ---------------------------------------------------------------------------
 .if P65_NATIVE_FLASH
-.import _flash_format, _sd_create, _sd_replace, _sd_write_block, _sd_finish, _sd_close
+.import _flash_format, _sd_create, _sd_replace, _sd_write_block, _sd_finish
+.import _sd_cleanup, _sd_close, storage_unit
 .segment "BSS"
-flash_wr_path: .res 18
-flash_wr_length: .res 1
-flash_wr_source: .res 2
-flash_wr_left: .res 2
-flash_wr_chunk: .res 1
+ee_src: .res 2
+ee_len: .res 2
 .segment "RODATA"
-flash_fmt_prompt: .asciiz "FORMAT FLASH: ALL FILES LOST. Y = confirm "
-flash_replace_prompt: .asciiz "File exists. Replace? Y = confirm "
+flash_replace_prompt: .asciiz "Replace? (Y/N): "
+ee_root: .byte "/"
 .segment "CODE"
-_cmd_flashfmt:
+; C=0: the next token is EEn: and storage_unit selects it. C=1: line unchanged.
+ee_arg:
+    lda parse_idx
+    pha
     jsr _tok_next
-    jne _shell_bad_args
-    lda #<flash_fmt_prompt
-    ldx #>flash_fmt_prompt
-    jsr _acia_puts
-    jsr _acia_getc
-    jsr _con_upper
-    cmp #'Y'
-    jne _shell_cancelled
-    jsr _flash_format
-    jcs _shell_sd_result
-    jmp _shell_done
-
-; Recovery for blank Flash, no EXRAM or P65 application required.
-; LOAD a binary encoded as Intel HEX to $1800..$5DFF, then
-; FLASHWR NAME.EXT start length (hex). Exact bytes, no transfer padding.
-_cmd_flashwr:
-    ldx parse_idx
-@skip:
-    lda cmd_buf,x
-    jeq _shell_bad_args
-    cmp #' '
-    bne @begin
-    inx
-    bra @skip
-@begin:
-    ldy #0
-    lda #'/'
-    sta flash_wr_path,y
-    iny
-@name:
-    lda cmd_buf,x
-    beq @end
-    cmp #' '
-    beq @end
-    cpy #17
-    jcs _shell_bad_args
-    sta flash_wr_path,y
-    iny
-    inx
-    bra @name
-@end:
-    cpy #2
-    jcc _shell_bad_args
-    sty flash_wr_length
-    lda #0
-    sta flash_wr_path,y
+    plx
+    lda cmd_token
+    cmp #'E'
+    bne @no
+    lda cmd_token+1
+    cmp #'E'
+    bne @no
+    lda cmd_token+3
+    cmp #':'
+    bne @no
+    lda cmd_token+2
+    sec
+    sbc #'0'
+    cmp #5
+    bcs @no
+    sta storage_unit
+    rts
+@no:
     stx parse_idx
-    jsr _hex_arg
-    jcs _shell_bad_args
-    cpx #$18
-    jcc _shell_bad_args
-    sta flash_wr_source
-    stx flash_wr_source+1
-    jsr _hex_arg
-    jcs _shell_bad_args
-    sta flash_wr_left
-    stx flash_wr_left+1
-    ora flash_wr_left+1
-    jeq _shell_bad_args
-    clc
-    lda flash_wr_source
-    adc flash_wr_left
-    tay
-    lda flash_wr_source+1
-    adc flash_wr_left+1
-    jcs _shell_bad_args
-    cmp #$5E
-    bcc @range_ok
-    jne _shell_bad_args
-    cpy #0
-    jne _shell_bad_args
-@range_ok:
-    jsr _tok_next
-    jne _shell_bad_args
-    lda #<flash_wr_path
+    sec
+    rts
+
+ee_dir:
+    lda #<ee_root
     sta os_ptr
-    lda #>flash_wr_path
+    lda #>ee_root
     sta os_ptr+1
-    ldx flash_wr_length
+    ldx #1
+    jsr _sd_list
+ee_result:
+    stz storage_unit        ; other commands use EE0
+    jmp _shell_sd_result
+
+ee_format:
+    lda #<str_fmt_confirm
+    ldx #>str_fmt_confirm
+    jsr shell_confirm
+    bne @cancel
+    jsr _flash_format
+    bcs ee_result
+    stz storage_unit
+    jmp _shell_done
+@cancel:
+    stz storage_unit
+    jmp _shell_cancelled
+
+; Recovery without P65 applications: LOAD the file as Intel HEX to
+; $1800..$5DFF, then EEWR start size NAME (hex). Writes the exact length.
+_cmd_eewr:
+    jsr _hex_arg
+    bcs @bad
+    cpx #$18
+    bcc @bad
+    sta ee_src
+    stx ee_src+1
+    jsr _hex_arg
+    bcs @bad
+    sta ee_len
+    stx ee_len+1
+    ora ee_len+1
+    beq @bad
+    clc
+    lda ee_src
+    adc ee_len
+    tay
+    lda ee_src+1
+    adc ee_len+1
+    bcs @bad
+    cpy #1
+    sbc #0                  ; high byte of the last address
+    cmp #$5E
+    bcs @bad
+    jsr _path_arg
+    bcs @bad
     jsr _sd_create
     bcc @write
-    cmp #8
-    jne _shell_sd_result
+    cmp #8                  ; exists
+    bne @result
     lda #<flash_replace_prompt
     ldx #>flash_replace_prompt
-    jsr _acia_puts
-    jsr _acia_getc
-    jsr _con_upper
-    cmp #'Y'
-    jne _shell_cancelled
+    jsr shell_confirm
+    bne @cancel
     jsr _sd_replace
-    jcs _shell_sd_result
+    bcs @result
 @write:
-    lda flash_wr_left+1
-    bne @full
-    lda flash_wr_left
-    cmp #128
-    bcc @count
-@full:
-    lda #128
-@count:
-    sta flash_wr_chunk
-    tax
-    lda flash_wr_source
+    lda ee_src
     sta os_ptr
-    lda flash_wr_source+1
+    lda ee_src+1
     sta os_ptr+1
+    ldx ee_len
+    ldy ee_len+1
     jsr _sd_write_block
     bcs @abort
-    clc
-    lda flash_wr_source
-    adc flash_wr_chunk
-    sta flash_wr_source
-    bcc :+
-    inc flash_wr_source+1
-:
-    sec
-    lda flash_wr_left
-    sbc flash_wr_chunk
-    sta flash_wr_left
-    lda flash_wr_left+1
-    sbc #0
-    sta flash_wr_left+1
-    ora flash_wr_left
-    bne @write
     jsr _sd_finish
     bcs @abort
     jmp _shell_done
 @abort:
-    pha
-    jsr _sd_close
-    pla
-    sec
+    jsr _sd_cleanup         ; keeps the error in A
+@result:
     jmp _shell_sd_result
-.endif
-
+@cancel:
+    jsr _sd_close
+    jmp _shell_cancelled
+@bad:
+    jmp _shell_bad_args
+.else
 _cmd_sddir:
     JSR _path_arg
     BCC @list
@@ -1294,6 +1264,8 @@ _cmd_sddir:
 @list:
     JSR _sd_list
     BRA _shell_sd_result
+.endif
+
 .if !P65_EXTERNAL_BASIC
 _cmd_sdrun:
     JSR _path_arg
@@ -1338,7 +1310,11 @@ shell_print:
     JMP _shell_loop
 
 _cmd_dir:
-.if P65_EXTERNAL_BASIC .and !P65_EXTERNAL_SHELL
+.if P65_NATIVE_FLASH
+    jsr ee_arg
+    jcc ee_dir
+.endif
+.if P65_EXTERNAL_BASIC .and .not P65_EXTERNAL_SHELL
     LDX parse_idx
     STX copy_start
     JSR _tok_next
@@ -1470,6 +1446,10 @@ _cmd_dump:
 .endif
 
 _cmd_format:
+.if P65_NATIVE_FLASH
+    jsr ee_arg
+    jcc ee_format
+.endif
 .if P65_EXTERNAL_BASIC
     JSR _tok_next
     BEQ @ram
@@ -1484,11 +1464,7 @@ _cmd_format:
 .endif
     LDA #<str_fmt_confirm
     LDX #>str_fmt_confirm
-    JSR _acia_puts
-    JSR _acia_getc
-    JSR _acia_put_newline
-    JSR _con_upper
-    CMP #'Y'
+    JSR shell_confirm
     BNE @cancel
     JSR _fio_init           ; close files that are about to disappear
     JSR _rd_init
@@ -1496,7 +1472,16 @@ _cmd_format:
 @cancel:
     JMP _shell_cancelled
 
-.if P65_EXTERNAL_BASIC .and !P65_EXTERNAL_SHELL
+; A/X = prompt; Z=1 when the answer is Y.
+shell_confirm:
+    JSR _acia_puts
+    JSR _acia_getc
+    JSR _acia_put_newline
+    JSR _con_upper
+    CMP #'Y'
+    RTS
+
+.if P65_EXTERNAL_BASIC .and .not P65_EXTERNAL_SHELL
 .include "appartus_shell_fdc.inc"
 .endif
 
@@ -1872,14 +1857,20 @@ str_rd_fmt:
     .byte "RAMDisk init...",0
 str_help:
 .if P65_EXTERNAL_SHELL
-    .byte "ROM MONITOR: HELP VER DIR SDDIR FREE FORMAT LOAD",13,10
 .if P65_NATIVE_FLASH
-    .byte "FLASHFMT FLASHDIR FLASHWR name addr size",13,10
+    .byte "ROM MONITOR: HELP VER DIR FREE FORMAT LOAD",13,10
+    .byte "DIR/FORMAT EEn: EEWR addr size name",13,10
+.else
+    .byte "ROM MONITOR: HELP VER DIR SDDIR FREE FORMAT LOAD",13,10
 .endif
     .byte "GO BASIC RESET XLOAD XLIST XRUN XDEL XINFO",13,10
     .byte "IRQ XBANK XTEST",13,10,0
 .else
+.if P65_NATIVE_FLASH
+    .byte "HELP VER DIR "
+.else
     .byte "HELP VER DIR SDDIR "
+.endif
 .if !P65_EXTERNAL_BASIC
     .byte "SDRUN SDLOAD SDSAVE "
 .endif
@@ -1892,7 +1883,7 @@ str_help:
 .endif
     .byte "DUMP FORMAT LOAD",13,10
 .if P65_NATIVE_FLASH
-    .byte "FLASHFMT FLASHDIR FLASHWR name addr size",13,10
+    .byte "DIR/FORMAT EEn: EEWR addr size name",13,10
 .endif
 .if P65_ENABLE_EXRAM
     .byte "SAVE <n> <a> <sz> [DATA] DEL RUN GO <addr> BASIC RESET",13,10
@@ -1923,7 +1914,7 @@ str_load_warn:
 str_start:
     .byte "Starting RAM.",0
 
-.if P65_EXTERNAL_BASIC .and !P65_EXTERNAL_SHELL
+.if P65_EXTERNAL_BASIC .and .not P65_EXTERNAL_SHELL
 .include "appartus_copy.inc"
 .endif
 

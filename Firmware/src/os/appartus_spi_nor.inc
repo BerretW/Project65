@@ -1,134 +1,167 @@
-; W25Q64 NOR transport, dedicated VIA /CS0. Shared by FLASHFS.
-; IOPTR points at a 256-byte in-bank page. addr is little-endian 24-bit,
-; page/erase calls require alignment. All calls preserve PORTA, T1 and IRQs.
-.ifndef P65_FLASH_ROM
-P65_FLASH_ROM = 0
-.endif
-.if P65_FLASH_ROM
+; SPI NOR backend on VIA PORTB (PB0 MOSI, PB1 SCK, PB2..PB6 /CS0../CS4,
+; PB7 MISO). Included by appartus_flash_core.inc only. IOPTR points at the
+; RAM buffer, addr is a little-endian 24-bit address. Errors do not return:
+; they jump to fail, which deselects the chip and unwinds to fs_call.
+; 3-byte address parts up to 16 MiB are accepted, P65F1 uses the first 8 MiB.
+; PORTA, T1 and interrupts are never touched.
 .segment "CODE"
-.endif
 SPI_PORT = VIA_BASE
 SPI_DDR = VIA_BASE+2
 SPI_ACR = VIA_BASE+$0B
 IDLE = $7C
-SELECTED = $78
 
+; Select the device given by the request unit (0..4 = /CS0../CS4), identify it
+; and derive the number of 4 KiB sectors from the JEDEC capacity byte.
 nor_init:
+    lda #$04
+    ldx fs_rq+VFS_REQ_UNIT
+    beq @selected
+@shift:
+    asl
+    dex
+    bne @shift
+@selected:
+    eor #IDLE
+    sta selected
     lda SPI_ACR
-    bmi @bad
-    and #$FD
+    bmi @bad                    ; T1 drives PB7, MISO is unusable
+    and #$FD                    ; PORTB must not be latched
     sta SPI_ACR
-    lda #IDLE
-    sta SPI_PORT
-    sta shadow
+    jsr deselect
     lda #$7F
     sta SPI_DDR
-    lda #$AB
-    jsr command
+    lda #$AB                    ; release from deep power-down
+    jsr select_command
+    jsr deselect
+    jsr read_id
     ldx #2
-@again:
-    phx
-    jsr select
-    lda #$9F
-    jsr transfer
-    lda #0
-    jsr transfer
-    cmp #$EF
-    bne @pop
-    lda #0
-    jsr transfer
-    cmp #$40
-    bne @pop
-    lda #0
-    jsr transfer
-    cmp #$17
-    bne @pop
-    jsr deselect
-    plx
+@save:
+    lda id,x
+    sta jedec,x
     dex
-    bne @again
-    jmp nor_wait
-@pop:
-    plx
-    jsr deselect
+    bpl @save
+    jsr read_id                 ; a floating MISO rarely repeats itself
+    ldx #2
+@compare:
+    lda id,x
+    cmp jedec,x
+    bne @bad
+    dex
+    bpl @compare
+    lda id
+    ldx #3
+@vendor:
+    cmp vendors,x
+    beq @known
+    dex
+    bpl @vendor
 @bad:
-    lda #VFS_ERR_MEDIA
+    jmp e_media
+@known:
+    lda id+2                    ; $11 = 128 KiB .. $18 = 16 MiB
     sec
-    rts
-
-command:
-    pha
-    jsr select
-    pla
-    jsr transfer
-    jmp deselect
-nor_status:
-    jsr select
-    lda #5
-    jsr transfer
-    lda #0
-    jsr transfer
-    pha
-    jsr deselect
-    pla
-    rts
+    sbc #$11
+    cmp #8
+    bcs @bad
+    tax
+    lda #32
+    sta limit
+    stz limit+1
+    inx
+@size:
+    dex
+    beq @clamp
+    asl limit
+    rol limit+1
+    bra @size
+@clamp:
+    lda limit+1
+    cmp #8
+    bcc nor_wait
+    lda #8
+    sta limit+1
+    stz limit
+; Bounded busy wait: more than 400 ms even at 8 MHz.
 nor_wait:
-    ; bounded > 400 ms even at 8 MHz with the slow SPI transfer.
     stz poll
     lda #32
     sta poll+1
 @loop:
     jsr nor_status
     and #1
-    beq @ok
+    beq @ready
     dec poll
     bne @loop
     dec poll+1
     bne @loop
-    jmp nor_error
-@ok:
-    clc
+    jmp e_io
+@ready:
     rts
+vendors: .byte $EF, $C8, $C2, $20   ; Winbond, GigaDevice, Macronix, XMC
+
+read_id:
+    lda #$9F
+    jsr select_command
+    ldx #0
+@byte:
+    jsr transfer
+    sta id,x
+    inx
+    cpx #3
+    bne @byte
+    jmp deselect
+
+nor_status:
+    lda #5
+    jsr select_command
+    jsr transfer
+    tax
+    jsr deselect
+    txa
+    rts
+
 nor_enable:
     jsr nor_wait
-    bcs @end
     jsr nor_status
-    and #$1C
-    bne @protected
+    and #$1C                    ; block protection bits
+    beq :+
+    jmp e_readonly
+:
     lda #6
-    jsr command
+    jsr select_command
+    jsr deselect
     jsr nor_status
     and #3
     cmp #2
-    jne nor_error
-    clc
-@end:
+    beq :+
+    jmp e_io
+:
     rts
-@protected:
-    lda #VFS_ERR_READ_ONLY
-    sec
-    rts
-nor_error:
-    lda #VFS_ERR_IO
-    sec
-    rts
-nor_address:
+
+; A = command; leaves the chip selected.
+select_command:
+    pha
+    lda selected
+    jsr port_write
+    pla
+    jmp transfer
+
+nor_command:
+    jsr select_command
     lda addr+2
     jsr transfer
     lda addr+1
     jsr transfer
     lda addr
     jmp transfer
-nor_read_begin:
-    jsr select
+
+; A = length (0 = 256) to (IOPTR).
+nor_read:
+    sta length_left
     lda #3
-    jsr transfer
-    jmp nor_address
-nor_read_page:
-    jsr nor_read_begin
+    jsr nor_command
     ldx #0
-@loop:
-    lda #0
+@byte:
     jsr transfer
     pha
     txa
@@ -136,150 +169,122 @@ nor_read_page:
     pla
     sta (IOPTR),y
     inx
-    bne @loop
-    jsr deselect
-    clc
-    rts
-nor_verify_page:
-    jsr nor_read_begin
-    ldx #0
-@loop:
-    lda #0
-    jsr transfer
-    pha
-    txa
-    tay
-    pla
-    cmp (IOPTR),y
-    bne @bad
-    inx
-    bne @loop
-    jsr deselect
-    clc
-    rts
-@bad:
-    jsr deselect
-    jmp nor_error
-nor_program_page:
-    lda addr
-    jne nor_error
+    cpx length_left
+    bne @byte
+    jmp deselect
+
+; Program one page from (IOPTR) and read it back.
+nor_program:
     jsr nor_enable
-    bcs @end
-    jsr select
     lda #2
-    jsr transfer
-    jsr nor_address
+    jsr nor_command
     ldx #0
-@loop:
+@byte:
     txa
     tay
     lda (IOPTR),y
     jsr transfer
     inx
-    bne @loop
+    bne @byte
     jsr deselect
-    jsr nor_wait
-    bcs @end
-    jsr nor_status
-    and #2
-    jne nor_error
-    jmp nor_verify_page
-@end:
-    rts
+    stz blank
+    lda #1
+    bra nor_check
+
+; Erase one 4 KiB sector and verify all of it reads back erased.
 nor_erase:
-    lda addr
-    jne nor_error
-    lda addr+1
-    and #$0F
-    jne nor_error
     jsr nor_enable
-    bcs @end
-    jsr select
     lda #$20
-    jsr transfer
-    jsr nor_address
+    jsr nor_command
     jsr deselect
-    jsr nor_wait
-    bcs @end
-    ; verify all 4096 erased bytes, not just status bits
-    jsr nor_read_begin
+    lda #$80
+    sta blank
     lda #16
+; A = pages to compare with (IOPTR), or with $FF when blank is set.
+nor_check:
     sta pages
-@page:
+    jsr nor_wait
+    lda #3
+    jsr nor_command
     ldx #0
 @byte:
-    lda #0
     jsr transfer
+    bit blank
+    bmi @erased
+    pha
+    txa
+    tay
+    pla
+    cmp (IOPTR),y
+    bne check_bad
+    beq @next
+@erased:
     cmp #$FF
-    bne @bad
+    bne check_bad
+@next:
     inx
     bne @byte
     dec pages
-    bne @page
-    jsr deselect
-    clc
-@end:
-    rts
-@bad:
-    jsr deselect
-    jmp nor_error
-
-select:
-    LDA #SELECTED
-    BRA port_write
+    bne @byte
 deselect:
-    LDA #IDLE
+    lda #IDLE
 port_write:
-    STA shadow
-    STA SPI_PORT
-    RTS
+    sta shadow
+    sta SPI_PORT
+    rts
+check_bad:
+    jmp e_io
 
 ; Full duplex, MSB first, CPOL=0/CPHA=0.
 ; Input A, output A, preserves X. Y and flags clobbered.
 ; Never read-modify-write ORB: MISO is a live input.
 transfer:
-    STA tx
-    STZ rx
-    LDY #8
+    sta tx
+    stz rx
+    ldy #8
 @bit:
-    LDA shadow
-    AND #$FC
-    ASL tx
-    BCC @zero
-    ORA #1
+    lda shadow
+    and #$FC
+    asl tx
+    bcc @zero
+    ora #1
 @zero:
-    STA shadow
-    STA SPI_PORT           ; MOSI stable, SCK low
-    NOP
-    NOP
-    ORA #2
-    STA SPI_PORT           ; rising edge
-    NOP                    ; extra settling for MOSFET translators
-    NOP
-    NOP
-    NOP
-    CLC
-    BIT SPI_PORT           ; sample MISO via N
-    BPL @sampled
-    SEC
+    sta shadow
+    sta SPI_PORT                ; MOSI stable, SCK low
+    nop
+    nop
+    ora #2
+    sta SPI_PORT                ; rising edge
+    nop                         ; extra settling for MOSFET translators
+    nop
+    nop
+    nop
+    clc
+    bit SPI_PORT                ; sample MISO via N
+    bpl @sampled
+    sec
 @sampled:
-    ROL rx
-    LDA shadow
-    STA SPI_PORT           ; falling edge
-    NOP
-    NOP
-    DEY
-    BNE @bit
-    LDA rx
-    RTS
+    rol rx
+    lda shadow
+    sta SPI_PORT                ; falling edge
+    nop
+    nop
+    dey
+    bne @bit
+    lda rx
+    rts
 
-
-.if P65_FLASH_ROM
-.segment "BSS"
-.endif
+.segment FS_BSS
 shadow: .res 1
+selected: .res 1
 tx: .res 1
 rx: .res 1
 poll: .res 2
 pages: .res 1
+blank: .res 1
+length_left: .res 1
 addr: .res 3
+id: .res 3
+jedec: .res 3
+limit: .res 2
+.segment "CODE"

@@ -25,17 +25,25 @@ _vfs:
 .if P65_ENABLE_VFS
 .importzp os_ptr, rd_dst, rd_size_lo, rd_size_hi, fd_tmp, fio_ptr
 .import _fd_alloc, _fd_file, _fd_setptr, _fd_user, _fd_close, _fd_live, _fgetc
+.if .not P65_NATIVE_FLASH
 .import _sd_open, sd_owner, sd_fat
+.endif
 .if P65_EXTERNAL_BASIC
 .import _rdw_open, _rdw_write, _rd_dir_next, _rd_check, _rd_name_valid
 .import _rd_find, _rd_del
 .importzp MSG_BUSY, MSG_NOTFOUND
-.import _sd_readdir
 .if P65_EXTERNAL_SHELL
-.import _sd_stat, _sd_dir_close, _sd_rename, _rd_rename, _sd_seek, _sd_dir_change
+.import _rd_rename
 .importzp rd_idx
 .endif
-.import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written, _fd_abort
+.import _fd_abort
+.if .not P65_NATIVE_FLASH
+.import _sd_readdir
+.if P65_EXTERNAL_SHELL
+.import _sd_stat, _sd_dir_close, _sd_rename, _sd_seek, _sd_dir_change
+.endif
+.import _sd_create, _sd_replace, _sd_delete, _sd_close, _sd_write_block, sd_written
+.endif
 .endif
 .endif
 .if (.not P65_ENABLE_VFS) .and P65_ENABLE_EXRAM
@@ -166,6 +174,7 @@ fail:
     SEC
     RTS
 
+.if .not P65_NATIVE_FLASH
 ; A = _sd_open error. Code 5 is refined by the diagnostic byte of the card.
 sd_error:
     CMP #5
@@ -187,6 +196,7 @@ sd_error:
 @found:
     LDA sd_errors+1,X
     BRA fail
+.endif
 
 vfs_close:
     LDX vfs_hdr
@@ -258,8 +268,10 @@ vfs_delete:
     BEQ to_popen_a
     JMP fail
 @native:
+.if .not P65_NATIVE_FLASH
     CMP #VOL_SD
     BEQ @sd
+.endif
     JSR _rd_find
     BCS @ram_error
     JSR _rd_del
@@ -274,14 +286,18 @@ vfs_delete:
     LDA #VFS_ERR_CORRUPT
 @error:
     JMP fail
+.if .not P65_NATIVE_FLASH
 @sd:
     JSR sd_begin
     JSR _sd_delete
     BCS to_sderr_a
+.endif
 @ok:
     JMP pv_ok
+.if .not P65_NATIVE_FLASH
 to_sderr_a:
     JMP sd_error
+.endif
 .endif
 vfs_source_path:
 .if P65_EXTERNAL_BASIC
@@ -316,8 +332,10 @@ vfs_open_path:
     .else
     BCS ebusy
     .endif
+.if .not P65_NATIVE_FLASH
     TAX
-    BNE @sd
+    BNE @sd                     ; native flash: only RAM:/ reaches here
+.endif
 .if P65_EXTERNAL_BASIC
     LDA vfs_hdr+VFS_REQ_FLAGS
     CMP #VFS_OPEN_READ
@@ -335,6 +353,7 @@ vfs_open_path:
 .else
     BCS fail
 .endif
+.if .not P65_NATIVE_FLASH
     BRA @opened
 @sd:
 .if P65_EXTERNAL_BASIC
@@ -381,6 +400,7 @@ vfs_open_path:
     JSR _fd_setptr
     LDA #FDT_SD
     STA (fio_ptr)
+.endif
 .endif
 @opened:
 vfs_opened:
@@ -442,14 +462,18 @@ vfs_rename:
 @native:
     CMP rename_vol
     BNE @bad
+.if .not P65_NATIVE_FLASH
     CMP #VOL_SD
     BEQ @sd
+.endif
     JMP _rd_rename
+.if .not P65_NATIVE_FLASH
 @sd:
     JSR sd_begin
     JSR _sd_rename
     jcs sd_error
     JMP pv_ok
+.endif
 @bad:
     LDA #VFS_ERR_INVALID
 @error:
@@ -503,14 +527,18 @@ vfs_stat:
     CMP #VFS_ERR_VOLUME
     BEQ to_popen_b
     JMP fail
+.if .not P65_NATIVE_FLASH
 @sderr:
     JMP sd_error
+.endif
 @native:
     PHA
     JSR clear_dirent
     PLA
+.if .not P65_NATIVE_FLASH
     CMP #VOL_SD
     BEQ @sd
+.endif
     LDA vfs_len
     BEQ @ram_root
     JSR _rd_find
@@ -530,6 +558,7 @@ vfs_stat:
     LDA #VFS_ERR_CORRUPT
 :
     JMP fail
+.if .not P65_NATIVE_FLASH
 @sd:
     JSR sd_begin
     CPX #1
@@ -539,13 +568,16 @@ vfs_stat:
     BCS @sderr
     JSR _sd_dir_close
     BCS @sderr
+.endif
 @root:
     LDA #VFS_ATTR_DIR
     STA (rd_dst)
+.if .not P65_NATIVE_FLASH
     BRA stat_ok
 @file:
     JSR _sd_stat
     BCS @sderr
+.endif
 stat_ok:
     JSR load_buffer
     LDY #VFS_DIRENT_LEN
@@ -571,6 +603,7 @@ stat_ok:
     LDA #VFS_ERR_IO
     JMP fail
 .endif
+.if .not P65_NATIVE_FLASH
 .segment "RODATA"
 ; FatFs result of the failed operation, or $40 + _sd_open error.
 sd_errors:
@@ -590,6 +623,7 @@ sd_errors:
     .byte $41, VFS_ERR_VOLUME       ; no SD card interface
     .byte $43, VFS_ERR_BUSY
 sd_errors_end:
+.endif
 
 .segment "CODE"
 
@@ -604,6 +638,9 @@ vfs_seek:
     CMP #FDT_PROVIDER
     BEQ to_transfer
     CMP #FDT_FILE
+.if P65_NATIVE_FLASH
+    BNE @badf
+.else
     BEQ @ram
     CMP #FDT_SD
     BNE @badf
@@ -618,6 +655,7 @@ vfs_seek:
 :
     JMP _sd_seek
 @ram:
+.endif
     LDY #VFS_REQ_OFFSET+2
     LDA (os_ptr),Y
     INY
@@ -680,21 +718,30 @@ vfs_transfer:
     BNE :+
     CMP #FDT_RAM_DIR
     BEQ @buffer
+.if .not P65_NATIVE_FLASH
     CMP #FDT_SD_DIR
     BNE @badf
     BRA @live
+.else
+    BRA @badf
+.endif
 :
     CPY #VFS_OP_WRITE
     BNE @reading
     CMP #FDT_RAM_WRITE
     BEQ @buffer
+.if .not P65_NATIVE_FLASH
     CMP #FDT_SD_WRITE
     BNE @badf
     BRA @live
+.else
+    BRA @badf
+.endif
 @reading:
 .endif
     CMP #FDT_FILE
     BEQ @buffer
+.if .not P65_NATIVE_FLASH
     CMP #FDT_SD
     BNE @badf
 .if P65_EXTERNAL_BASIC
@@ -702,6 +749,7 @@ vfs_transfer:
 .endif
     JSR _fd_live                ; the session may have been lost
     BEQ @buffer
+.endif
 @badf:
     LDA #VFS_ERR_BADF
 .if P65_EXTERNAL_BASIC
@@ -744,10 +792,14 @@ vfs_transfer:
 :
     CMP #VFS_OP_WRITE
     BNE :+
+.if .not P65_NATIVE_FLASH
     LDA (fio_ptr)
     CMP #FDT_RAM_WRITE
     BEQ @ram_write
     BRA @write
+.else
+    BRA @ram_write              ; only RAM:/ writers exist
+.endif
 :
 
 .endif
@@ -784,6 +836,7 @@ vfs_transfer:
 @ram_failed:
     JSR reset_remaining
     BRA @end
+.if .not P65_NATIVE_FLASH
 @write:
     LDA rd_size_hi
     BNE @full_block
@@ -819,6 +872,7 @@ vfs_transfer:
     PLP
     BCC @write
     LDA #VFS_ERR_IO
+.endif
 .endif
 @end:
     TAX
@@ -867,12 +921,14 @@ load_ptr:
     STA os_ptr+1
     RTS
 
+.if .not P65_NATIVE_FLASH
 ; Start an SD operation: clear the diagnostic, X = path length.
 sd_begin:
     LDA #$FF
     STA sd_fat
     LDX vfs_len
     RTS
+.endif
 
 ; rd_size = the requested count. Keeps A.
 reset_remaining:
@@ -893,9 +949,11 @@ clear_dirent:
     RTS
 
 ; Descriptor fd_tmp becomes type Y; the SD variant also owns the session.
+.if .not P65_NATIVE_FLASH
 fd_claim_sd:
     LDX fd_tmp
     STX sd_owner
+.endif
 fd_claim:
     LDX fd_tmp
     JSR _fd_setptr
@@ -915,6 +973,9 @@ vfs_directory_change:
     jeq provider_open
     JMP fail
 @native:
+.if P65_NATIVE_FLASH
+    JMP eunsupported_op
+.else
     CMP #VOL_SD
     jne eunsupported_op
     JSR sd_begin
@@ -924,6 +985,7 @@ vfs_directory_change:
     JSR _sd_dir_change
     jcs sd_error
     JMP pv_ok
+.endif
 .endif
 
 .segment "RODATA"
@@ -1002,23 +1064,15 @@ _vfs_path:
     RTS
 @end:
     STY vfs_len
- .if P65_NATIVE_FLASH
-    LDX #9                     ; explicit FLASH:/ (SD:/ is legacy alias)
-    JSR prefix
-    BCS @storage
-.endif
     LDX #0
-    JSR prefix                  ; "SD:/"
+    JSR prefix                  ; "SD:/", native flash: "EE0:/" (XLOAD only)
     BCC @ram
-.if P65_NATIVE_FLASH
-@storage:
-.endif
     DEY                         ; keep the slash
     JSR strip
     LDA #VOL_SD
     BRA @done
 @ram:
-    LDX #4
+    LDX #ram_prefix-prefixes
     JSR prefix                  ; "RAM:/"
     BCC @legacy
     JSR strip
@@ -1110,8 +1164,11 @@ strip:
     RTS
 
 .segment "RODATA"
-prefixes: .byte "SD:/RAM:/"
+prefixes:
 .if P65_NATIVE_FLASH
-    .byte "FLASH:/"
+    .byte "EE0:/"
+.else
+    .byte "SD:/"
 .endif
+ram_prefix: .byte "RAM:/"
 .endif
