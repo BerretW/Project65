@@ -372,7 +372,7 @@ ca65 --cpu 65c02 -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% -D P65_ENABLE_EXRAM=
 if errorlevel 1 ( echo CHYBA: ca65 appartus_basic.asm & goto :build_failed )
 
 if "%P65_ENABLE_EXRAM%"=="1" (
-    ca65 --cpu 65c02 os\appartus_exram.asm -o "%WORK%\appartus_exram.o" -l "%WORK%\appartus_exram.lst"
+    ca65 --cpu 65c02 -D P65_NATIVE_FLASH=%P65_NATIVE_FLASH% -D P65_ENABLE_EXRAM=1 os\appartus_exram.asm -o "%WORK%\appartus_exram.o" -l "%WORK%\appartus_exram.lst"
     if errorlevel 1 ( echo CHYBA: ca65 appartus_exram.asm & goto :build_failed )
     ca65 --cpu 65c02 -D P65_NATIVE_FLASH=%P65_NATIVE_FLASH% -D P65_EXTERNAL_SHELL=%P65_EXTERNAL_SHELL% -D P65_EXTERNAL_BASIC=%P65_EXTERNAL_BASIC% os\appartus_p65.asm -o "%WORK%\appartus_p65.o" -l "%WORK%\appartus_p65.lst"
     if errorlevel 1 ( echo CHYBA: ca65 appartus_p65.asm & goto :build_failed )

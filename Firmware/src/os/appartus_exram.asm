@@ -1,6 +1,7 @@
 .setcpu "65C02"
+.include "appartus_features.inc"
 
-.export _ex_select, _ex_bank, _ex_probe, _ex_test, _ex_call, _ex_get
+.export _ex_select, _ex_bank, _ex_probe, _ex_call, _ex_get
 .export _ex_read, _ex_write, _ex_info, _ex_count
 .export _ex_alloc, _ex_free, _ex_claim, _ex_owned, _ex_copy
 .export _ex_release, _ex_nth, _ex_used, _ex_owners
@@ -407,6 +408,8 @@ _ex_probe:
     CMP #1                      ; C=1 when detected
     RTS
 
+.if P65_ROM_DIAG
+.export _ex_test
 ; Destructive passes distinguish data bits, window address bits and bank bits.
 _ex_test:
     JSR _ex_probe
@@ -471,3 +474,4 @@ _ex_test:
     JSR _ex_select
     PLP
     RTS
+.endif

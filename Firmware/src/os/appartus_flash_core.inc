@@ -216,13 +216,17 @@ ok:
     rts
 
 ; Handle operations require an open handle and descriptor 1.
-need_handle:
-    lda active
-    beq e_badf
+need_type:                      ; X = required state of the handle
+    jsr need_handle
+    cpx active
+    bne e_badf
+    rts
+need_handle:                    ; returns the state in A
     lda fs_rq+VFS_REQ_FD
     cmp #1
     bne e_badf
     lda active
+    beq e_badf
     rts
 
 ; Path operations require no open handle and a mounted volume.
@@ -253,7 +257,7 @@ parse_name:
     sec
     sbc #2
     cmp #$7D
-    bcs e_invalid
+    bcs @bad
     ldx #16
 @clear:
     stz filename,x
@@ -448,6 +452,8 @@ check_slot:
     sec
     rts
 magic: .byte "P65F",1
+no_directory:
+    jmp e_corrupt
 
 ; Pick the newest valid directory and rebuild the sector bitmap.
 mount_fs:
@@ -476,9 +482,7 @@ mount_fs:
     bpl build_map
 @use_first:
     lda valid
-    bne :+
-    jmp e_corrupt
-:
+    beq no_directory
     stz slot
     lda first_generation
     sta generation
@@ -606,11 +610,8 @@ commit:
 @page:
     lda formatting
     beq @copy
-    ldx #0
-@zero:
-    stz page,x
-    inx
-    bne @zero
+    lda #0
+    jsr fill_page
     bra @write
 @copy:
     lda slot
@@ -665,8 +666,9 @@ commit:
     jmp nor_program
 
 clear_page:
-    ldx #0
     lda #$FF
+fill_page:
+    ldx #0
 @loop:
     sta page,x
     inx
@@ -940,11 +942,8 @@ at_end:                         ; C=1 if position >= length
 
 ; One page read cache, invalidated by seek.
 op_read:
-    jsr need_handle
-    cmp #1
-    beq :+
-    jmp e_badf
-:
+    ldx #1
+    jsr need_type
     jsr transfer_args
 @loop:
     jsr has_count
@@ -972,11 +971,8 @@ op_read:
     jmp ok
 
 op_seek:
-    jsr need_handle
-    cmp #1
-    beq :+
-    jmp e_badf
-:
+    ldx #1
+    jsr need_type
     lda fs_rq+VFS_REQ_FLAGS
     ora fs_rq+VFS_REQ_OFFSET+3
     bne @bad
@@ -999,15 +995,11 @@ op_seek:
     jmp e_invalid
 
 op_write:
-    jsr need_handle
-    cmp #2
-    beq :+
-    jmp e_badf
-:
+    ldx #2
+    jsr need_type
     jsr transfer_args
     lda failed
-    beq @loop
-    jmp fail
+    bne write_failed
 @loop:
     jsr has_count
     beq @done
@@ -1027,6 +1019,8 @@ op_write:
     bra @loop
 @done:
     jmp ok
+write_failed:
+    jmp fail
 flush_page:
     jsr file_addr
     lda addr+1
@@ -1043,18 +1037,12 @@ op_close:
     cmp #2
     bne close_ok
     lda failed
-    beq :+
-    jmp fail
-:
+    bne write_failed
     lda position
     beq :+
     jsr flush_page
 :
-    ldx #31
-@zero:
-    stz entry,x
-    dex
-    bpl @zero
+    jsr clear_entry
     ldx #16
 @name:
     lda filename,x
@@ -1080,12 +1068,17 @@ close_ok:
     jmp ok
 
 ; DELETE and RENAME are directory-only copy-on-write updates.
+clear_entry:
+    ldx #31
+@zero:
+    stz entry,x
+    dex
+    bpl @zero
+    rts
 op_mutate:
     jsr prepare
     lda fs_rq+VFS_REQ_FLAGS
-    beq :+
-    jmp e_invalid
-:
+    jne e_invalid
     jsr parse_name
     jsr lookup
     bcc :+
@@ -1094,11 +1087,7 @@ op_mutate:
     lda operation
     cmp #VFS_OP_DELETE
     bne @rename
-    ldx #31
-@zero:
-    stz entry,x
-    dex
-    bpl @zero
+    jsr clear_entry
     bra @publish
 @rename:
     lda index
@@ -1138,9 +1127,7 @@ op_mutate:
 op_opendir:
     jsr prepare
     jsr is_root
-    beq :+
-    jmp e_notfound
-:
+    bne not_found
     stz index
     stz dir_index
     lda #3
@@ -1161,13 +1148,11 @@ op_stat:
     jsr parse_name
     jsr lookup
     bcc emit_dirent
+not_found:
     jmp e_notfound
 op_readdir:
-    jsr need_handle
-    cmp #3
-    beq :+
-    jmp e_badf
-:
+    ldx #3
+    jsr need_type
     jsr dirent_args
 @loop:
     lda dir_index

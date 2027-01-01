@@ -2,7 +2,7 @@
 """Prepare a raw file for the ROM recovery monitor (no P65 driver required).
 
 Send the generated Intel HEX as ASCII after LOAD, then enter the printed
-FLASHWR command. The first format is deliberately a separate manual command.
+EEWR command. The first format is deliberately a separate manual command.
 """
 import argparse
 from pathlib import Path
@@ -24,7 +24,7 @@ def prepare(source: Path, destination: Path, name: str | None = None) -> str:
     if not 0 < len(data) <= END - START:
         raise ValueError("recovery upload must be 1..17920 bytes; use shell RECV for larger files")
     destination.write_bytes(("\r\n".join(bin_to_ihex(data, START)) + "\r\n").encode("ascii"))
-    return f"FLASHWR {name} {START:04X} {len(data):04X}"
+    return f"EEWR {START:04X} {len(data):04X} {name}"
 
 
 def main():

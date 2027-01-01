@@ -509,7 +509,7 @@ commands:
 .if P65_SHELL_PACK
     shell_entry "PACK", _cmd_pack
 .endif
-    .if !P65_EXTERNAL_SHELL
+    .if P65_ROM_DIAG .and .not P65_EXTERNAL_SHELL
     shell_entry "DUMP", _cmd_dump
     .endif
  .if P65_NATIVE_FLASH
@@ -517,7 +517,7 @@ commands:
 .else
     shell_entry "SDDIR", _cmd_sddir
 .endif
-.if !P65_EXTERNAL_BASIC
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_BASIC
     shell_entry "SDRUN", _cmd_sdrun
     shell_entry "SDLOAD", _cmd_sdload
     shell_entry "SDSAVE", _cmd_sdsave
@@ -548,8 +548,10 @@ commands:
     shell_entry "XRUN", _cmd_xrun
     shell_entry "XDEL", _cmd_xdel
     shell_entry "XINFO", _cmd_xinfo
+    .if P65_ROM_DIAG
     shell_entry "XTEST", _cmd_xtest
-    .if !P65_EXTERNAL_SHELL
+    .endif
+    .if P65_ROM_DIAG .and .not P65_EXTERNAL_SHELL
     shell_entry "XMAP", _cmd_xmap
     .endif
     shell_entry "XLIST", _cmd_xlist
@@ -599,7 +601,7 @@ irq_ok_msg:    .asciiz "IRQ OK"
 .endif
 
 .if P65_ENABLE_EXRAM
-.if !P65_EXTERNAL_SHELL
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_SHELL
 ; Read-only apart from the probe, which restores what it touches.
 _cmd_xmap:
     JSR _ex_probe
@@ -841,6 +843,7 @@ xs_report:
 xs_print:
     JMP shell_print
 
+.if P65_ROM_DIAG
 _cmd_xtest:
     JSR _ex_used            ; the test would destroy the owner's data
     BCS @used
@@ -866,6 +869,7 @@ _cmd_xtest:
     LDA #<str_xused
     LDX #>str_xused
     BRA xs_print
+.endif
 
 _cmd_xlist:
     JSR _ex_probe
@@ -1266,7 +1270,7 @@ _cmd_sddir:
     BRA _shell_sd_result
 .endif
 
-.if !P65_EXTERNAL_BASIC
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_BASIC
 _cmd_sdrun:
     JSR _path_arg
     BCS _shell_sd_bad_path
@@ -1353,7 +1357,7 @@ _cmd_pack:
     JMP _shell_reply
 .endif
 
-.if !P65_EXTERNAL_SHELL
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_SHELL
 ; DUMP start end, inclusive; only internal RAM and ROM are read.
 _cmd_dump:
     JSR _hex_arg
@@ -1801,15 +1805,17 @@ _hex_arg:
     RTS
 
 .segment "BSS"
-.if !P65_EXTERNAL_SHELL
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_SHELL
 dump_last:  .res 1
 .endif          ; index of the last byte in the current row
 
 .segment "RODATA"
 
 .if P65_ENABLE_EXRAM
+.if P65_ROM_DIAG
 str_xtest:  .byte "ERASE ALL EXRAM? Y/N",0
 str_xused:  .byte "?EXRAM IN USE",0
+.endif
 str_p65_legacy:   .byte "?OLD P65 (V1)",0
 str_p65_slots:    .byte "?NO FREE SLOT",0
 str_p65_banks:    .byte "?NOT ENOUGH BANKS",0
@@ -1828,7 +1834,7 @@ xs_load_errors:   .word str_p65_legacy, str_p65_slots, str_p65_banks
                   .word str_p65_conflict, str_p65_depend, str_p65_init
 xs_types:   .byte "APP DRV LIB EXT SVC "
 xs_all:     .byte "ALL",0
-.if !P65_EXTERNAL_SHELL
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_SHELL
 xm_text:
 xm_exram:   .byte "EXRAM: ",0
 xm_none:    .byte "0",0
@@ -1864,14 +1870,18 @@ str_help:
     .byte "ROM MONITOR: HELP VER DIR SDDIR FREE FORMAT LOAD",13,10
 .endif
     .byte "GO BASIC RESET XLOAD XLIST XRUN XDEL XINFO",13,10
+.if P65_ROM_DIAG
     .byte "IRQ XBANK XTEST",13,10,0
+.else
+    .byte "IRQ XBANK",13,10,0
+.endif
 .else
 .if P65_NATIVE_FLASH
     .byte "HELP VER DIR "
 .else
     .byte "HELP VER DIR SDDIR "
 .endif
-.if !P65_EXTERNAL_BASIC
+.if P65_ROM_DIAG .and .not P65_EXTERNAL_BASIC
     .byte "SDRUN SDLOAD SDSAVE "
 .endif
     .byte "FREE "
@@ -1881,7 +1891,10 @@ str_help:
 .if P65_SHELL_PACK
     .byte "PACK "
 .endif
-    .byte "DUMP FORMAT LOAD",13,10
+.if P65_ROM_DIAG
+    .byte "DUMP "
+.endif
+    .byte "FORMAT LOAD",13,10
 .if P65_NATIVE_FLASH
     .byte "DIR/FORMAT EEn: EEWR addr size name",13,10
 .endif
@@ -1898,7 +1911,11 @@ str_help:
 .if P65_EXTERNAL_BASIC
     .byte "FDCINFO FORMAT FD0: 360K|720K|1200K|1440K",13,10
 .endif
+.if P65_ROM_DIAG
     .byte "XBANK 0-31 XTEST XMAP",13,10
+.else
+    .byte "XBANK 0-31",13,10
+.endif
 .endif
     .byte 0
 .endif

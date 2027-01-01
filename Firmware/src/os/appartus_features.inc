@@ -45,3 +45,8 @@ P65_EXTERNAL_SHELL = 0
 .ifndef P65_NATIVE_FLASH
 P65_NATIVE_FLASH = 0
 .endif
+
+; The native storage core takes the ROM space of the EXRAM profiles' monitor
+; diagnostics DUMP, XMAP, XTEST (use EXRTEST.P65) and of the SDRUN/SDLOAD/SDSAVE
+; shortcuts (use the same BASIC statements). Profile A has room and keeps them.
+P65_ROM_DIAG = (.not P65_NATIVE_FLASH) .or (.not P65_ENABLE_EXRAM)

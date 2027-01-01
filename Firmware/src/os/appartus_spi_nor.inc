@@ -13,14 +13,8 @@ IDLE = $7C
 ; Select the device given by the request unit (0..4 = /CS0../CS4), identify it
 ; and derive the number of 4 KiB sectors from the JEDEC capacity byte.
 nor_init:
-    lda #$04
     ldx fs_rq+VFS_REQ_UNIT
-    beq @selected
-@shift:
-    asl
-    dex
-    bne @shift
-@selected:
+    lda bits+2,x                ; PB2..PB6
     eor #IDLE
     sta selected
     lda SPI_ACR
@@ -33,21 +27,7 @@ nor_init:
     lda #$AB                    ; release from deep power-down
     jsr select_command
     jsr deselect
-    jsr read_id
-    ldx #2
-@save:
-    lda id,x
-    sta jedec,x
-    dex
-    bpl @save
-    jsr read_id                 ; a floating MISO rarely repeats itself
-    ldx #2
-@compare:
-    lda id,x
-    cmp jedec,x
-    bne @bad
-    dex
-    bpl @compare
+    jsr read_id                 ; a floating MISO fails the vendor check
     lda id
     ldx #3
 @vendor:
@@ -163,10 +143,8 @@ nor_read:
     ldx #0
 @byte:
     jsr transfer
-    pha
-    txa
-    tay
-    pla
+    phx
+    ply
     sta (IOPTR),y
     inx
     cpx length_left
@@ -211,10 +189,8 @@ nor_check:
     jsr transfer
     bit blank
     bmi @erased
-    pha
-    txa
-    tay
-    pla
+    phx
+    ply
     cmp (IOPTR),y
     bne check_bad
     beq @next
@@ -285,6 +261,5 @@ blank: .res 1
 length_left: .res 1
 addr: .res 3
 id: .res 3
-jedec: .res 3
 limit: .res 2
 .segment "CODE"
