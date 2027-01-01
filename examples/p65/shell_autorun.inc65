@@ -38,6 +38,24 @@ auto_load:
     STZ copy_req,X
     DEX
     BPL @clear
+    LDX #MOD_CTL_STORAGE_QUERY
+    JSR OS_MOD_CONTROL
+    BCS @legacy
+    CMP #1
+    BNE @legacy
+    LDX #0
+@flash:
+    LDA auto_flash,X
+    STA path_one,X
+    INX
+    CMP #0
+    BNE @flash
+    JSR @open
+    BCC @opened
+    CMP #VFS_ERR_NOT_FOUND
+    jne @error
+    RTS
+@legacy:
     LDX #0
 @path:
     LDA auto_path,X
@@ -333,6 +351,7 @@ shell_xload:
 .segment "RODATA"
 auto_path: .asciiz "SD:/SYSTEM/AUTOEXEC.BAT"
 auto_root: .asciiz "SD:/AUTOEXEC.BAT"
+auto_flash: .asciiz "FLASH:/AUTOEXEC.BAT"
 auto_banner: .asciiz "AUTOEXEC.BAT"
 auto_failed: .asciiz "?AUTOEXEC VFS "
 auto_commands: .byte "XLOAD",0,"XRUN",0,"BASIC",0,"CD",0,"PWD",0,"DIR",0,"STAT",0,"VER",0,"XLIST",0,0
