@@ -19,7 +19,7 @@ start:
     OS_PRINTLN prompt
     jsr ROM_GETC
     cmp #'F'
-    beq @format
+    jeq @format
     cmp #'T'
     jeq @start
     OS_PRINTLN cancelled
@@ -124,7 +124,7 @@ start:
     sta NEWPATH,x
     inx
     cmp #0
-    bne @name
+    jne @name
     stx REQ+VFS_REQ_COUNT
     ldx #VFS_OP_RENAME
     jsr call
@@ -168,7 +168,7 @@ start:
     jcs fail
     OS_PRINTLN delete_ok
     lda formatted
-    beq @success
+    jeq @success
     jsr empty_root
     jcs fail
 @success:
@@ -184,7 +184,7 @@ mismatch:
 fail:
     sta failure
     lda active
-    beq @print
+    jeq @print
     jsr abort_file
 @print:
     OS_PRINT fail_msg
@@ -200,11 +200,11 @@ write_payload:
 @loop:
     jsr fill_pattern
     jsr write_full
-    bcs @end
+    jcs @end
     inc chunk
     lda chunk
     cmp chunks
-    bne @loop
+    jne @loop
     jsr fill_pattern
     lda #17
     ldy #0
@@ -225,56 +225,56 @@ fill_pattern:
     eor seed
     sta BUF,x
     inx
-    bne @loop
+    jne @loop
     rts
 verify_payload:
     lda #VFS_OPEN_READ
     jsr open_file
-    bcs @end
+    jcs @end
     stz chunk
 @loop:
     lda #0
     ldy #1
     ldx #VFS_OP_READ
     jsr transfer
-    bcs @end
+    jcs @end
     ldx #0
 @compare:
     txa
     eor chunk
     eor seed
     cmp BUF,x
-    bne @bad
+    jne @bad
     inx
-    bne @compare
+    jne @compare
     inc chunk
     lda chunk
     cmp chunks
-    bne @loop
+    jne @loop
     lda #17
     ldy #0
     ldx #VFS_OP_READ
     jsr transfer
-    bcs @end
+    jcs @end
     ldx #0
 @tail:
     txa
     eor chunk
     eor seed
     cmp BUF,x
-    bne @bad
+    jne @bad
     inx
     cpx #17
-    bne @tail
+    jne @tail
     jsr setup_transfer
     lda #1
     sta REQ+VFS_REQ_COUNT
     ldx #VFS_OP_READ
     jsr call
-    bcs @end
+    jcs @end
     lda REQ+VFS_REQ_DONE
     ora REQ+VFS_REQ_DONE+1
-    bne @bad
+    jne @bad
     ; Seek back over a page boundary and check two bytes.
     jsr clear
     lda fd
@@ -283,20 +283,20 @@ verify_payload:
     sta REQ+VFS_REQ_OFFSET
     ldx #VFS_OP_SEEK
     jsr call
-    bcs @end
+    jcs @end
     lda #2
     ldy #0
     ldx #VFS_OP_READ
     jsr transfer
-    bcs @end
+    jcs @end
     lda #$FF
     eor seed
     cmp BUF
-    bne @bad
+    jne @bad
     lda #1
     eor seed
     cmp BUF+1
-    bne @bad
+    jne @bad
     jmp close_file
 @bad:
     lda #VFS_ERR_IO
@@ -315,13 +315,13 @@ transfer:
     sta REQ+VFS_REQ_COUNT+1
     ldx transfer_op
     jsr call
-    bcs @end
+    jcs @end
     lda REQ+VFS_REQ_DONE
     cmp wanted
-    bne @bad
+    jne @bad
     lda REQ+VFS_REQ_DONE+1
     cmp wanted+1
-    bne @bad
+    jne @bad
     clc
 @end:
     rts
@@ -346,7 +346,7 @@ open_file:
     jsr path_req
     ldx #VFS_OP_OPEN
     jsr call
-    bcs @end
+    jcs @end
     lda REQ
     sta fd
     inc active
@@ -355,9 +355,9 @@ open_file:
 absent:
     lda #VFS_OPEN_READ
     jsr open_file
-    bcc @bad
+    jcc @bad
     cmp #VFS_ERR_NOT_FOUND
-    bne @err
+    jne @err
     clc
     rts
 @bad:
@@ -373,7 +373,7 @@ empty_root:
     jsr path_req
     ldx #VFS_OP_OPENDIR
     jsr call
-    bcs @end
+    jcs @end
     lda REQ
     sta fd
     inc active
@@ -381,10 +381,10 @@ empty_root:
     jsr output_dirent
     ldx #VFS_OP_READDIR
     jsr call
-    bcs @end
+    jcs @end
     lda REQ+VFS_REQ_DONE
     ora REQ+VFS_REQ_DONE+1
-    bne @bad
+    jne @bad
     jmp close_file
 @bad:
     lda #VFS_ERR_IO
@@ -401,7 +401,7 @@ output_dirent:
     rts
 close_file:
     ldx #VFS_OP_CLOSE
-    bra finish
+    jmp finish
 abort_file:
     ldx #VFS_OP_ABORT
 finish:
@@ -411,7 +411,7 @@ finish:
     sta REQ
     plx
     jsr call
-    bcs @end
+    jcs @end
     stz active
 @end:
     rts
@@ -433,14 +433,14 @@ copy_path:
     sta PATH,y
     iny
     cmp #0
-    bne @copy
+    jne @copy
     rts
 clear:
     ldx #VFS_REQ_SIZE-1
 @clear:
     stz REQ,x
     dex
-    bpl @clear
+    jpl @clear
     rts
 call:
     lda #<REQ
