@@ -12,6 +12,7 @@ mount_fs:
 .if P65_FLASH_ROM
     jsr nor_init
     jcs error
+    stz native_format
 .endif
     stz valid_a
     lda #0
@@ -43,6 +44,9 @@ mount_fs:
 @valid:
     jmp build_map
 
+.if P65_FLASH_ROM
+.include "os/appartus_flash_stream.inc"
+.else
 ; A=directory sector, returns validated directory and its generation.
 load_slot:
     sta slot
@@ -166,6 +170,7 @@ dir_crc:
     dec dir_pages
     jne @byte
     rts
+.endif
 crc_byte:
     eor crc+1
     sta crc+1
@@ -188,6 +193,16 @@ crc_byte:
 ; One byte per physical sector in this resident bank. Rebuilt from directory
 ; and validated for overlaps / bounds before allowing any mutation.
 build_map:
+.if P65_FLASH_ROM
+    ldx #0
+    lda #0
+@clear_bits:
+    sta used,x
+    inx
+    bne @clear_bits
+    lda #3
+    sta used
+.else
     lda #<used
     sta PTR
     lda #>used
@@ -205,6 +220,7 @@ build_map:
     lda #1
     sta used
     sta used+1
+.endif
     stz scan_index
 @entry:
     ldx scan_index
@@ -267,11 +283,9 @@ build_map:
     lda scan_sector+1
     cmp #8
     jcs corrupt
-    jsr map_ptr
-    lda (PTR)
+    jsr map_test
     jne corrupt
-    lda #1
-    sta (PTR)
+    jsr map_mark
     jsr next_sector
     lda blocks
     bne :+
@@ -286,6 +300,47 @@ build_map:
     jne @entry
     clc
     rts
+.if P65_FLASH_ROM
+; Sector number / 8 gives byte index, sector number mod 8 gives mask.
+map_test:
+    lda scan_sector
+    and #7
+    tay
+    lda scan_sector+1
+    lsr
+    lda scan_sector
+    ror
+    lsr
+    lsr
+    ; high sector bits 1..2 become high byte-index bits 6..7
+    tax
+    lda scan_sector+1
+    and #6
+    .repeat 5
+      asl
+    .endrepeat
+    sta native_mask_hi
+    txa
+    ora native_mask_hi
+    tax
+    lda native_masks,y
+    and used,x
+    rts
+map_mark:
+    lda native_masks,y
+    ora used,x
+    sta used,x
+    rts
+native_masks: .byte 1,2,4,8,16,32,64,128
+.else
+map_test:
+    jsr map_ptr
+    lda (PTR)
+    rts
+map_mark:
+    lda #1
+    sta (PTR)
+    rts
 map_ptr:
     clc
     lda #<used
@@ -295,6 +350,7 @@ map_ptr:
     adc scan_sector+1
     sta PTR+1
     rts
+.endif
 next_sector:
     inc scan_sector
     bne :+
@@ -313,8 +369,7 @@ alloc_run:
     stz best_len
     stz best_len+1
 @loop:
-    jsr map_ptr
-    lda (PTR)
+    jsr map_test
     jeq @free
     stz run_len
     stz run_len+1
@@ -420,5 +475,14 @@ blocks:.res 2
 run_len:.res 2
 run_start:.res 2
 best_len:.res 2
-directory:.res ENTRIES*ENTRY_SIZE
-used:.res 2048
+.if P65_FLASH_ROM
+native_page: .res 1
+native_target: .res 1
+native_format: .res 1
+native_mask_hi: .res 1
+native_entry: .res ENTRY_SIZE
+used: .res 256
+.else
+directory: .res ENTRIES*ENTRY_SIZE
+used: .res 2048
+.endif
