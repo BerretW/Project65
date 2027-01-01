@@ -490,6 +490,7 @@ taken_list: .res 32             ; in this program's own bank
 ; Optional: EE0:/HWTEST.TXT through the VFS. Request and buffer in fixed RAM.
 vfs_req  = $3100
 vfs_data = $3120
+vfs_path = $3140
 
 test_sd:
     OS_PRINTLN sd_started
@@ -498,9 +499,15 @@ test_sd:
     STZ vfs_req,X
     DEX
     BPL @clear
-    LDA #<sd_path
+    LDX #sd_path_end-sd_path-1  ; VFS rejects paths in the banked window
+@path:
+    LDA sd_path,X
+    STA vfs_path,X
+    DEX
+    BPL @path
+    LDA #<vfs_path
     STA vfs_req+VFS_REQ_PATH
-    LDA #>sd_path
+    LDA #>vfs_path
     STA vfs_req+VFS_REQ_PATH+1
     LDA #VFS_OPEN_READ
     STA vfs_req+VFS_REQ_FLAGS
@@ -641,5 +648,6 @@ all_passed:         .asciiz "ALL REQUIRED P65 TESTS PASSED"
 test_failed:        .asciiz "P65 TEST FAILED"
 hw_filename:        .asciiz "HWTEST"
 sd_path:            .asciiz "EE0:/HWTEST.TXT"
+sd_path_end:
 sd_expected:        .byte "P65-SD-OK",13,10
 size_table:         .word 1,255,255,256,257,1

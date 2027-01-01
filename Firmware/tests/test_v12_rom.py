@@ -21,6 +21,7 @@ from test_native_storage import Nor, ORB  # noqa: E402
 
 ROM = APPS = None
 ACIA_DATA, ACIA_STATUS = 0xC000, 0xC001
+VIA_T1C_L, VIA_IFR, VIA_IER = 0xC014, 0x1D, 0x1E  # IFR/IER: offsets into io
 
 
 class Board:
@@ -54,6 +55,8 @@ class Board:
             return (self.port & 0x7F) | (self.miso << 7)
         if address == 0xC0FF:
             return 0xFF
+        if address == VIA_T1C_L:
+            self.io[VIA_IFR] = 0
         if address < 0xC100:
             return self.io[address - 0xC000]
         return ROM[address - 0xC000]
@@ -99,12 +102,23 @@ class Session:
         self.cpu = MPU(memory=self.board)
         self.cpu.pc = ROM[0x3FFC] | ROM[0x3FFD] << 8
         self.seen = 0
+        self.next_tick = 0
+
+    def tick(self):
+        """Coarse 100 Hz VIA T1 interrupt at 4 MHz."""
+        cpu, io = self.cpu, self.board.io
+        if cpu.processorCycles >= self.next_tick and io[VIA_IER] & 0x40 \
+                and not cpu.p & cpu.INTERRUPT:
+            self.next_tick = cpu.processorCycles + 40_000
+            io[VIA_IFR] = 0xC0
+            cpu.irq()
 
     def run(self, done, limit=30_000_000):
         cpu = self.cpu
         for _ in range(limit // 2000):
             for _ in range(2000):
                 cpu.step()
+            self.tick()
             if done():
                 assert not self.board.errors, self.board.errors[:3]
                 return
@@ -190,6 +204,7 @@ class V12RomTest(unittest.TestCase):
         self.assertIn("HELLO", session.command("XLIST", "> "))
         self.assertNotIn("?", session.command("XDEL HELLO", "> "))
         self.assertNotIn("HELLO", session.command("XLIST", "> "))
+        self.check_hwtest_fixture(session)
         session.type("BASIC")
         session.expect("BASIC> ")
         session.type("PRINT 6*7")
@@ -198,6 +213,27 @@ class V12RomTest(unittest.TestCase):
         self.check_basic_language(session)
         session.type("BYE")
         session.expect("> ")
+
+    def check_hwtest_fixture(self, session):
+        def run(expected):
+            session.type("XRUN EE0:/HWTEST.P65")
+            session.expect("Type K")
+            session.expect(": ")
+            session.type("K")
+            self.assertIn(expected, session.expect("\r\n> ", 60_000_000))
+            session.command("XDEL HWTEST", "> ")
+
+        def receive(name, data):
+            session.type(f"RECV EE0:/{name} {len(data):08X}")
+            session.expect("FILE RECV ")
+            session.expect("\r\n")
+            session.xmodem(data)
+            session.expect("> ")
+
+        receive("HWTEST.P65", app("HWTEST.P65"))
+        run("SKIP: no EE0:/HWTEST.TXT")
+        receive("HWTEST.TXT", b"P65-SD-OK\r\n")
+        run("PASS: EE0 file bytes")
 
     def check_basic_language(self, session):
         for program, expected in (
