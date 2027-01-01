@@ -41,6 +41,14 @@ start:
     jsr empty_root
     jcs fail
     OS_PRINTLN format_ok
+    OS_PRINTLN tail_start
+    ldx #1
+    lda #$A5
+    ldy #$5A
+    jsr OS_IFACE_CALL
+    .byte CONTROL,1
+    jcs fail
+    OS_PRINTLN tail_ok
 @start:
     ; Do not overwrite or rename an existing user's test-name file.
     lda #0
@@ -467,6 +475,8 @@ warning:.asciiz "FORMAT FLASH: ALL FILES LOST. Y = confirm"
 formatting:.asciiz "Formatting and verifying directory..."
 cancelled:.asciiz "Cancelled"
 format_ok:.asciiz "PASS: FORMAT / EMPTY ROOT"
+tail_start:.asciiz "Testing final physical sector 7FF000..."
+tail_ok:.asciiz "PASS: LAST SECTOR ERASE / LAST PAGE PROGRAM / ERASE"
 writing:.asciiz "Writing 5137 bytes (crosses page and sector boundaries)..."
 write_ok:.asciiz "PASS: CREATE / WRITE / READ / EOF / SEEK"
 exists_ok:.asciiz "PASS: CREATE EXISTING REFUSED"
