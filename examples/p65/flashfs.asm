@@ -23,6 +23,7 @@ E_SIZE = 20
     .byte CONTROL,1,0
     .addr control
 init:
+    cld
     jsr nor_init
     jcs error
     stz active
@@ -40,8 +41,10 @@ mount: .byte IFACE,0,"FLASH",0,0,0
 ; Explicit control call X=0, A=$A5 Y=$5A: QUICK FORMAT.
 ; Formatter executable asks the human before issuing this call.
 control:
-    cpx #0
-    jne unsupported
+    cld
+    cpx #2
+    jcs unsupported
+    stx control_op
     cmp #$A5
     jne invalid
     cpy #$5A
@@ -50,6 +53,8 @@ control:
     jne busy
     jsr nor_init
     jcs error
+    lda control_op
+    jne raw_tail_test
     stz addr
     stz addr+1
     stz addr+2
@@ -79,7 +84,42 @@ control:
     sta slot
     jmp commit
 
+; Format-suite only: exercise the last physical sector if not allocated.
+; Entire sector erased/verified, last page programmed/verified, erased again.
+raw_tail_test:
+    jsr mount_fs
+    jcs error
+    lda used+2047
+    jne busy
+    jsr tail_address
+    jsr nor_erase
+    jcs error
+    lda #$FF
+    sta addr+1
+    ldx #0
+@pattern:
+    txa
+    eor #$A5
+    sta page,x
+    inx
+    bne @pattern
+    jsr page_ptr
+    jsr nor_program_page
+    jcs error
+    jsr tail_address
+    jsr nor_erase
+    jcs error
+    jmp mount_fs
+tail_address:
+    stz addr
+    lda #$F0
+    sta addr+1
+    lda #$7F
+    sta addr+2
+    rts
+
 dispatch:
+    cld
     cpy #2
     jcc invalid
     cpy #$80
@@ -707,23 +747,26 @@ mutate:
     jpl @zero
     jmp commit
 @rename:
-    jsr request_ptr
-    ldy #VFS_REQ_COUNT+1
-    lda (PTR),y
+    jsr transfer_args
+    jcs error
+    lda count+1
     jne invalid
-    dey
-    lda (PTR),y
+    lda count
     cmp #2
     jcc invalid
     cmp #19
     jcs invalid
-    ldy #VFS_REQ_BUFFER
+    jsr buf_ptr
+    ldy count
+    dey
     lda (PTR),y
-    tax
-    iny
+    jne invalid
+@check:
+    dey
     lda (PTR),y
-    sta PTR+1
-    stx PTR
+    jeq invalid
+    cpy #0
+    bne @check
     jsr parse_name
     jcs error
     jsr lookup
@@ -889,6 +932,7 @@ dirent_done:
 .include "flashfs_media.inc65"
 .include "spi_nor.inc65"
 
+control_op:.byte 0
 req:.word 0
 operation:.byte 0
 flags:.byte 0
