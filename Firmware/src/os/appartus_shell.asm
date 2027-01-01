@@ -366,11 +366,15 @@ _NMI_Event:
 ; ---------------------------------------------------------------------------
 
 _os_main:
+.if P65_NATIVE_FLASH
+    JSR _flash_vfs_reset
+.else
     BIT $C0FF               ; a CPU reset can leave PicoVGA in SD fence mode,
     BPL @no_fence           ; where it has no API ID
     LDA #$F2
     STA $C0FF
 @no_fence:
+.endif
 .if P65_EXTERNAL_SHELL
     ; OS_SHELL and RESET abandon their caller. Do not accumulate a hardware
     ; stack frame on every reset from the long-lived external shell.
